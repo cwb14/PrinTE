@@ -1,0 +1,6 @@
+class	superfamily	weight	library_copies	library_mean_bp	burnin_copies	burnin_count_share	burnin_mean_bp	burnin_bp_share
+LTR	Copia	0.311818	1399	5540	600	0.430	4613	0.591
+LTR	Gypsy	0.422212	1886	8523	217	0.155	4178	0.194
+LTR	mixture	0.000445	2	10190	0	0.000	NA	0.000
+LTR	unknown	0.264189	1163	2986	576	0.413	1727	0.212
+mixture	mixture	0.001336	6	10186	3	0.002	4408	0.003

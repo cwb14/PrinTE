@@ -18,6 +18,7 @@ process SCORE {
         --ref-tsv ${ref_tsv} --ref-fasta ${ref_fasta} \\
         --exp-tsv ${exp_tsv} --exp-fasta ${fasta} \\
         --dist-metric ${params.dist_metric} \\
+        --pdist-col ${params.pdist_col} \\
         --alphas ${params.alphas} > ${dirname}.score.tsv
     """
 }

@@ -51,6 +51,7 @@ import csv
 import getpass
 import json
 import os
+import pwd
 import re
 import shutil
 import signal
@@ -65,7 +66,6 @@ from pathlib import Path
 from .grid_utils import dir_name_from_combo
 
 _HERE = Path(__file__).resolve().parent
-GUIDED_SEARCH = _HERE / "guided_search.py"
 PURGE = _HERE / "purge_intermediates.py"
 
 _DIR_RE = re.compile(
@@ -75,13 +75,47 @@ _DIR_RE = re.compile(
 )
 _FINISHED_MARKER = "Pipeline completed at"
 
-# A local sim worker is launched by slurm_grid/submit_array.sh as:
-#   python <GUIDED_SEARCH> --run-one --combo-file ... --combo-index N ...
-# so a live worker's argv always contains the guided_search.py path immediately
-# followed by --run-one. Both markers sit near the front of argv (so `ps` command
-# truncation can't hide them) and together match this checkout's workers only:
-# never run_loop itself, and never `guided_search.py harvest/next` (no --run-one).
-_WORKER_MARKERS = (str(GUIDED_SEARCH), "--run-one")
+_GUIDED_SEARCH_MODULE = "printe.grid.guided_search"
+
+
+def guided_search_cmd(*cli_args: str) -> list:
+    """Command that runs guided_search as a module (it uses package imports)."""
+    return [sys.executable, "-m", _GUIDED_SEARCH_MODULE, *cli_args]
+
+
+def is_worker(argv, combo_path, cwd=None) -> bool:
+    """True if argv is a sim worker of the search whose combos file is combo_path.
+
+    A local worker is launched by slurm_grid/submit_array.sh as
+      python -m printe.grid.guided_search --run-one --combo-file <tsv> ...
+    It must run the guided_search module with --run-one and carry this search's
+    --combo-file. The launcher writes that path relative to the run dir, so a
+    relative value is resolved against the worker's cwd when known (/proc on
+    Linux); when cwd is unknown a relative value is accepted. This keeps two
+    searches by one user on one machine from counting each other's workers.
+    """
+    argv = list(argv)
+    if _GUIDED_SEARCH_MODULE not in argv or "--run-one" not in argv:
+        return False
+    if "--combo-file" not in argv:
+        return False
+    i = argv.index("--combo-file")
+    if i + 1 >= len(argv):
+        return False
+    val = Path(argv[i + 1])
+    want = Path(combo_path).resolve()
+    if val.is_absolute():
+        return val.resolve() == want
+    if cwd is None:
+        return True
+    return (Path(cwd) / val).resolve() == want
+
+
+def _proc_cwd(pid: int):
+    try:
+        return Path(os.readlink(f"/proc/{pid}/cwd"))
+    except OSError:
+        return None
 
 
 def read_search_state(run_dir: Path) -> dict:
@@ -121,20 +155,29 @@ def is_finished(log_path: Path) -> bool:
         return False
 
 
-def count_live_workers() -> int:
-    """Count this checkout's live sim worker processes (portable: Linux + macOS).
+def _current_user() -> str:
+    """Name of the user running this process (its numeric id if it has no name)."""
+    try:
+        return pwd.getpwuid(os.getuid()).pw_name
+    except KeyError:
+        return str(os.getuid())
 
-    Uses `ps -A -ww -o pid=,args=`, accepted by both procps (Linux) and BSD ps
-    (macOS): -A selects every process, -ww disables command-line truncation, and
-    the trailing '=' on each -o field suppresses the header row. A worker is
-    identified by _WORKER_MARKERS (the guided_search.py path + --run-one) both
-    appearing in its argv. Best-effort: returns 0 if ps is missing, errors, or
-    prints nothing parseable — mtime staleness (see inflight_summary) then carries
-    the liveness decision alone, so a `ps` quirk can never make startup hang.
+
+def count_live_workers(combo_path) -> int:
+    """Count this search's live sim worker processes (portable: Linux + macOS).
+
+    Uses `ps -U <user> -ww -o pid=,args=`, accepted by both procps (Linux) and BSD
+    ps (macOS): -U selects the current user's processes (another user's worker
+    folder cannot be read from /proc, so their searches would look like this one),
+    -ww disables command-line truncation, and the trailing '=' on each -o field
+    suppresses the header row. A worker is identified by is_worker (guided_search
+    module + --run-one + this combos file). Best-effort: returns 0 if ps is missing,
+    errors, or prints nothing parseable — mtime staleness (see inflight_summary) then
+    carries the liveness decision alone, so a `ps` quirk can never make startup hang.
     """
     try:
         res = subprocess.run(
-            ["ps", "-A", "-ww", "-o", "pid=,args="],
+            ["ps", "-U", _current_user(), "-ww", "-o", "pid=,args="],
             capture_output=True, text=True, check=False,
         )
     except (FileNotFoundError, OSError):
@@ -154,7 +197,7 @@ def count_live_workers() -> int:
             continue
         if pid == self_pid:
             continue
-        if all(marker in argv for marker in _WORKER_MARKERS):
+        if is_worker(argv.split(), combo_path, _proc_cwd(pid)):
             n += 1
     return n
 
@@ -185,7 +228,8 @@ def _dir_last_mtime(d: Path) -> float:
     return newest
 
 
-def inflight_summary(run_dir: Path, stale_secs: int) -> tuple:
+def inflight_summary(run_dir: Path, stale_secs: int,
+                     slurm_dir: str = "slurm_grid") -> tuple:
     """Classify unfinished param dirs by liveness -> (workers, fresh, stale).
 
     workers : live sim worker processes for this checkout (process-table signal;
@@ -200,7 +244,7 @@ def inflight_summary(run_dir: Path, stale_secs: int) -> tuple:
     no worker is dead — the old marker-only check treated it as running forever,
     which is what hung the orchestrator on ghost sims.
     """
-    workers = count_live_workers()
+    workers = count_live_workers(run_dir / slurm_dir / "combos.tsv")
     now = time.time()
     fresh = 0
     stale = 0
@@ -388,7 +432,8 @@ def reconcile_round_slurm(run_dir: Path, slurm_dir: str, job_name: str,
             f"squeue empty -> ran with failures; proceeding to harvest (partial)")
 
 
-def wait_for_inflight(run_dir: Path, poll_seconds: int, stale_secs: int) -> None:
+def wait_for_inflight(run_dir: Path, poll_seconds: int, stale_secs: int,
+                      slurm_dir: str = "slurm_grid") -> None:
     """Block until no prior sim batch is still running, then return.
 
     "Running" = at least one live worker process OR at least one param dir with
@@ -396,7 +441,7 @@ def wait_for_inflight(run_dir: Path, poll_seconds: int, stale_secs: int) -> None
     worker are treated as dead leftovers from a killed run and do NOT block — this
     is the fix for the orchestrator hanging forever on ghost sims.
     """
-    workers, fresh, stale = inflight_summary(run_dir, stale_secs)
+    workers, fresh, stale = inflight_summary(run_dir, stale_secs, slurm_dir)
     if workers == 0 and fresh == 0:
         if stale:
             log(f"Startup: {stale} unfinished sim dir(s) present but none are "
@@ -411,7 +456,7 @@ def wait_for_inflight(run_dir: Path, poll_seconds: int, stale_secs: int) -> None
     same_count = 0
     while True:
         time.sleep(poll_seconds)
-        workers, fresh, stale = inflight_summary(run_dir, stale_secs)
+        workers, fresh, stale = inflight_summary(run_dir, stale_secs, slurm_dir)
         if workers == 0 and fresh == 0:
             log("No sims still running; proceeding to harvest.")
             return
@@ -512,14 +557,13 @@ def main():
     if scheduler == "slurm":
         reconcile_round_slurm(run_dir, slurm_dir, job_name, args.poll_seconds)
     else:
-        wait_for_inflight(run_dir, args.poll_seconds, args.stale_secs)
+        wait_for_inflight(run_dir, args.poll_seconds, args.stale_secs, slurm_dir)
 
     for r in range(args.start_round, args.start_round + args.max_rounds):
         log(f"=== Round {r} ===")
 
         if run_cmd("harvest",
-                   [sys.executable, str(GUIDED_SEARCH),
-                    "harvest", "--run-dir", "."],
+                   guided_search_cmd("harvest", "--run-dir", "."),
                    cwd=run_dir) != 0:
             log("Harvest failed; aborting.")
             sys.exit(2)
@@ -542,9 +586,8 @@ def main():
             return
 
         if run_cmd("next",
-                   [sys.executable, str(GUIDED_SEARCH), "next",
-                    "--samples", str(args.samples),
-                    "--explore-frac", str(args.explore_frac)],
+                   guided_search_cmd("next", "--samples", str(args.samples),
+                                     "--explore-frac", str(args.explore_frac)),
                    cwd=run_dir) != 0:
             log("'next' failed; aborting.")
             sys.exit(2)

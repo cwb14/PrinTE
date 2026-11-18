@@ -6,10 +6,12 @@ Keeps only what `guided_search.py harvest` needs to rebuild training_data.tsv:
   - The parameter directory itself (its name encodes ins/del/sr/k; the
     `[SKIP] {dname} already exists` check in run_one_combo prevents re-runs)
   - pipeline.log (always — the regression projection is parsed from here for
-    failed sims)
+    runs that stopped early)
   - pipeline.report, pipeline.error (small; retained for debugging)
-  - gen{ge}_final.fasta and gen{ge}_final.bed/.lib for HITS (the terminal
-    fasta's file size IS the genome_size measurement; bed/lib are the data)
+  - gen{ge}_final.fasta and gen{ge}_final.bed/.lib for runs that FINISHED, i.e.
+    reached the last generation (the terminal genome's size is the genome_size
+    measurement; bed/lib are the data). Whether a finished run is a hit (inside
+    the size band) is for harvest to decide, not purge.
 
 Skips dirs whose pipeline.log does NOT contain "Pipeline completed at" — those
 are still running or were killed mid-flight.
@@ -44,10 +46,10 @@ _DIR_RE = re.compile(
     r"_length_bias_(?P<k>\d+)$"
 )
 
-# Files always kept regardless of hit/miss
+# Files always kept, whatever the run's outcome
 _KEEP_ALWAYS = {"pipeline.log", "pipeline.report", "pipeline.error"}
 
-# fnmatch-style globs for files safe to delete from FAILED sims
+# fnmatch-style globs for files safe to delete (snapshots, and everything of runs that stopped early)
 _PURGE_GLOBS = (
     "gen*_final.fasta",
     "gen*_final.bed",
@@ -79,13 +81,14 @@ def is_finished(log_path: Path) -> bool:
 def purge_dir(d: Path, terminal_fasta: str, dry_run: bool, verbose: bool):
     """Delete intermediate files in a finished sim dir.
 
-    For hits (terminal fasta exists), all gen{ge}_final.* files are preserved
-    in addition to pipeline.{log,report,error}. For failed sims, all gen*
-    files are deleted.
+    For runs that finished (terminal fasta exists), all gen{ge}_final.* files
+    are preserved in addition to pipeline.{log,report,error}. For runs that
+    stopped early, all gen* files are deleted.
 
-    Returns (bytes_freed, files_deleted, status) where status is "hit" or "failed".
+    Returns (bytes_freed, files_deleted, status) where status is "finished" or
+    "stopped" (stopped early, before the last generation).
     """
-    is_hit = (d / terminal_fasta).exists()
+    finished = (d / terminal_fasta).exists()
     terminal_prefix = terminal_fasta.rsplit(".", 1)[0]  # e.g. "gen5400000_final"
 
     bytes_freed = 0
@@ -97,8 +100,8 @@ def purge_dir(d: Path, terminal_fasta: str, dry_run: bool, verbose: bool):
         name = f.name
         if name in _KEEP_ALWAYS:
             continue
-        # For hits: preserve every terminal-generation file (.fasta, .bed, .lib, etc.)
-        if is_hit and name.startswith(terminal_prefix + "."):
+        # Finished runs: preserve every terminal-generation file (.fasta, .bed, .lib, etc.)
+        if finished and name.startswith(terminal_prefix + "."):
             continue
         if not any(f.match(g) for g in _PURGE_GLOBS):
             continue
@@ -116,7 +119,7 @@ def purge_dir(d: Path, terminal_fasta: str, dry_run: bool, verbose: bool):
             verb = "would delete" if dry_run else "deleted"
             print(f"  {verb}: {name} ({sz / 1e6:.1f} MB)")
 
-    return bytes_freed, files_deleted, ("hit" if is_hit else "failed")
+    return bytes_freed, files_deleted, ("finished" if finished else "stopped")
 
 
 def main():
@@ -154,8 +157,8 @@ def main():
 
     total_bytes = 0
     total_files = 0
-    n_hit = 0
-    n_failed = 0
+    n_finished = 0
+    n_stopped = 0
     n_skip_running = 0
     n_skip_unparseable = 0
 
@@ -185,13 +188,13 @@ def main():
 
         total_bytes += bytes_freed
         total_files += files_deleted
-        if status == "hit":
-            n_hit += 1
+        if status == "finished":
+            n_finished += 1
         else:
-            n_failed += 1
+            n_stopped += 1
 
     print()
-    print(f"Scanned:   {n_hit} hit, {n_failed} failed, "
+    print(f"Scanned:   {n_finished} finished, {n_stopped} stopped early, "
           f"{n_skip_running} in-progress (skipped)"
           + (f", {n_skip_unparseable} errors" if n_skip_unparseable else ""))
     verb = "Freed" if args.execute else "Would free"

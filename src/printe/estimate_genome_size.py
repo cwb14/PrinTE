@@ -331,19 +331,21 @@ def write_estimate(path, params, g0_bp, e_lins, e_lrem, r, rows,
 
 
 def read_actual_trajectory(path) -> dict[int, int]:
-    """PrinTE.sh genome_size_trajectory.tsv -> {iteration: bytes}."""
+    """PrinTE.sh genome_size_trajectory.tsv -> {iteration: bp}. A legacy file
+    whose header says genome_size_bytes is converted to bp."""
     out = {}
     with open(path) as fh:
-        fh.readline()
+        legacy = "bytes" in fh.readline()
         for line in fh:
             parts = line.split()
             if len(parts) >= 2:
-                out[int(parts[0])] = int(parts[1])
+                size = int(parts[1])
+                out[int(parts[0])] = round(size / BYTES_PER_BP) if legacy else size
     return out
 
 
 def run_check(estimate_path, trajectory_path, out_path) -> list[dict]:
-    """Join predicted (per iter, bytes) with actual per-step bytes; write
+    """Join predicted (per iter, bp) with actual per-step bp; write
     napkin_check.tsv with pct_err. Returns the rows (also for printing)."""
     pred = {}
     scalars = {}
@@ -351,12 +353,12 @@ def run_check(estimate_path, trajectory_path, out_path) -> list[dict]:
         header = fh.readline().rstrip("\n").split("\t")
         for line in fh:
             d = dict(zip(header, line.rstrip("\n").split("\t")))
-            pred[int(d["iter"])] = int(d["pred_size_bytes"])
+            pred[int(d["iter"])] = int(d["pred_size_bp"])
             scalars = d  # last row's scalars are fine (repeated)
     actual = read_actual_trajectory(trajectory_path) if Path(trajectory_path).exists() else {}
 
     cols = ["ins", "del", "sr", "k", "step", "iter",
-            "pred_size_bytes", "actual_size_bytes", "pct_err"]
+            "pred_size_bp", "actual_size_bp", "pct_err"]
     out_rows = []
     for it in sorted(set(pred) | set(actual)):
         p = pred.get(it)
@@ -366,8 +368,8 @@ def run_check(estimate_path, trajectory_path, out_path) -> list[dict]:
             "ins": scalars.get("ins", ""), "del": scalars.get("del", ""),
             "sr": scalars.get("sr", ""), "k": scalars.get("k", ""),
             "step": scalars.get("step", ""), "iter": it,
-            "pred_size_bytes": "" if p is None else p,
-            "actual_size_bytes": "" if a is None else a, "pct_err": pct,
+            "pred_size_bp": "" if p is None else p,
+            "actual_size_bp": "" if a is None else a, "pct_err": pct,
         })
     with open(out_path, "w") as fh:
         fh.write("\t".join(cols) + "\n")
@@ -407,10 +409,10 @@ def main():
 
     if args.check:
         rows = run_check(args.estimate_in, args.trajectory, args.check_out)
-        print("Napkin check (predicted vs actual genome bytes):")
+        print("Napkin check (predicted vs actual genome bp):")
         for r in rows:
-            print(f"  iter {r['iter']}: pred={r['pred_size_bytes']} "
-                  f"actual={r['actual_size_bytes']} err={r['pct_err']}%")
+            print(f"  iter {r['iter']}: pred={r['pred_size_bp']} "
+                  f"actual={r['actual_size_bp']} err={r['pct_err']}%")
         print(f"Wrote {args.check_out}")
         return 0
 

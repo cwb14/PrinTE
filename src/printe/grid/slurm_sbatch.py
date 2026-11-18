@@ -202,7 +202,8 @@ def _runner_passthrough(args) -> str:
     parts = [
         f'--printe-script "{args.printe_script}"',
         f'--ge "{args.ge}"', f'--st "{args.st}"', f'--mut "{args.mut}"',
-        f'--mxgs "{args.mxgs}"', f'--mngs "{args.mngs}"', f'--tstv "{args.tstv}"',
+        f'--mxgs "{args.mxgs}"', f'--mngs "{args.mngs}"',
+        f'--stop-margin "{getattr(args, "stop_margin", 0.0)}"', f'--tstv "{args.tstv}"',
         f'--bed "{args.bed}"', f'--fasta "{args.fasta}"',
         lib_arg, f'--ratios "{args.ratios}"',
     ]
@@ -216,7 +217,6 @@ def _header_block(plan: "SbatchPlan") -> str:
 def render_sbatch_script(plan: "SbatchPlan", args, runner_script: Path,
                          combos_tsv: Path) -> str:
     """Render the full sbatch script text for `plan` (single or packed body)."""
-    runner = str(runner_script)
     tsv = str(combos_tsv)
     passthrough = _runner_passthrough(args)
     directives = "\n".join(plan.directives)
@@ -232,7 +232,7 @@ GI=$(( ${{SLURM_ARRAY_TASK_ID:-0}} + ${{BASE:-0}} ))
 echo "[INFO] Combo index: $GI"
 THREADS="${{SLURM_CPUS_PER_TASK:-{plan.cpus_per_task}}}"
 
-python "{runner}" \\
+python -m printe.grid.guided_search \\
     --run-one \\
     --combo-file "{tsv}" \\
     --combo-index "$GI" \\
@@ -254,7 +254,7 @@ JOBS=$(( CPUS/THREADS > 0 ? CPUS/THREADS : 1 ))
 echo "[INFO] Host $(hostname): element $E packing up to $K combo(s), $THREADS thread(s) each"
 
 run_one() {{
-  python "{runner}" \\
+  python -m printe.grid.guided_search \\
     --run-one \\
     --combo-file "{tsv}" \\
     --combo-index "$1" \\

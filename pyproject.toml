@@ -46,6 +46,7 @@ printe = "printe._cli:main"
 printe-grid = "printe.grid.guided_search:main"
 printe-score = "printe.grid.build_composite_matrix:main"
 printe-benchmark = "printe.util.bedtools:main"
+printe-track1 = "printe.util.track1:main"
 
 [project.urls]
 Homepage = "https://github.com/cwb14/PrinTE"

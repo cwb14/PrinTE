@@ -1,0 +1,5 @@
+node_id	clade_size	clade_signature	descendant_tips
+6	5	5 tips: Aare, Ahal, Alyr, Atha, Chis	Aare;Ahal;Alyr;Atha;Chis
+7	4	4 tips: Aare, Ahal, Alyr, Atha	Aare;Ahal;Alyr;Atha
+8	3	3 tips: Aare, Ahal, Alyr	Aare;Ahal;Alyr
+9	2	2 tips: Ahal, Alyr	Ahal;Alyr

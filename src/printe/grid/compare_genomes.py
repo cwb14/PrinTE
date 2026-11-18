@@ -2,6 +2,7 @@
 import argparse
 import math
 import re
+import sys
 
 import matplotlib
 
@@ -11,6 +12,11 @@ import numpy as np
 from scipy.stats import ks_2samp, wasserstein_distance
 
 from ..util._figure import add_title_args
+from .grid_utils import genome_bp
+
+# Age columns tried in order by --pdist-col auto: LTRquest's p_dist, then synLTR's raw_d
+# (its raw share of differing sites, column 7 of its *_r1_ltr.tsv tables).
+AUTO_PDIST_COLUMNS = ("p_dist", "raw_d")
 
 
 def parse_args():
@@ -27,11 +33,12 @@ def parse_args():
     )
     parser.add_argument(
         "--ref-fasta", required=True,
-        help="Reference genome FASTA (reference.fa)."
+        help="Reference genome: a FASTA, or its .fai index (reference.fa.fai). "
+             "A FASTA's own <fasta>.fai is used when it is not older than the FASTA."
     )
     parser.add_argument(
         "--exp-fasta", required=True,
-        help="Experimental genome FASTA (experimental.fa)."
+        help="Experimental genome: a FASTA, or its .fai index (experimental.fa.fai)."
     )
     parser.add_argument(
         "--alphas", "-a", nargs=4, type=float, required=True,
@@ -40,8 +47,12 @@ def parse_args():
              "distribution distance, and genome-size distances."
     )
     parser.add_argument(
-        "--pdist-col", type=int, default=7,
-        help="1-based column index of p-distance (default: 7)."
+        "--pdist-col", default="auto",
+        help="Column holding the p-distance (LTR age): a header name such as "
+             "p_dist, or a 1-based column number. 'auto' (default) uses the first "
+             "of " + " or ".join(AUTO_PDIST_COLUMNS) + " named in a '#' header line "
+             "(LTRquest tables have p_dist, synLTR tables raw_d), and column 7 "
+             "when the file has no header."
     )
     parser.add_argument(
         "--plot-pdf", default=None,
@@ -85,19 +96,70 @@ def parse_interval(interval_str: str) -> int:
     return end - start + 1
 
 
-def read_tsv_metrics(tsv_path: str, pdist_col_1based: int, ignore_header: bool
+def _header_fields(tsv_path: str) -> "list[str] | None":
+    """Field names from a leading '#' header line, or None if there is none."""
+    with open(tsv_path) as f:
+        first = f.readline().rstrip("\n")
+    if not first.startswith("#"):
+        return None
+    return [x.strip() for x in first[1:].split("\t")]
+
+
+def _resolve_pdist_col(tsv_path: str, pdist_col: "str|int") -> int:
+    """Return the 0-based column index of the p-distance."""
+    if isinstance(pdist_col, str) and pdist_col.strip().lstrip("+").isdigit():
+        pdist_col = int(pdist_col)
+    if isinstance(pdist_col, int):
+        if pdist_col < 1:
+            raise ValueError(f"--pdist-col must be 1 or larger, got {pdist_col}")
+        return pdist_col - 1
+
+    header = _header_fields(tsv_path)
+    if pdist_col == "auto":
+        if header is None:
+            return 6  # legacy headerless layout: p-distance in column 7
+        for name in AUTO_PDIST_COLUMNS:
+            if name in header:
+                return header.index(name)
+        raise ValueError(
+            f"{tsv_path} has a header but no {' or '.join(AUTO_PDIST_COLUMNS)} "
+            f"column, so the age column cannot be chosen automatically. Header "
+            f"columns: {', '.join(header)}. Pass --pdist-col with the column "
+            "name or its 1-based number."
+        )
+
+    if header is None:
+        raise ValueError(
+            f"{tsv_path} has no '#' header line, so the column '{pdist_col}' "
+            "cannot be found by name. Use a column number (--pdist-col 7) or "
+            "give a table with a header."
+        )
+    if pdist_col not in header:
+        raise ValueError(
+            f"{tsv_path} has no column named '{pdist_col}'. "
+            f"Header columns: {', '.join(header)}"
+        )
+    return header.index(pdist_col)
+
+
+def read_tsv_metrics(tsv_path: str, pdist_col: "str|int" = "auto",
+                     ignore_header: bool = False
                      ) -> tuple[int, int, list[float]]:
     """
     Return:
       sample_count: number of (non-empty, non-comment) lines
       cumulative_length: sum of interval lengths from column1
-      p_dists: list of p-distance values from given column (1-based index)
+      p_dists: list of p-distance values
+
+    pdist_col is 'auto', a header name, or a 1-based column number (see
+    --pdist-col). Raises ValueError if any p-distance is outside [0, 1],
+    which means the wrong column was read.
     """
     sample_count = 0
     cumulative_length = 0
     p_dists: list[float] = []
 
-    col_idx = pdist_col_1based - 1
+    col_idx = _resolve_pdist_col(tsv_path, pdist_col)
     with open(tsv_path) as f:
         for i, line in enumerate(f):
             line = line.strip()
@@ -130,26 +192,28 @@ def read_tsv_metrics(tsv_path: str, pdist_col_1based: int, ignore_header: bool
                 try:
                     p_dists.append(float(pdist_str))
                 except ValueError:
-                    # If header or weird text survived, skip
-                    pass
+                    raise ValueError(
+                        f"{tsv_path} line {i+1}: '{pdist_str}' in column "
+                        f"{col_idx + 1} is not a number, so this is the wrong "
+                        "column. Name the age column with --pdist-col "
+                        "(LTRquest tables use p_dist)."
+                    ) from None
+
+    bad = [v for v in p_dists if v < 0 or v > 1]
+    if bad:
+        raise ValueError(
+            f"{tsv_path}: {len(bad)} of {len(p_dists)} p-distance values are "
+            f"outside 0-1 (for example {bad[0]:g}), so this is the wrong column "
+            f"(column {col_idx + 1}). Name the age column with --pdist-col "
+            "(LTRquest tables use p_dist)."
+        )
 
     return sample_count, cumulative_length, p_dists
 
 
 def fasta_genome_size(fasta_path: str) -> int:
-    """
-    Sum the lengths of all sequences in a FASTA.
-    Ignore header lines (starting with '>') and whitespace.
-    """
-    total = 0
-    with open(fasta_path) as f:
-        for line in f:
-            if not line:
-                continue
-            if line.startswith(">"):
-                continue
-            total += len(line.strip())
-    return total
+    """Genome size in bases, from a FASTA or its .fai index."""
+    return genome_bp(fasta_path)
 
 
 def relative_difference(ref_value: float, exp_value: float) -> float:
@@ -308,17 +372,20 @@ def plot_pdistance_distributions(ref_pdists: list[float],
 def main():
     args = parse_args()
 
-    # --- TSV metrics ---
-    ref_count, ref_cumlen, ref_pdists = read_tsv_metrics(
-        args.ref_tsv, args.pdist_col, args.ignore_header
-    )
-    exp_count, exp_cumlen, exp_pdists = read_tsv_metrics(
-        args.exp_tsv, args.pdist_col, args.ignore_header
-    )
+    try:
+        # --- TSV metrics ---
+        ref_count, ref_cumlen, ref_pdists = read_tsv_metrics(
+            args.ref_tsv, args.pdist_col, args.ignore_header
+        )
+        exp_count, exp_cumlen, exp_pdists = read_tsv_metrics(
+            args.exp_tsv, args.pdist_col, args.ignore_header
+        )
 
-    # --- Genome sizes ---
-    ref_gsize = fasta_genome_size(args.ref_fasta)
-    exp_gsize = fasta_genome_size(args.exp_fasta)
+        # --- Genome sizes ---
+        ref_gsize = fasta_genome_size(args.ref_fasta)
+        exp_gsize = fasta_genome_size(args.exp_fasta)
+    except (ValueError, OSError) as e:
+        sys.exit(f"compare_genomes: error: {e}")
 
     # --- Distance metrics ---
     d_count = relative_difference(ref_count, exp_count)

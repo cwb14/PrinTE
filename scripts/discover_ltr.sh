@@ -1,29 +1,50 @@
 #!/usr/bin/env bash
 # Annotate the LTR-RTs in every simulation directory of a grid search, so the results
 # can be scored. Run this from the directory holding the per-parameter simulation
-# directories, between the sweep and the scoring step.
+# directories (insertion_rates_*), between the sweep and the scoring step. A run that
+# stopped early has no final genome and is skipped.
 #
-# This is a template. The annotator is synLTR, which is not part of PrinTE, so point
-# SYNLTR at your clone. Everything else has a sensible default you can override:
+# The annotator is LTRquest, which is not part of PrinTE. Use it from its container
+# image (default) or from an installed copy:
 #
-#   SYNLTR=~/synLTR ./scripts/discover_ltr.sh
-#   SYNLTR=~/synLTR GENERATION=5100000 THREADS=64 ./scripts/discover_ltr.sh
+#   apptainer pull ltrquest.sif docker://ghcr.io/cwb14/ltrquest:sha-5042a1e
+#   LTRQUEST_SIF=./ltrquest.sif ./scripts/discover_ltr.sh              # image form
+#   LTRQUEST=ltrquest ./scripts/discover_ltr.sh                        # installed form
+#   LTRQUEST_SIF=./ltrquest.sif GENERATION=5100000 THREADS=64 ./scripts/discover_ltr.sh
 #
-# See docs/ltr-annotation.md for what synLTR produces and docs/nextflow.md for where
-# this fits in a sweep.
+# The image only sees the current directory and $HOME; add other folders with
+# BIND=/path (passed to apptainer as -B). PROTEINS defaults to the bundled
+# data/TAIR10.pep.fa.gz.
+#
+# Each directory gets <prefix>_depth0_clean_ltr.tsv and .fa (prefix = the genome name
+# without _final.fasta). See docs/ltr-annotation.md for what LTRquest produces and
+# docs/nextflow.md for where this fits in a sweep.
 
 set -euo pipefail
 
-SYNLTR="${SYNLTR:?Set SYNLTR to your synLTR checkout, e.g. SYNLTR=~/synLTR $0}"
+LTRQUEST_SIF="${LTRQUEST_SIF:-}"
+LTRQUEST="${LTRQUEST:-}"
 GENERATION="${GENERATION:-}"
 THREADS="${THREADS:-16}"
+BIND="${BIND:-}"
 PROTEINS="${PROTEINS:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/data/TAIR10.pep.fa.gz}"
 
-harvest="${SYNLTR}/module2/ltrharvest.py"
-[[ -f "$harvest" ]] || { echo "Not found: $harvest" >&2; exit 1; }
+if [[ -n "$LTRQUEST_SIF" ]]; then
+  [[ -f "$LTRQUEST_SIF" ]] || { echo "Not found: $LTRQUEST_SIF" >&2; exit 1; }
+  LTRQUEST_SIF="$(cd "$(dirname "$LTRQUEST_SIF")" && pwd)/$(basename "$LTRQUEST_SIF")"
+  # The proteins file lives outside the run directories, so bind its folder too.
+  binds="$(dirname "$PROTEINS")${BIND:+,$BIND}"
+  runner=(apptainer exec -B "$binds" "$LTRQUEST_SIF" ltrquest)
+elif [[ -n "$LTRQUEST" ]]; then
+  command -v "$LTRQUEST" >/dev/null || { echo "Not found on PATH: $LTRQUEST" >&2; exit 1; }
+  runner=("$LTRQUEST")
+else
+  echo "Set LTRQUEST_SIF=<ltrquest.sif> (image) or LTRQUEST=ltrquest (installed)." >&2
+  exit 1
+fi
 [[ -f "$PROTEINS" ]] || { echo "Not found: $PROTEINS" >&2; exit 1; }
 
-for d in */; do
+for d in insertion_rates_*/; do
   [[ -d "$d" ]] || continue
 
   # Default to the last generation this directory actually produced, so the same
@@ -31,7 +52,7 @@ for d in */; do
   if [[ -n "$GENERATION" ]]; then
     fasta="gen${GENERATION}_final.fasta"
   else
-    fasta=$(ls "$d"gen*_final.fasta 2>/dev/null | sort -V | tail -1 | xargs -r basename)
+    fasta=$(ls "$d"gen*_final.fasta 2>/dev/null | sort -V | tail -1 | xargs -r basename) || true
   fi
   if [[ -z "$fasta" || ! -f "$d$fasta" ]]; then
     echo "  $d: no gen*_final.fasta, skipping."
@@ -39,7 +60,7 @@ for d in */; do
   fi
 
   prefix="${fasta%_final.fasta}"
-  if [[ -s "$d${prefix}_r1_ltr.tsv" ]]; then
+  if [[ -s "$d${prefix}_depth0_clean_ltr.tsv" ]]; then
     echo "  $d: already annotated, skipping."
     continue
   fi
@@ -47,15 +68,11 @@ for d in */; do
   echo ">>> $d ($fasta)"
   (
     cd "$d"
-    python "$harvest" \
+    "${runner[@]}" \
       --genome "$fasta" \
       --proteins "$PROTEINS" \
+      --max-rounds 1 --run-sdust --reboundary --no-plots \
       --threads "$THREADS" \
-      --scn-min-ltr-len 100 \
-      --scn-min-ret-len 800 \
-      --scn-max-ret-len 15000 \
-      --scn-min-int-len 500 \
-      --scn-max-int-len 12000 \
-      --out-prefix "$prefix"
+      --out_prefix "$prefix"
   )
 done

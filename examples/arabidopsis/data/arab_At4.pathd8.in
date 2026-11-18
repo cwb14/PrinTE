@@ -1,0 +1,30 @@
+[ PATHd8 infile -- generated from arab_At4.nwk ]
+[ tree: IQ-TREE partitioned ML (277607 aa sites, 600 BUSCO genes), rooted on Chis ]
+[ branch lengths are subs/site (non-integer) -> Sequence length required ]
+[ support labels (100/100) stripped; mrca taxon names matched to tree tips ]
+
+Sequence length=277607;
+
+(Chis:0.0386967,(Atha:0.0282782029,(Aare:0.0098452923,(Ahal:0.0111487088,Alyr:0.0128700192):0.0025259112):0.0138239735):0.0386967);
+
+[ root: Camelina (Chis) vs Arabidopsis -- the one required fixed age ]
+mrca: Chis, Atha, fixage=8.9;
+#mrca: Chis, Atha, minage=8.0;
+#mrca: Chis, Atha, maxage=15.8;
+
+[ Arabidopsis crown ]
+mrca: Atha, Aare, minage=5.1;
+mrca: Atha, Aare, maxage=10.4;
+
+[ Aare + (Ahal,Alyr) ]
+mrca: Aare, Alyr, minage=0.3;
+mrca: Aare, Alyr, maxage=12.6;
+
+[ Ahal + Alyr ]
+mrca: Alyr, Ahal, minage=0.3;
+mrca: Alyr, Ahal, maxage=12.6;
+
+name of mrca: Chis, Atha, name=root_Camelina_Arabidopsis;
+name of mrca: Atha, Aare, name=Arabidopsis_crown;
+name of mrca: Aare, Alyr, name=Aare_Ahal_Alyr;
+name of mrca: Alyr, Ahal, name=Ahal_Alyr;

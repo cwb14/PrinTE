@@ -12,6 +12,8 @@ genome, it repeatedly **mutates** the DNA, **inserts** new transposable elements
 for every generation you sample. It is built for plant-genome-scale data and runs on a laptop
 or a cluster.
 
+New here? Run the [Arabidopsis tutorial](examples/arabidopsis/).
+
 ```
                  Present
 Ancestor        ╭─▶▬▶─▶▬▶─▶▬◀─▶─▶▬▶─▶▬▶─▶▬▶  Expansion
@@ -69,7 +71,7 @@ apptainer pull printe.sif docker://ghcr.io/cwb14/printe:latest
 ./printe.sif --version
 ```
 
-You should see `PrinTE 1.0.3`. **The image is the program** - run it as `./printe.sif`
+You should see `PrinTE 1.0.4`. **The image is the program** - run it as `./printe.sif`
 followed by the usual options. Nothing was installed anywhere else, `ls` shows you the
 whole of PrinTE, and `rm printe.sif` removes it. Apptainer makes your current directory
 visible inside the image, so results land where you ran the command.
@@ -113,7 +115,7 @@ pip install -e .
 printe --version
 ```
 
-You should see `PrinTE 1.0.3`. The `pip install -e .` line is the one that puts `printe`
+You should see `PrinTE 1.0.4`. The `pip install -e .` line is the one that puts `printe`
 on your PATH - without it the quick start below will not run. You can also call
 `bash PrinTE.sh` from inside the clone instead; it is the same program.
 
@@ -329,9 +331,14 @@ PrinTE's burn-in is flexible enough to mimic the composition of almost any real 
    LTR       Gypsy         0.19     0.19         copypaste
    ```
 
-   With the row above and `--intact_TE_percent 20 --frag_TE_percent 10`:
-   intact `LTR/Gypsy` → `20 × 0.19 = 3.8%` of the genome; fragmented `LTR/Gypsy` →
-   `10 × 0.19 = 1.9%`. A ready-made `ratios_ltr_only.tsv` is included for LTR-only studies.
+   The weights are normalized to sum to 1 and are per-insertion draw probabilities: each new
+   TE is first assigned a superfamily with probability equal to its weight (intact and
+   fragmented columns drawn separately), then a random library member of that superfamily.
+   So `LTR/Gypsy` at `0.19` means 19% of new intact insertions are Gypsy; `--intact_TE_percent`
+   and `--frag_TE_percent` set only the total TE amount, and the bp per superfamily also
+   depends on the lengths of its members. `printe-track1 ratios` writes weights as element-count
+   shares by default (`--weights bp` for bp shares).
+   A ready-made `ratios_ltr_only.tsv` is included for LTR-only studies.
 
 **Key burn-in parameters:**
 
@@ -409,6 +416,7 @@ shaped by genome composition, selection, and chromatin.
 - **`--max_size` / `--min_size`** - stop Phase 2 early once a regression projection of the
   terminal genome size is *confidently* above (`--max_size`) or below (`--min_size`) a bound
   (e.g. `1G`, `100M`). Handy for parameter scans that would otherwise blow up or collapse.
+  Early projections can overshoot the final size by several percent, so give the bounds some room.
 - **`--fasta` / `--bed`** - start from your own genome + PrinTE-format BED (skips the burn-in;
   see [Bringing your own genome](#bringing-your-own-genome)).
 - **`--continue`** - resume from the last completed generation in the working directory. Combine

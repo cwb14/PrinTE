@@ -1,0 +1,185 @@
+# Log lines behind numbers quoted on the tutorial page, copied verbatim from our runs.
+# work/ is examples/arabidopsis/work/ of each run. Steps 0-7 come from one run, Steps 8-10 from
+# a run at the tutorial's settings on 16 cores, and the full-search lines from the search behind
+# full_results/. Step 0 was timed by downloading the published PrinTE 1.0.3 image; our steps
+# ran a pre-release build of 1.0.4 that still reported version 1.0.3.
+
+## Step 0: image downloads, at the start of our setup log (times in [hh:mm:ss])
+[18:37:21] pull printe 1.0.3
+[18:38:25] printe pulled OK
+[18:38:25] pull ltrquest sha-5042a1e
+[18:40:29] ltrquest pulled OK
+
+## Step 1: work/logs/01.log, start and end
+== step 01: get the genomes (2026-11-17 19:56:04)
+== step 01 done in 0 min
+
+## Step 2: work/logs/02.log, start and end
+== step 02: check the dated tree (2026-11-17 19:56:33)
+== step 02 done in 0 min
+
+## Step 3: work/logs/03.log, first start and Atha (the run was then stopped on purpose during Aare)
+== step 03: find LTR-RTs in each genome (2026-11-17 19:57:44)
+LTRquest on Atha
+  Miniprot/masking:   0:59
+  LTR annotation:    7:51
+  Total:             9:08
+[INFO] FP fraction: 0/182 = 0.0000 (threshold 0.1)
+FP-correction complete (1 attempt(s), total 10:26).
+
+## Step 3: work/logs/03.log, the restarted run (Aare, Ahal, Alyr, Chis)
+== step 03: find LTR-RTs in each genome (2026-11-17 20:11:49)
+LTRquest on Aare
+  Miniprot/masking:   1:03
+  LTR annotation:    1:05
+  Total:             2:40
+[INFO] FP fraction: 0/394 = 0.0000 (threshold 0.1)
+FP-correction complete (1 attempt(s), total 3:30).
+LTRquest on Ahal
+  Miniprot/masking:   1:09
+  LTR annotation:    29:51
+  Total:             31:44
+[INFO] FP fraction: 0/1097 = 0.0000 (threshold 0.1)
+FP-correction complete (1 attempt(s), total 33:05).
+LTRquest on Alyr
+  Miniprot/masking:   0:56
+  LTR annotation:    13:06
+  Total:             14:32
+[INFO] FP fraction: 0/675 = 0.0000 (threshold 0.1)
+FP-correction complete (1 attempt(s), total 15:02).
+LTRquest on Chis
+  Miniprot/masking:   1:04
+  LTR annotation:    8:45
+  Total:             11:09
+[INFO] FP fraction: 58/2507 = 0.0231 (threshold 0.1)
+FP-correction complete (1 attempt(s), total 11:58).
+== step 03 done in 63 min
+
+## Step 4: work/logs/04.log, start, LTR-RT ages read and used (p-distance up to 0.15), end
+== step 04: rebuild the ancestor of Chis Atha (2026-11-17 21:15:29)
+Reading values for Chis from Chis_depth0_clean_ltr.tsv ...
+  -> 2280 values read from column 18.
+  total_values_read = 2280 , total_values_used_ = 2235 
+Reading values for Atha from Atha_depth0_clean_ltr.tsv ...
+  -> 169 values read from column 18.
+  total_values_read = 169 , total_values_used_ = 162 
+Reading values for Aare from Aare_depth0_clean_ltr.tsv ...
+  -> 378 values read from column 18.
+  total_values_read = 378 , total_values_used_ = 366 
+Reading values for Ahal from Ahal_depth0_clean_ltr.tsv ...
+  -> 1014 values read from column 18.
+  total_values_read = 1014 , total_values_used_ = 984 
+Reading values for Alyr from Alyr_depth0_clean_ltr.tsv ...
+  -> 652 values read from column 18.
+  total_values_read = 652 , total_values_used_ = 627 
+== step 04 done in 0 min
+
+## Step 5: work/logs/05.log (this run used 48 threads)
+== step 05: build the TE library and its ratios (2026-11-18 00:07:32)
+Kmer2LTR: 169 records in 0.8s
+Kmer2LTR: wrote Atha_k2l.perfect_5p.fa (167 records)
+Kmer2LTR: 378 records in 0.7s
+Kmer2LTR: wrote Aare_k2l.perfect_5p.fa (375 records)
+Kmer2LTR: 1014 records in 1.8s
+Kmer2LTR: wrote Ahal_k2l.perfect_5p.fa (1008 records)
+Kmer2LTR: 652 records in 1.4s
+Kmer2LTR: wrote Alyr_k2l.perfect_5p.fa (646 records)
+Kmer2LTR: 2280 records in 4.1s
+Kmer2LTR: wrote Chis_k2l.perfect_5p.fa (2260 records)
+Filler: >DTA_ZM00044_consensus#MITE/DTA
+[STATS]
+  Total sequences:       4457
+  Sequences modified:    8
+  Bases replaced with T: 646
+Library: 4457 sequences; ratios.tsv:
+== step 05 done in 0 min
+
+## Step 6: work/logs/06.log, then work/burnin/pipeline.log (intact copies drawn, counting those that found no room; this run used 48 threads)
+== step 06: build the ancestor genome (burn-in) (2026-11-18 00:07:47)
+Running: python -m printe.synthetic_genome -cds ./TAIR10.cds.fa -out_prefix backbone -chr_number 4 -size 44.96Mb -seed 7 -cds_percent 20
+== step 06 done in 0 min
+Empirical counts: intact=2693 frag=105709
+
+## Step 7: work/logs/07.log, LTRquest on the burn-in (this run used 48 threads)
+== step 07: check LTRquest on the simulated ancestor (2026-11-18 00:08:00)
+[INFO] 3670 elements, 724 families, 8 with >= 10 members
+[INFO] gate 1 passed (safe): 2   gate 2 rescued (recovered): 4   false-positive: 2 families / 2518 elements
+[INFO] FP fraction: 2518/3670 = 0.6861 (threshold 0.1)
+[INFO] masked 13,006,681 bp -> N; wrote burnin_FP_masked.fa
+FP round 1: burnin was masked -> re-detecting next attempt.
+[INFO] 1329 elements, 773 families, 7 with >= 10 members
+[INFO] gate 1 passed (safe): 2   gate 2 rescued (recovered): 5   false-positive: 0 families / 0 elements
+[INFO] FP fraction: 0/1329 = 0.0000 (threshold 0.1)
+FP-correction complete (2 attempt(s), total 16:23).
+== step 07 done in 16 min
+
+## Step 7 again with THREADS=16: the same command on the same burn-in, run to time it
+[INFO] FP fraction: 2518/3670 = 0.6861 (threshold 0.1)
+[INFO] masked 13,006,681 bp -> N; wrote burnin_FP_masked.fa
+[INFO] FP fraction: 0/1329 = 0.0000 (threshold 0.1)
+FP-correction complete (2 attempt(s), total 31:04).
+benchmark IDENTICAL to the 48-thread run
+
+## Step 8: work/logs/08.log (10 runs sharing 16 threads)
+== step 08: evolve the ancestor toward Chis (2026-11-18 07:05:31)
+Branch: 8.9 million years = 8900000 generations; simulated as 20 snapshots x 445000 = 8900000 generations
+On target = finished with a genome of 75524629 to 78607267 bp
+  Each task: 1 thread(s)  (16 total / 10 tasks)
+[INFO] Date: Wed Nov 18 07:05:34 EST 2026
+[INFO] All tasks complete: Wed Nov 18 07:08:11 EST 2026
+Scanned:   3 finished, 7 stopped early, 0 in-progress (skipped)
+Freed:     7.89 GB across 384 files
+Runs by outcome (hit = finished inside the size band):
+  too_large 4
+  too_small 6
+  hit 0
+== step 08 done in 2 min
+
+## Our full search: Step 8's commands with FULL=1, run round by round by a script that kept our jobs within the server's thread budget, in rounds of 100 runs of 1 thread each: its log, one line per round
+2026-11-18 00:25:10 round 0 launched with K=100 runs, 1 thread each
+2026-11-18 00:30:15 round 0 harvested | hits so far: 0 / 200 | runs so far: 100 | zero-hit streak 0
+2026-11-18 00:39:45 round 1 harvested | hits so far: 17 / 200 | runs so far: 200 | zero-hit streak 0
+2026-11-18 00:45:24 round 2 harvested | hits so far: 46 / 200 | runs so far: 300 | zero-hit streak 0
+2026-11-18 00:55:00 round 3 harvested | hits so far: 82 / 200 | runs so far: 400 | zero-hit streak 0
+2026-11-18 01:06:01 round 4 harvested | hits so far: 110 / 200 | runs so far: 500 | zero-hit streak 0
+2026-11-18 01:17:03 round 5 harvested | hits so far: 134 / 200 | runs so far: 600 | zero-hit streak 0
+2026-11-18 01:28:00 round 6 harvested | hits so far: 165 / 200 | runs so far: 700 | zero-hit streak 0
+2026-11-18 01:41:22 round 7 harvested | hits so far: 196 / 200 | runs so far: 800 | zero-hit streak 0
+2026-11-18 01:57:13 round 8 harvested | hits so far: 225 / 200 | runs so far: 900 | zero-hit streak 0
+2026-11-18 01:57:13 STOP: target reached: 225 hits
+
+## Step 9: work/logs/09.log (2 evolved genomes, 16 threads)
+== step 09: find LTR-RTs in the evolved genomes (2026-11-18 07:08:15)
+2 finished runs to re-annotate
+LTRquest on insertion_rates_1.28229654489e-11_deletion_rates_1.09137139377e-15_solo_ratio_20_length_bias_9/gen8900000_final.fasta
+[INFO] FP fraction: 804/5688 = 0.1414 (threshold 0.1)
+[INFO] masked 11,110,931 bp -> N; wrote gen8900000_LTR_FP_masked.fa
+[INFO] FP fraction: 0/6504 = 0.0000 (threshold 0.1)
+FP-correction complete (2 attempt(s), total 17:21).
+LTRquest on insertion_rates_1.17800476542e-11_deletion_rates_1.21074489845e-17_solo_ratio_45_length_bias_0/gen8900000_final.fasta
+[INFO] FP fraction: 765/5086 = 0.1504 (threshold 0.1)
+[INFO] masked 11,021,398 bp -> N; wrote gen8900000_LTR_FP_masked.fa
+[INFO] FP fraction: 0/5877 = 0.0000 (threshold 0.1)
+FP-correction complete (2 attempt(s), total 14:36).
+== step 09 done in 32 min
+
+## Step 10: work/logs/10.log
+== step 10: score the fit to Chis (2026-11-18 07:40:51)
+Found 225 dirs: 225 to process, 0 skipped (missing files/bad name).
+Wrote 225 rows to composite_full.tsv
+Found 10 dirs: 2 to process, 8 skipped (missing files/bad name).
+Wrote 10 rows to composite_yours.tsv
+=== Parameter ranges (full dataset – unfiltered) ===
+insertion_rate      : min = 1.26282e-11, max = 1.46161e-11, (n=225)
+deletion_rate       : min = 1.0655e-17, max = 2.0658e-11, (n=225)
+solo_rate           : min = 5, max = 95, (n=225)
+length_bias         : min = 0, max = 10, (n=225)
+=== Sensitivity summary – RandomForest, cross-validated (full dataset – unfiltered) ===
+  Joint R² (5-fold CV): -0.1435  (+/- 0.3406)
+  Joint R² (OOB):       -0.0939
+wrote fit.png
+== step 10 done in 0 min
+
+## LTRquest on a 64.9 Mb evolved genome in an earlier test, 16 threads (GNU time -v)
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 26:47.96
+	Maximum resident set size (kbytes): 8704876

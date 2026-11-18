@@ -6,22 +6,24 @@ For every directory matching insertion_rates_*_deletion_rates_* in the
 working directory, the script:
   1. Finds the highest-numbered gen<N>_final.fasta inside it.
   2. Checks whether that file exists (→ "complete").
-  3. Records the file size and compares it to --target-size (±10%).
+  3. Records its genome size in bp and compares it to --target-size (±10%).
 
 Outputs three stanzas:
   ALL        – every matching directory
   COMPLETE   – directories that contain the highest gen*_final.fasta
-  BALLPARK   – complete dirs whose final fasta is within 10 % of --target-size
+  BALLPARK   – complete dirs whose final genome is within 10 % of --target-size
 
 Usage:
-  python scan_results.py --target-size 211630673
-  python scan_results.py --target-size 211630673 --dir /path/to/runs
-  python scan_results.py --target-size 211630673 --ball-pct 15
+  python -m printe.grid.scan_results --target-size 211630673
+  python -m printe.grid.scan_results --target-size 211630673 --dir /path/to/runs
+  python -m printe.grid.scan_results --target-size 211630673 --ball-pct 15
 """
 
 import argparse
 import re
 from pathlib import Path
+
+from .grid_utils import genome_bp
 
 DIR_RE = re.compile(
     r"insertion_rates_([^_]+)_deletion_rates_([^_]+)"
@@ -45,9 +47,10 @@ def find_highest_gen_fasta(d: Path):
     return best_n, best_path
 
 
-def file_size(p: Path) -> int:
+def genome_size(p: Path) -> int:
+    """Genome size in bp (a <fasta>.fai beside it is used when not older); 0 if unreadable."""
     try:
-        return p.stat().st_size
+        return genome_bp(p)
     except OSError:
         return 0
 
@@ -93,7 +96,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--target-size", "-ts", type=float, required=True,
-                    help="Target genome size in bytes (fasta file size to aim for).")
+                    help="Target genome size in bp.")
     ap.add_argument("--ball-pct", "-bp", type=float, default=10.0,
                     help="Percentage tolerance around --target-size for BALLPARK (default: 10).")
     ap.add_argument("--suggest-pct", "-sp", type=float, default=50.0,
@@ -128,7 +131,7 @@ def main():
             continue  # no gen*_final.fasta at all
 
         _, fasta_path = result
-        fsize = file_size(fasta_path)
+        fsize = genome_size(fasta_path)
 
         ok_stats.add(ins, dele)
 
@@ -141,7 +144,7 @@ def main():
     ok_stats.print_block("COMPLETE directories (contain highest gen*_final.fasta)")
     print()
     ball_stats.print_block(
-        f"BALLPARK (highest gen*_final.fasta size within "
+        f"BALLPARK (highest gen*_final.fasta genome size, bp, within "
         f"{args.target_size:g} \u00b1 {args.ball_pct:g}%)"
     )
 

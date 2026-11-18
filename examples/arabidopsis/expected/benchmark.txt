@@ -1,0 +1,9 @@
+Subset BED via --printe-intact: 1393 intact LTR-RT entries
+Overlapping entries: 1319 (1319 unique)        [TP: 1319 predicted-side / 1319 truth-side]
+Entries unique to SCN/PASS file: 10        [FP]
+Entries unique to BED file: 74        [FN]
+
+Precision = 0.9925   (TP_pred 1319 / predictions 1329)
+Recall    = 0.9469   (TP_truth 1319 / truths 1393)   [= sensitivity]
+F1        = 0.9691
+FDR       = 0.0075   (1 - precision)

@@ -9,7 +9,6 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from pathlib import Path
 
 DIR_REGEX = re.compile(
     r"^insertion_rates_(?P<insertion_rate>[^_]+)"
@@ -138,6 +137,29 @@ class ProgressTracker:
         )
 
 
+def build_compare_cmd(job):
+    """Return the compare_genomes.py command line for one job tuple."""
+    (d,
+     insertion_rate, deletion_rate, solo_ratio, length_bias,
+     exp_fasta, exp_tsv,
+     compare_script, ref_tsv, ref_fasta, dist_metric, alphas, pdist_col) = job
+    # Default: run the packaged module (it imports from the printe package,
+    # so it cannot be launched by file path). A custom script runs by path.
+    runner = [compare_script] if compare_script else ["-m", "printe.grid.compare_genomes"]
+    return [
+        sys.executable,  # same python interpreter
+        *runner,
+        "--ref-tsv", ref_tsv,
+        "--exp-tsv", exp_tsv,
+        "--ref-fasta", ref_fasta,
+        "--exp-fasta", exp_fasta,
+        "--dist-metric", dist_metric,
+        "--pdist-col", str(pdist_col),
+        "--alphas",
+        *(str(a) for a in alphas),
+    ]
+
+
 def run_compare_job(job, progress=None):
     """
     Run compare_genomes.py for one simulation directory.
@@ -145,24 +167,14 @@ def run_compare_job(job, progress=None):
     job is a tuple:
       (d, insertion_rate, deletion_rate, solo_ratio, length_bias,
        exp_fasta, exp_tsv,
-       compare_script, ref_tsv, ref_fasta, dist_metric, alphas)
+       compare_script, ref_tsv, ref_fasta, dist_metric, alphas, pdist_col)
     """
     (d,
      insertion_rate, deletion_rate, solo_ratio, length_bias,
      exp_fasta, exp_tsv,
-     compare_script, ref_tsv, ref_fasta, dist_metric, alphas) = job
+     compare_script, ref_tsv, ref_fasta, dist_metric, alphas, pdist_col) = job
 
-    cmd = [
-        sys.executable,  # same python interpreter
-        compare_script,
-        "--ref-tsv", ref_tsv,
-        "--exp-tsv", exp_tsv,
-        "--ref-fasta", ref_fasta,
-        "--exp-fasta", exp_fasta,
-        "--dist-metric", dist_metric,
-        "--alphas",
-        *(str(a) for a in alphas),
-    ]
+    cmd = build_compare_cmd(job)
 
     result = subprocess.run(
         cmd,
@@ -172,7 +184,7 @@ def run_compare_job(job, progress=None):
 
     if result.returncode != 0:
         print(
-            f"\n{os.path.basename(compare_script)} failed for {d} "
+            f"\n{os.path.basename(compare_script or 'compare_genomes')} failed for {d} "
             f"(exit {result.returncode}); stderr:\n{result.stderr}",
             file=sys.stderr,
         )
@@ -183,7 +195,7 @@ def run_compare_job(job, progress=None):
     metrics = parse_compare_output(result.stdout)
     if metrics is None:
         print(
-            f"\nCould not parse metrics from {os.path.basename(compare_script)} output for {d}",
+            f"\nCould not parse metrics from {os.path.basename(compare_script or 'compare_genomes')} output for {d}",
             file=sys.stderr,
         )
         if progress:
@@ -233,8 +245,9 @@ def build_parser():
     )
     parser.add_argument(
         "--compare-script",
-        default=str(Path(__file__).resolve().parent / "compare_genomes.py"),
-        help="Path to compare_genomes.py (default: the copy shipped alongside this script)",
+        default=None,
+        help="Path to a custom comparison script to run instead of the packaged "
+             "printe.grid.compare_genomes module (default: run the packaged module)",
     )
     parser.add_argument(
         "--ref-tsv",
@@ -244,7 +257,8 @@ def build_parser():
     parser.add_argument(
         "--ref-fasta",
         required=True,
-        help="Reference FASTA path (e.g. ../Athal.fa)",
+        help="Reference genome: a FASTA or its .fai index (e.g. ../Athal.fa.fai). "
+             "A FASTA's own <fasta>.fai is used when it is not older than the FASTA.",
     )
     parser.add_argument(
         "--output",
@@ -260,8 +274,9 @@ def build_parser():
     parser.add_argument(
         "--gen-prefix",
         default="gen5100000_final.fasta",
-        help="Base name of generated FASTA/TSV prefix (default: gen5100000_final.fasta). "
-             "Ignored when --exp-tsv-name is set.",
+        help="Name of the final genome inside each simulation directory: the FASTA or its "
+             ".fai index, e.g. gen5100000_final.fasta.fai (default: gen5100000_final.fasta). "
+             "Without --exp-tsv-name, the LTR table's name is also derived from it.",
     )
     parser.add_argument(
         "--exp-tsv-name",
@@ -292,6 +307,15 @@ def build_parser():
              "genome_size). Default 0 0 10 1 = distribution x10, genome x1.",
     )
     parser.add_argument(
+        "--pdist-col",
+        default="auto",
+        help="Column holding the LTR age (p-distance), forwarded to "
+             "compare_genomes.py: a header name such as p_dist, or a 1-based "
+             "column number. 'auto' (default) uses the p_dist column of a '#' "
+             "header line (LTRquest), else raw_d (synLTR), and column 7 for a "
+             "headerless table.",
+    )
+    parser.add_argument(
         "--threads",
         type=int,
         default=1,
@@ -301,8 +325,21 @@ def build_parser():
     return parser
 
 
-def main():
-    args = build_parser().parse_args()
+def _check_reference(args):
+    """Read the reference once, before any run, so a table or genome the comparison
+    cannot read stops the scoring with one message instead of failing every run."""
+    from .compare_genomes import fasta_genome_size, read_tsv_metrics
+    try:
+        read_tsv_metrics(args.ref_tsv, args.pdist_col)
+        fasta_genome_size(args.ref_fasta)
+    except (ValueError, OSError) as e:
+        sys.exit(f"ERROR: cannot use the reference: {e}")
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    if args.compare_script is None:
+        _check_reference(args)
 
     # Find all candidate directories
     candidate_dirs = sorted(
@@ -312,6 +349,16 @@ def main():
     if not candidate_dirs:
         print("No matching directories found.", file=sys.stderr)
         sys.exit(1)
+
+    # --- The exp TSV's name inside each simulation directory ---
+    if args.exp_tsv_name:
+        # User explicitly provided a fixed TSV filename; use it directly.
+        tsv_name = args.exp_tsv_name
+    else:
+        # Derive TSV name from gen_prefix (original behaviour).
+        base_noext = re.sub(r"\.(?:fasta|fa)$", "", os.path.basename(args.gen_prefix))
+        base_noext = re.sub(r"_final$", "", base_noext)
+        tsv_name = base_noext + "_ltr_r1_kmer2ltr_dedup"
 
     rows = []  # successfully parsed rows
     skipped_param_rows = []  # dirs missing prereq files but with valid params
@@ -332,16 +379,7 @@ def main():
         length_bias    = m.group("length_bias")
 
         exp_fasta = os.path.join(d, args.gen_prefix)
-
-        # --- Determine exp TSV path ---
-        if args.exp_tsv_name:
-            # User explicitly provided a fixed TSV filename; use it directly.
-            exp_tsv = os.path.join(d, args.exp_tsv_name)
-        else:
-            # Derive TSV name from gen_prefix (original behaviour).
-            base_noext = re.sub(r"\.(?:fasta|fa)$", "", os.path.basename(exp_fasta))
-            base_noext = re.sub(r"_final$", "", base_noext)
-            exp_tsv = os.path.join(d, base_noext + "_ltr_r1_kmer2ltr_dedup")
+        exp_tsv = os.path.join(d, tsv_name)
 
         missing = False
         if not os.path.exists(exp_fasta):
@@ -373,6 +411,7 @@ def main():
             args.ref_fasta,
             args.dist_metric,
             args.alphas,
+            args.pdist_col,
         ))
 
     print(
@@ -405,9 +444,25 @@ def main():
 
         progress.finish()
 
+    if not rows:
+        # Nothing was scored: stop rather than write a table of made-up (imputed) scores
+        n_runs = len(jobs) + len(skipped_param_rows)
+        if n_runs == 0:
+            sys.exit("ERROR: no folder matching --pattern is named like "
+                     "insertion_rates_<i>_deletion_rates_<d>_solo_ratio_<s>_length_bias_<k>; "
+                     f"nothing written to {args.output}.")
+        why = []
+        if jobs:
+            why.append(f"{len(jobs)} failed (see the messages above)")
+        if skipped_param_rows:
+            why.append(f"{len(skipped_param_rows)} have no {args.gen_prefix} or no {tsv_name} "
+                       "(the run's LTR table, made by re-annotating its final genome)")
+        sys.exit(f"ERROR: none of the {n_runs} runs could be scored: {'; '.join(why)}. "
+                 f"Nothing written to {args.output}.")
+
     # If we have at least one valid row, compute max metrics and
     # impute values for skipped_param_rows as max + 0.1
-    if rows and skipped_param_rows:
+    if skipped_param_rows:
         offset = 0.1
 
         imputed_d_sample       = max(r[11] for r in rows) + offset
@@ -431,21 +486,6 @@ def main():
                 args.alphas[3], # alpha_genome_size  (genome weight; alphas=(...,dist,genome))
                 args.alphas[2], # alpha_distribution (distribution weight)
                 imputed_composite,
-            ])
-
-    elif not rows and skipped_param_rows:
-        print(
-            "Warning: no successful compare_genomes.py runs; "
-            "imputing all metrics as 0.1 for skipped dirs.",
-            file=sys.stderr,
-        )
-        for params in skipped_param_rows:
-            rows.append(params + [
-                0, 0, 0, 0, 0, 0, 0.0,
-                0.1, 0.1, 0.1, 0.1,
-                # alpha cols in header order: sample, length, genome, distribution
-                args.alphas[0], args.alphas[1], args.alphas[3], args.alphas[2],
-                0.1,
             ])
 
     # Write output matrix

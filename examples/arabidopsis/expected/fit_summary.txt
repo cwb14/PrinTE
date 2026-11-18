@@ -1,0 +1,6 @@
+Best fit of our full search (lowest Composite = closest to Chis; alphas 0 0 10 1), 225 runs on target scored
+insertion rate 1.36982368008e-11  deletion rate 1.4257579867e-16  solo-LTR % 70  length bias 3  Composite 0.974191
+                        Chis    best fit
+LTR-RTs                 2280        6151
+LTR-RT bp           14873844    26333276
+genome bp           77065948    77839695

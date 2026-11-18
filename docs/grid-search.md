@@ -48,14 +48,22 @@ python -m printe.grid.guided_search init \
     --sr-start 5 --sr-end 95 --sr-step 5 --k-start 0 --k-end 10 --k-step 1 \
     --printe-script ./PrinTE.sh \
     --ge 5400000 --st 54000 --mut 2e-9 --tstv 2.0 \
-    --mxgs 211730673 --mngs 211530673 \
+    --mxgs 215863286 --mngs 207398060 \
     --bed burnin.bed --fasta burnin.fasta \
     --clean-lib lib_clean.fa --ratios "$RATIOS" \
     --threads 250
 ```
 
-`--mxgs`/`--mngs` bracket the target genome size in bytes (≈ the real genome's bp); the search
-prioritizes parameter combinations whose terminal genome lands inside that band. Set `--ge`/`--st`
+`--mxgs`/`--mngs` bracket the target genome size in bp (e.g. the real genome's length ±2%). A run
+counts as a **hit** only if it finished *and* its final genome is inside that band; the search
+prioritizes parameter combinations that give hits. `next` learns from every run so far, finished or
+stopped early, and needs at least 30 of them, so give `init` 30 or more `--samples`. PrinTE stops a run early
+when its projected final size is confidently outside the bounds, but early projections overshoot: in a
+20-iteration Arabidopsis run the projection was 5-8% above the true final size at 15% of the run, 2-3% at
+25%, and near zero by 50%. A tight band therefore stops runs that would have finished on target. `init`
+gives PrinTE a wider early-stop band, `--mxgs` and `--mngs` widened by `--stop-margin` (default 0.10, i.e.
+10% each side; 0 turns it off). The value is saved in `search_state.json`, so `next` and `run_loop` reuse it,
+and hits are still judged on the narrow `--mxgs`/`--mngs` band. Set `--ge`/`--st`
 so the run spans your branch (a 5.4-My branch at 100-yr generations is `--ge 5400000`).
 
 `init` writes the launcher into `slurm_grid/`. **Choose local or SLURM:**
@@ -73,6 +81,17 @@ so the run spans your branch (a 5.4-My branch at 100-yr generations is `--ge 540
   run it from the directory containing `search_state.json` (written by `init`). It only drives
   the **local** launcher.
 
+  **From the container image** the same steps run inside it. Apptainer only sees the current
+  directory (and `$HOME`); add `-B /path` for files elsewhere:
+
+  ```bash
+  apptainer exec printe.sif printe-grid init ... --printe-script /opt/printe/PrinTE.sh
+  apptainer exec printe.sif bash slurm_grid/submit_array.sh
+  apptainer exec printe.sif printe-grid harvest      # then: printe-grid next
+  # or the whole loop:
+  apptainer exec printe.sif python -m printe.grid.run_loop --target-hits 200 --max-rounds 500
+  ```
+
 - **SLURM.** Add `--scheduler slurm --slurm-partition <p> --slurm-cpus 48 --slurm-mem 120G
   --slurm-time 24:00:00` to the `init` command; it writes `slurm_grid/submit_array.sbatch`, which
   you submit with `sbatch slurm_grid/submit_array.sbatch`. On SLURM, drive the rounds manually
@@ -82,20 +101,20 @@ so the run spans your branch (a 5.4-My branch at 100-yr generations is `--ge 540
 
 The grid runs skip post-processing for speed, so the simulated genomes are **not** dated
 automatically. Annotate each one's LTR-RTs with the **same tool you used to benchmark**
-([synLTR](#annotating-ltr-rts-and-building-a-species-specific-library)), producing in every
-simulation directory a `<genome>_r1_ltr.tsv` table (**column 1 = `chrom:start-end`, column 7 =
-p-distance** - exactly what the scorer reads). `scripts/discover_ltr.sh` is a template that loops
-over every simulation directory and runs the annotation; edit its target FASTA name and paths to
-match your run. Build the **reference** table the same way on your real genome.
+([LTRquest](#annotating-ltr-rts-and-building-a-species-specific-library)), producing in every
+simulation directory a `<genome>_depth0_clean_ltr.tsv` table (a `#` header line; **`seq_id` =
+`chrom:start-end`, age in the column named `p_dist`**, which is what the scorer reads by name).
+`scripts/discover_ltr.sh` loops over every simulation directory and runs LTRquest (from the image
+or an installed copy); see its header for the settings. Build the **reference** table the same way on your real genome.
 
 ### Step 3 - score and visualize
 
 ```bash
 python -m printe.grid.build_composite_matrix \
-    --ref-tsv real_genome_LTR.tsv --ref-fasta real_genome.fa \
+    --ref-tsv real_genome_depth0_clean_ltr.tsv --ref-fasta real_genome.fa.fai \
     --gen-prefix gen5400000_final.fasta \
-    --exp-tsv-name gen5400000_final_r1_ltr.tsv \
-    --dist-metric rms --alphas 0 0 10 1 \
+    --exp-tsv-name gen5400000_depth0_clean_ltr.tsv \
+    --dist-metric rms --alphas 0 0 10 1 --pdist-col p_dist \
     --output composite_matrix.tsv --threads 64
 
 # Best-fitting parameters = the row with the lowest Composite (column 20).
@@ -105,16 +124,18 @@ python -m printe.grid.build_composite_matrix \
 python -m printe.grid.contour_plot --input composite_matrix.tsv
 ```
 
-- **`real_genome.fa` / `real_genome_LTR.tsv`** are your real target assembly and *its* LTR-RT
-  table, produced by the **same** re-annotation command as the simulations (so the columns match).
+- **`real_genome.fa.fai` / `real_genome_depth0_clean_ltr.tsv`** are the index of your real target
+  assembly (`samtools faidx real_genome.fa`; a plain FASTA also works, and `--gen-prefix` can be
+  a `.fai` too) and *its* LTR-RT table, produced by the **same** re-annotation command as the simulations (so the columns match).
 - **`--gen-prefix`** must equal the FASTA filename inside each simulation directory;
-  **`--exp-tsv-name`** is the basename of the per-simulation LTR TSV inside each directory. If your
-  re-annotation wrote a different name (e.g. `<prefix>_kmer2ltr_dedup`), either rename it in each
-  directory or pass that name to `--exp-tsv-name`.
+  **`--exp-tsv-name`** is the basename of the per-simulation LTR TSV inside each directory. Always
+  pass it: `scripts/discover_ltr.sh` writes `<prefix>_depth0_clean_ltr.tsv`, where the prefix is
+  the genome's name without `_final.fasta`, e.g. `gen5400000_depth0_clean_ltr.tsv`.
 - **Reading the winner:** the first four columns of the top row are your best-fit
   `insertion_rate`, `deletion_rate`, `solo_ratio`, `length_bias`. `--alphas` weights the four
-  distance terms (count, length, genome size, age distribution); `0 0 10 1` weights genome size
-  most heavily and age distribution next.
+  distance terms in the order LTR-RT count, LTR-RT bp, age distribution, genome size; `0 0 10 1`
+  ignores count and bp, weights the age distribution ×10 and genome size ×1. `--pdist-col p_dist`
+  names the age column; a table without the header is refused rather than guessed.
 
 `contour_plot.py` writes pairwise contour maps of the Composite score and prints a sensitivity
 report (parameter ranges, correlations, and confidence intervals for the optimum).

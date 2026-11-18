@@ -58,7 +58,7 @@ def _emit_projection_line(i, n, target, point, lo, hi, r2):
 def main():
     p = argparse.ArgumentParser(description="PrinTE projection + hard-breach check")
     p.add_argument("--iters", required=True, help="comma-separated iteration indices (incl. 0 anchor)")
-    p.add_argument("--sizes", required=True, help="comma-separated byte sizes, aligned with --iters")
+    p.add_argument("--sizes", required=True, help="comma-separated genome sizes in bp, aligned with --iters")
     p.add_argument("--target", type=int, required=True, help="terminal iteration count")
     p.add_argument("--mxgs", type=int, default=None)
     p.add_argument("--mngs", type=int, default=None)
@@ -79,13 +79,13 @@ def main():
 
     if args.mxgs is not None and last > args.mxgs and last > prev:
         _emit_projection_line(i, n, args.target, point, lo, hi, r2)
-        print(f"Empirical PI lower bound ({point} bytes) exceeds maximum ({args.mxgs} bytes).")
+        print(f"Empirical PI lower bound ({point} bp) exceeds maximum ({args.mxgs} bp).")
         print(f"Confidently above target (hard breach). Stopping at iteration {i}.")
         sys.exit(10)
 
     if args.mngs is not None and last < args.mngs and last < prev:
         _emit_projection_line(i, n, args.target, point, lo, hi, r2)
-        print(f"Empirical PI upper bound ({point} bytes) is below minimum ({args.mngs} bytes).")
+        print(f"Empirical PI upper bound ({point} bp) is below minimum ({args.mngs} bp).")
         print(f"Confidently below target (hard breach). Stopping at iteration {i}.")
         sys.exit(11)
 

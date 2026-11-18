@@ -20,8 +20,8 @@ annotation pipeline. **Do this once before either track.**
    ```
 
 2. **Annotate the LTR-RTs** in `burnin.fasta`. We recommend
-   [synLTR](#annotating-ltr-rts-and-building-a-species-specific-library) (below): with
-   `--out_prefix burnin` it writes `burnin_r1_ltr.tsv`, whose column 1 is the `chrom:start-end`
+   [LTRquest](#annotating-ltr-rts-and-building-a-species-specific-library) (below): with
+   `--out_prefix burnin` it writes `burnin_depth0_clean_ltr.tsv`, whose column 1 is the `chrom:start-end`
    locus - exactly what `-pass_scn` reads. Any LTR finder works as long as you hand `bedtools.py`
    an SCN or PASS file (an SCN line has ≥12 whitespace columns with start/end in columns 1–2 and
    the sequence name last; a PASS line starts `chr:start..end`). Use the **same pipeline on your
@@ -31,7 +31,7 @@ annotation pipeline. **Do this once before either track.**
 
    ```bash
    python -m printe.util.bedtools \
-       -pass_scn burnin_r1_ltr.tsv \
+       -pass_scn burnin_depth0_clean_ltr.tsv \
        -bed burnin.bed --printe-intact \
        -r 0.9
    ```

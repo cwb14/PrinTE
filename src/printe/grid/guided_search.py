@@ -26,6 +26,7 @@ from .grid_utils import (
     build_printe_cmd,
     dir_name_from_combo,
     format_sci,
+    genome_bp,
     read_combo_from_tsv,
     validate_inputs,
     write_combos_tsv,
@@ -172,12 +173,41 @@ def parse_last_projection(log_path: Path) -> dict | None:
     }
 
 
+def finished_sizes(tsv_path: Path) -> tuple[dict, float]:
+    """
+    Final genome sizes (bp) of the finished runs in an earlier training_data.tsv,
+    keyed by (ins, del, sr, k), and the time that table was last written.
+    """
+    tsv_path = Path(tsv_path)
+    if not tsv_path.exists():
+        return {}, 0.0
+    sizes = {(r["ins"], r["del"], r["sr"], r["k"]): r["genome_size"]
+             for r in read_training_data(tsv_path) if r["source"] == "completed"}
+    return sizes, tsv_path.stat().st_mtime
+
+
+def _final_genome_bp(fasta: Path, known: int | None, known_at: float) -> int:
+    """
+    Size in bp of a finished run's final genome. A size from an earlier harvest is
+    reused when the file has not changed since that table was written, so a harvest
+    does not read every finished genome again. A size equal to the file's byte count
+    was recorded as file bytes, not bp, and is measured again.
+    """
+    if known is not None:
+        st = fasta.stat()
+        if st.st_mtime <= known_at and known != st.st_size:
+            return known
+    return genome_bp(fasta)
+
+
 def harvest_results(
     run_dir: Path,
     ge: int,
     mngs: int,
     mxgs: int,
     current_round: int,
+    known_sizes: dict | None = None,
+    known_at: float = 0.0,
 ) -> list[dict]:
     """
     Scan simulation directories under run_dir, build training rows.
@@ -192,10 +222,14 @@ def harvest_results(
         Min/max genome size bounds for the target range.
     current_round : int
         Round number to tag in training data.
+    known_sizes, known_at : dict, float
+        Final sizes from an earlier harvest and when they were written
+        (see finished_sizes); a final genome unchanged since is not read again.
 
     Returns a list of row dicts (one per parseable simulation).
     Skips directories with no parseable output.
     """
+    known_sizes = known_sizes or {}
     run_dir = Path(run_dir)
     terminal_name = f"gen{ge}_final.fasta"
     rows = []
@@ -213,8 +247,15 @@ def harvest_results(
         terminal_file = entry / terminal_name
 
         if terminal_file.exists():
-            # Completed simulation: use actual file size
-            genome_size = terminal_file.stat().st_size
+            # Completed simulation: label by final genome size in bp
+            genome_size = _final_genome_bp(
+                terminal_file, known_sizes.get((ins, del_, sr, k)), known_at)
+            if genome_size > mxgs:
+                direction = "too_large"
+            elif genome_size < mngs:
+                direction = "too_small"
+            else:
+                direction = "hit"
             rows.append({
                 "round": current_round,
                 "ins": ins,
@@ -223,7 +264,7 @@ def harvest_results(
                 "k": k,
                 "genome_size": genome_size,
                 "source": "completed",
-                "direction": "hit",
+                "direction": direction,
                 "r2": "",
                 "pi_lo": "",
                 "pi_hi": "",
@@ -516,6 +557,7 @@ def create_search_state(
     printe_args: dict,
     slurm_args: dict,
     param_ranges: dict | None = None,
+    stop_margin: float = 0.0,
 ) -> None:
     """
     Initialise a search_state.json file for a new guided search run.
@@ -534,6 +576,9 @@ def create_search_state(
         Passthrough arguments for PrinTE and SLURM job submission.
     param_ranges : dict, optional
         Extra parameter range info to merge into the state dict.
+    stop_margin : float
+        Fraction by which the early-stop band passed to PrinTE is widened on
+        each side of [mngs, mxgs]. Hits are still judged on [mngs, mxgs].
     """
     state = {
         "round": 0,
@@ -541,6 +586,7 @@ def create_search_state(
         "mngs": mngs,
         "mxgs": mxgs,
         "target_midpoint": (mngs + mxgs) // 2,
+        "stop_margin": stop_margin,
         "alpha": alpha,
         "total_sims_launched": 0,
         "total_completions": 0,
@@ -613,6 +659,19 @@ def update_search_state(
 # CLI: argument parsing
 # ---------------------------------------------------------------------------
 
+def _stop_margin(text: str) -> float:
+    """--stop-margin: a fraction from 0 up to, not including, 1."""
+    try:
+        frac = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a number: {text!r}") from None
+    if not 0 <= frac < 1:  # also refuses nan
+        raise argparse.ArgumentTypeError(
+            f"must be from 0 up to (not including) 1, got {text}; at 1 or more the "
+            "lower early-stop bound -mngs would fall to 0 or below")
+    return frac
+
+
 def add_printe_args(parser):
     """Add PrinTE pass-through arguments."""
     parser.add_argument("--printe-script", required=True)
@@ -621,6 +680,12 @@ def add_printe_args(parser):
     parser.add_argument("--mut", required=True)
     parser.add_argument("--mxgs", type=int, required=True)
     parser.add_argument("--mngs", type=int, required=True)
+    parser.add_argument("--stop-margin", type=_stop_margin, default=0.10, metavar="FRAC",
+        help="Widen the early-stop band given to PrinTE by FRAC on each side "
+             "(-mxgs = mxgs*(1+FRAC), -mngs = mngs*(1-FRAC)); hits are still judged on "
+             "[mngs, mxgs]. Early projections overshoot the final size (up to +8%% at "
+             "15%% of a run), so a tight band stops good runs. 0 = no margin; must be "
+             "below 1. Default: 0.10.")
     parser.add_argument("--tstv", type=float, required=True)
     parser.add_argument("--threads", "-t", type=int, required=True)
     parser.add_argument("--bed", required=True)
@@ -739,6 +804,7 @@ def parse_run_one_args():
     p.add_argument("--combo-file", required=True)
     p.add_argument("--combo-index", type=int, required=True)
     add_printe_args(p)
+    p.set_defaults(stop_margin=0.0)  # the launcher always passes it explicitly
     return p.parse_args()
 
 
@@ -839,7 +905,7 @@ def cmd_init(args):
     # Persist state
     printe_args = {k: getattr(args, k) for k in
         ["printe_script", "ge", "st", "mut", "mxgs", "mngs",
-         "tstv", "threads", "bed", "fasta", "te_lib", "clean_lib", "ratios"]}
+         "stop_margin", "tstv", "threads", "bed", "fasta", "te_lib", "clean_lib", "ratios"]}
     slurm_args_dict = {k: getattr(args, k) for k in
         ["slurm_dir", "slurm_job_name", "slurm_partition", "slurm_account",
          "slurm_qos", "slurm_cpus", "slurm_mem", "slurm_time", "slurm_outdir",
@@ -856,7 +922,8 @@ def cmd_init(args):
     state_path = Path("search_state.json")
     create_search_state(state_path, ge=args.ge, mngs=args.mngs, mxgs=args.mxgs,
                         alpha=args.alpha, printe_args=printe_args,
-                        slurm_args=slurm_args_dict, param_ranges=param_ranges)
+                        slurm_args=slurm_args_dict, param_ranges=param_ranges,
+                        stop_margin=args.stop_margin)
     update_search_state(state_path, round_num=0, samples=len(combos),
                         round_type="exploration", explore_frac=None, completions=0,
                         alpha_decay=1.0)  # no decay on init
@@ -905,19 +972,21 @@ def cmd_harvest(args):
     print(f"  Terminal gen: gen{ge}_final.fasta")
     print(f"  Target range: [{mngs:,} .. {mxgs:,}]")
 
-    rows = harvest_results(run_dir, ge, mngs, mxgs, current_round)
+    tsv_path = Path("training_data.tsv")
+    known_sizes, known_at = finished_sizes(tsv_path)
+    rows = harvest_results(run_dir, ge, mngs, mxgs, current_round, known_sizes, known_at)
 
     completed = sum(1 for r in rows if r["source"] == "completed")
     projected = sum(1 for r in rows if r["source"] == "projected")
     too_large = sum(1 for r in rows if r["direction"] == "too_large")
     too_small = sum(1 for r in rows if r["direction"] == "too_small")
+    hits = sum(1 for r in rows if r["direction"] == "hit")
 
-    tsv_path = Path("training_data.tsv")
     write_training_data(tsv_path, rows, append=tsv_path.exists())
     all_rows = read_training_data(tsv_path)
 
     print(f"\nHarvested: {completed} completed, {projected} projected")
-    print(f"  Direction: {too_large} too_large, {too_small} too_small, {completed} hit")
+    print(f"  Direction: {too_large} too_large, {too_small} too_small, {hits} hit")
     print(f"  Total training data: {len(all_rows)} rows")
     print(f"  Written to: {tsv_path}")
 
@@ -927,6 +996,13 @@ def cmd_harvest(args):
         print(f"\nWARNING: All {len(all_rows)} observations are {d}. The viable region may be "
               f"outside your parameter bounds. Consider shifting --ins-start/--ins-end "
               f"or --del-start/--del-end.")
+
+
+def _launch_namespace(state: dict) -> argparse.Namespace:
+    """Namespace the launcher writers read, rebuilt from search_state.json."""
+    ns = {**state.get("printe_args", {}), **state.get("slurm_args", {})}
+    ns["stop_margin"] = state.get("stop_margin", 0.0)  # old states: no margin
+    return argparse.Namespace(**ns)
 
 
 def cmd_next(args):
@@ -995,7 +1071,7 @@ def cmd_next(args):
 
     write_combos_tsv(combos_tsv, selected)
 
-    slurm_ns = argparse.Namespace(**{**pa, **sa})
+    slurm_ns = _launch_namespace(state)
     submit_path, per_threads = _write_launch_script(
         scheduler=scheduler, slurm_dir=slurm_dir, args=slurm_ns,
         combos_tsv=combos_tsv, n_tasks=len(selected),

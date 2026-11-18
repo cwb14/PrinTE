@@ -3,6 +3,8 @@
 Reconstruct a clade's common ancestor, build it as a burn-in, and evolve it
 forward until the simulation looks like the real present-day genome.
 
+A worked example you can run end to end: the [Arabidopsis tutorial](../examples/arabidopsis/).
+
 [Back to the README](../README.md)
 
 ---
@@ -13,10 +15,13 @@ Because the real genome is ground truth, you can score the fit and ask whether T
 **increased or decreased** along the branch.
 
 You should already have a **time-scaled Newick tree** (`tree.nwk`) and **each tip's genome
-FASTA**. Run [synLTR](#annotating-ltr-rts-and-building-a-species-specific-library) on each tip's
-genome with `--out_prefix <tip>` to produce, per tip, an LTR-RT table `<tip>_r1_ltr.tsv` (column
-7 = p-distance/age) and an LTR-RT FASTA `<tip>_depth0_ltr.fa`. So each tip has three files (
-genome, table, LTR-RT FASTA) which drive the three reconstructions below. (Distance trees can be
+FASTA** (`<tip>.fa`, where `<tip>` is the exact tip name in the tree). Run
+[LTRquest](#annotating-ltr-rts-and-building-a-species-specific-library) on each tip's genome with
+`--out_prefix <tip>` to produce, per tip, an LTR-RT table `<tip>_depth0_clean_ltr.tsv` (age = the
+`p_dist` column, read by name) and an LTR-RT FASTA `<tip>_depth0_clean_ltr.fa`. So each tip has
+three files (genome, table, LTR-RT FASTA) which drive the three reconstructions below. Before you
+start, check that the tree and the files agree: `printe-track1 check --newick tree.nwk
+--fasta-dir .` stops and names every tree tip without a `<tip>.fa` and every `.fa` without a tip. (Distance trees can be
 time-scaled with a tool such as [PATHd8](https://www2.math.su.se/PATHd8/).)
 
 ### Step 1 - reconstruct the ancestor
@@ -35,15 +40,16 @@ package they need. From the container, run them as
 Rscript R/ancestral_reconstruction_gs.R \
     --newick tree.nwk --suffix .fa --out ancestral_genome_size --label_nodes
 
-# (b) Ancestral LTR-RT size  -> needs each tip's LTR-RT FASTA (synLTR's <tip>_depth0_ltr.fa)
+# (b) Ancestral LTR-RT size  -> needs each tip's LTR-RT FASTA (LTRquest's <tip>_depth0_clean_ltr.fa)
 #     next to tree.nwk; the script sums their bp.
 Rscript R/ancestral_reconstruction_gs.R \
-    --newick tree.nwk --suffix _depth0_ltr.fa --out ancestral_ltrrt_size --label_nodes
+    --newick tree.nwk --suffix _depth0_clean_ltr.fa --out ancestral_ltrrt_size --label_nodes
 
 # (c) Ancestral LTR-RT AGE distribution  -> run from the dir holding each tip's LTR table
-#     (synLTR's <tip>_r1_ltr.tsv; TAB-separated, col 7 = p-distance/age in 0-1).
+#     (LTRquest's <tip>_depth0_clean_ltr.tsv; the age, 0-1, is in the column named p_dist,
+#     which the script finds by name; change it with --pdist_col).
 Rscript R/ancestral_reconstruction_ltr_age.R \
-    --newick tree.nwk --suffix _r1_ltr.tsv
+    --newick tree.nwk --suffix _depth0_clean_ltr.tsv
 ```
 
 (`gs.R` needs `samtools` on PATH and builds `<file>.fai` automatically. `ltr_age.R` calls
@@ -53,32 +59,50 @@ and bins ages with defaults `--bins 50 --bin_max 0.15`.)
 **Find your node.** `gs.R` writes `ancestral_genome_size.contMap.pdf` (node numbers show only
 with `--label_nodes`) and `ancestral_genome_size.ancestral_genome_sizes.tsv`. `ltr_age.R` writes
 `tree_with_node_ids.pdf` and `node_map.tsv` (each internal node → its full set of descendant
-tips). Open a PDF (or `grep` your tip names in `node_map.tsv`), find the internal node whose
-descendants are exactly your clade, and **use that node number consistently below** (here, `20`).
+tips). Open a PDF to look at the tree, or let the helper find the smallest clade that holds your
+tips, and **use that node number consistently below**:
+
+```bash
+NODE=$(printe-track1 node --node-map node_map.tsv --tips Chis Atha)
+```
 
 ### Step 2 - turn the reconstruction into PrinTE inputs
 
+`printe-track1 burnin-args` reads the two `gs.R` tables and the age bins for your node. It writes
+the `-mb` file (age bins as `bin_start`, `bin_end`, `frequency`) and prints the burn-in size and
+intact-LTR-RT percent as shell lines:
+
 ```bash
-# Ancestral genome size and intact-LTR-RT size are column 6 (bp_est) of each gs.R table.
-gs=$(awk -F'\t' '$1==20{print $6}' ancestral_genome_size.ancestral_genome_sizes.tsv)
-ltr=$(awk -F'\t' '$1==20{print $6}' ancestral_ltrrt_size.ancestral_genome_sizes.tsv)
-
-# -sz must carry an Mb suffix; -itp is the intact-LTR-RT percent of the genome.
-sz=$(awk -v g="$gs" 'BEGIN{printf "%.2fMb", g/1e6}')          # e.g. 180.27Mb
-itp=$(awk -v g="$gs" -v l="$ltr" 'BEGIN{printf "%.3f", 100*l/g}')  # e.g. 16.629
-echo "-sz $sz   -itp $itp"
-
-# Build the age-distribution file for -mb from ltr_age.R's ancestral_summary_bins.tsv.
-# Columns there are: stat_type, node, clade_size, clade_signature, descendant_tips,
-#                    bin_index, bin_start, bin_end, est, CI_lower, CI_upper.
-# Pull your node's bins (start,end,count = cols 7,8,9) and round the counts:
-awk -F'\t' '$2==20' ancestral_summary_bins.tsv | cut -f7-9 \
-  | awk -F'\t' 'BEGIN{OFS="\t"}{ $3=sprintf("%.0f",$3); print }' > ancestral.LTR.bins
-
-# Normalize counts to frequencies -> 3-column "bin_start bin_end frequency" file that -mb expects:
-awk -v OFS='\t' '{a[NR]=$0; v[NR]=$3; s+=$3} END{for(i=1;i<=NR;i++) print a[i], v[i]/s}' \
-  ancestral.LTR.bins | cut -f1,2,4 > ancestral.LTR.bins.freq
+printe-track1 burnin-args \
+    --sizes ancestral_genome_size.ancestral_genome_sizes.tsv \
+    --ltr-sizes ancestral_ltrrt_size.ancestral_genome_sizes.tsv \
+    --bins ancestral_summary_bins.tsv --node "$NODE" \
+    --out-bins ancestral.LTR.bins.freq
+# SIZE=180.27Mb            -> -sz   (genome size, with the Mb suffix -sz needs)
+# ITP=16.629               -> -itp  (intact-LTR-RT percent of the genome)
+# SIZE_CI_BP=170000000-190000000   (confidence interval of the ancestral size, in bp)
 ```
+
+Put the `SIZE=` and `ITP=` lines into shell variables (`eval "$(printe-track1 burnin-args ...)"`
+does it). Optionally, replace the bundled ratios file (Step 3) with one built from your tips' own LTR
+superfamilies: `printe-track1 ratios --ltr-tables <tip>_depth0_clean_ltr.tsv ... --filler
+MITE/DTA -o ratios.tsv` pools the tables (they must have LTRquest's header; the
+command refuses a table without one), weights each superfamily (the `class/superfamily` after `#`
+in `seq_id`) by its share of elements (table rows) and adds a row for a fragmented-only filler
+superfamily. The weights are per-insertion draw probabilities (PrinTE draws one superfamily per new
+insertion, then a random library member of that superfamily), so element-count shares make the
+simulated mix match the real one; `--weights bp` gives bp shares instead, which over-weight
+long superfamilies. Use these ratios only with a library that holds every superfamily they
+name, the filler included: PrinTE draws a superfamily with no member in the library from the whole
+library instead. So build the library from the same LTRquest runs (their
+`<tip>_depth0_clean_ltr.fa`, see
+[Annotating LTR-RTs](#annotating-ltr-rts-and-building-a-species-specific-library)) and add the
+filler's sequences, as the [tutorial](../examples/arabidopsis/) does in its Step 5; the bundled
+library, for one, has no `mixture` superfamily, which LTRquest tables can name.
+
+The time the simulation must cover is the sum of branch lengths from the ancestor down to the
+tip you want to match: `printe-track1 branch --newick tree.nwk --ancestor Chis Atha --target
+Chis` prints it in Myr.
 
 ### Step 3 - build the ancestor as a burn-in
 
@@ -87,13 +111,13 @@ awk -v OFS='\t' '{a[NR]=$0; v[NR]=$3; s+=$3} END{for(i=1;i<=NR;i++) print a[i], 
 RATIOS=$(python -m printe.paths ratios_ltr_only.tsv)
 
 printe --burnin_only \
-    -sz "$sz" -itp "$itp" -ftp 50 \
+    -sz "$SIZE" -itp "$ITP" -ftp 50 \
     -mb ancestral.LTR.bins.freq \
     -m 2e-9 -TsTv 2.0 --ex_LTR \
     -cl lib_clean.fa -r "$RATIOS" -t 200
 ```
 
-`-sz`, `-itp`, and `-mb` come from Step 2. `-ftp` is the **fragmented**-TE percent - it is *not*
+`-sz`, `-itp`, and `-mb` come from Step 2 (`$SIZE`, `$ITP`, `ancestral.LTR.bins.freq`). `-ftp` is the **fragmented**-TE percent - it is *not*
 reconstructed above (the gs.R/ltr_age.R steps cover intact LTR-RTs only), so estimate it from
 your clade's present-day fragment + solo load, or use it as filler/deletion substrate. `-cl
 lib_clean.fa` is the cleaned TE library; for a more realistic ancestor, build a
@@ -106,7 +130,8 @@ Optionally [benchmark](#benchmark-your-te-annotations-first) the burn-in (run yo
 `burnin.fasta`; a high recall on a genome with a known TE landscape means later mismatches reflect
 **biology**, not annotation error). Then use the [grid search](#grid-search-finding-parameters-without-bias)
 to find the insertion/deletion rates (and `sr`, `k`) whose terminal genome best matches the real
-one.
+one. Give the search the real genome's size in bp (a `.fai` index of the FASTA works for the
+scorer); only runs whose final genome falls inside your size band count as hits.
 
 **Interpret.** The best-fit rates are your estimate of TE turnover along the branch. Compare them
 to the ancestral and present-day TE loads to decide whether activity rose or fell - and use the

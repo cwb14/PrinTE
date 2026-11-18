@@ -60,6 +60,9 @@ KMER2LTR_DIR="${PRINTE_CACHE:-${TOOL_DIR}}/Kmer2LTR"
 
 # --- Check the OS is one we build for ---
 OS="$(uname)"
+
+# Genome size in bases (headers and newlines excluded), portable across Linux/macOS.
+fasta_bases() { grep -v '^>' "$1" | tr -d '\n\r' | wc -c | tr -d ' '; }
 case "$OS" in
   Darwin|Linux)
     ;;
@@ -795,7 +798,7 @@ if [[ -n "$max_size" ]]; then
       fi
       ;;
   esac
-  echo "Max genome size set to $raw → $max_bytes bytes" | tee -a "$LOG"
+  echo "Max genome size set to $raw → $max_bytes bp" | tee -a "$LOG"
 fi
 
 if [[ -n "$min_size" ]]; then
@@ -814,13 +817,13 @@ if [[ -n "$min_size" ]]; then
       fi
       ;;
   esac
-  echo "Min genome size set to $raw → $min_bytes bytes" | tee -a "$LOG"
+  echo "Min genome size set to $raw → $min_bytes bp" | tee -a "$LOG"
 fi
 
 # If both are set, make sure the interval makes sense.
 if [[ -n "$min_size" && -n "$max_size" ]]; then
   if (( min_bytes > max_bytes )); then
-    echo "Error: --min_size ($min_bytes bytes) cannot be greater than --max_size ($max_bytes bytes)." | tee -a "$ERR"
+    echo "Error: --min_size ($min_bytes bp) cannot be greater than --max_size ($max_bytes bp)." | tee -a "$ERR"
     exit 1
   fi
 fi
@@ -865,7 +868,7 @@ echo "Seed list for Phase 2 iterations: ${seed_list[*]}" | tee -a "$LOG"
 # Initialize prev_lib for first generation
 prev_lib="${clean_lib}"
 
-# Iteration-0 anchor: byte size of the starting genome, kept SEPARATE from the
+# Iteration-0 anchor: base count of the starting genome, kept SEPARATE from the
 # genome_size_* arrays so the existing projection's calibration is untouched.
 # Used only as the "previous size" for the hard-breach direction check at step 1.
 breach_anchor=""
@@ -875,12 +878,8 @@ if [[ -n "$max_size" || -n "$min_size" ]]; then
     start_fa="$input_fasta"
   fi
   if [[ -f "$start_fa" ]]; then
-    if [[ "$OS" == "Darwin" ]]; then
-      breach_anchor=$(stat -f%z "$start_fa")
-    else
-      breach_anchor=$(stat -c%s "$start_fa")
-    fi
-    echo "Hard-breach anchor (iteration 0): ${breach_anchor} bytes from ${start_fa}" | tee -a "$LOG"
+    breach_anchor=$(fasta_bases "$start_fa")
+    echo "Hard-breach anchor (iteration 0): ${breach_anchor} bp from ${start_fa}" | tee -a "$LOG"
   fi
 fi
 
@@ -893,14 +892,10 @@ if [[ "$cont_flag" -eq 1 && $start_iter -gt 1 ]]; then
   for (( bi=1; bi<start_iter; bi++ )); do
     bf="gen$(( bi * step ))_final.fasta"
     if [[ -f "$bf" ]]; then
-      if [[ "$OS" == "Darwin" ]]; then
-        bsz=$(stat -f%z "$bf")
-      else
-        bsz=$(stat -c%s "$bf")
-      fi
+      bsz=$(fasta_bases "$bf")
       genome_size_iters+=("$bi")
       genome_size_bytes+=("$bsz")
-      echo "  iteration $bi (gen$(( bi * step ))): ${bsz} bytes" | tee -a "$LOG"
+      echo "  iteration $bi (gen$(( bi * step ))): ${bsz} bp" | tee -a "$LOG"
     fi
   done
   echo "Backfilled ${#genome_size_iters[@]} data points for projection." | tee -a "$LOG"
@@ -1087,11 +1082,7 @@ for (( i=start_iter; i<=iterations; i++ )); do
   if [[ -n "$max_size" || -n "$min_size" ]]; then
     fasta="gen${current_gen}_final.fasta"
     if [[ -f "$fasta" ]]; then
-      if [[ "$OS" == "Darwin" ]]; then
-          actual_bytes=$(stat -f%z "$fasta")  # macOS
-      else
-          actual_bytes=$(stat -c%s "$fasta")  # Linux
-      fi
+      actual_bytes=$(fasta_bases "$fasta")
 
       # Track genome size for trend projection
       genome_size_iters+=("$i")
@@ -1212,13 +1203,13 @@ print(f'{int(proj)} {actual_lo} {actual_hi} {r2:.4f}')
         echo "Projection (iter $i, n=${#genome_size_iters[@]}, ${frac_pct}% observed, R²=${proj_r2}): point=${proj_point}, empirical 95% PI=[${proj_lo}..${proj_hi}]" | tee -a "$LOG"
 
         if [[ -n "$min_size" ]] && python3 -c "import sys; sys.exit(0 if int('$proj_hi') < int('$min_bytes') else 1)"; then
-          echo "Empirical PI upper bound (${proj_hi} bytes) is below minimum (${min_bytes} bytes)." | tee -a "$LOG"
+          echo "Empirical PI upper bound (${proj_hi} bp) is below minimum (${min_bytes} bp)." | tee -a "$LOG"
           echo "Confidently below target. Stopping at generation ${current_gen}." | tee -a "$LOG"
           break
         fi
 
         if [[ -n "$max_size" ]] && python3 -c "import sys; sys.exit(0 if int('$proj_lo') > int('$max_bytes') else 1)"; then
-          echo "Empirical PI lower bound (${proj_lo} bytes) exceeds maximum (${max_bytes} bytes)." | tee -a "$LOG"
+          echo "Empirical PI lower bound (${proj_lo} bp) exceeds maximum (${max_bytes} bp)." | tee -a "$LOG"
           echo "Confidently above target. Stopping at generation ${current_gen}." | tee -a "$LOG"
           break
         fi
@@ -1235,7 +1226,7 @@ done
 # --- Dump genome size trajectory for model fitting ---
 if [[ ${#genome_size_iters[@]} -gt 0 ]]; then
   trajectory_file="genome_size_trajectory.tsv"
-  echo -e "iteration\tgenome_size_bytes" > "$trajectory_file"
+  echo -e "iteration\tgenome_size_bp" > "$trajectory_file"
   for (( ti=0; ti<${#genome_size_iters[@]}; ti++ )); do
     echo -e "${genome_size_iters[$ti]}\t${genome_size_bytes[$ti]}" >> "$trajectory_file"
   done

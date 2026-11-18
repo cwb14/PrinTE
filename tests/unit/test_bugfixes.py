@@ -14,12 +14,13 @@ def test_fasta_to_repeatmasker_parses():
     ast.parse((SRC / "util" / "fasta_to_RepeatMasker.py").read_text())
 
 
-def test_compare_script_default_points_at_a_real_file():
+def test_compare_script_default_is_the_module_not_a_path():
     from printe.grid.build_composite_matrix import build_parser
 
-    default = build_parser().get_default("compare_script")
-    assert "compare_genomes2" not in default
-    assert Path(default).is_file()
+    assert build_parser().get_default("compare_script") is None
+    custom = build_parser().parse_args(
+        ["--ref-tsv", "a", "--ref-fasta", "b", "--compare-script", "/x/c.py"])
+    assert custom.compare_script == "/x/c.py"
 
 
 def test_headless_plotters_select_agg_before_importing_pyplot():

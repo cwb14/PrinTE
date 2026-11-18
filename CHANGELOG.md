@@ -4,6 +4,60 @@ Notable changes to PrinTE. Format follows [Keep a Changelog](https://keepachange
 
 ## [Unreleased]
 
+## [1.0.4] - unreleased
+
+### Added
+
+- `examples/arabidopsis`: a worked Track 1 tutorial (`config.sh` plus step scripts) on five
+  Arabidopsis-family chromosome sets.
+- `printe-track1`, a helper for the Track 1 workflow with the commands `check`, `node`,
+  `branch`, `burnin-args` and `ratios`. `ratios` writes TE superfamily weights from LTRquest
+  tables as element-count shares by default (`--weights bp` for bp shares).
+- The Nextflow sweep takes `--pdist_col` (default `auto`), the age column its SCORE step reads.
+
+### Changed
+
+- `printe-grid init` gives PrinTE an early-stop band wider than the hit band, by the new
+  `--stop-margin` (default 0.10, i.e. 10% on each side; from 0 up to, not including, 1), because
+  early projections overshoot the final size. This changes the default: runs that leave the
+  `--mngs`/`--mxgs` band now stop only beyond the wider band. Hits are still judged on the
+  `--mngs`/`--mxgs` band, and `--stop-margin 0` stops runs at that band as before.
+- Genome sizes are measured in bp everywhere (early stop and its messages, harvest, scoring,
+  `scan_results --target-size`), not file bytes.
+  Scoring already summed bases; it now also accepts a `.fai` index, and uses a sibling
+  `<fasta>.fai` automatically when it is not older than the FASTA.
+  `genome_size_trajectory.tsv` and the napkin-check table use bp columns; old byte tables are
+  converted on read.
+- In the search, a hit is a finished run whose final genome is inside the size band. The harvest
+  summary counts runs by label (hit, too_large, too_small). Harvest reuses the size of a finished
+  run whose final genome has not changed since the last harvest instead of reading it again.
+- `printe-score` stops with a message, and writes nothing, when no run can be scored; it used
+  to write made-up (imputed) scores for every run and exit 0. It reads the reference table and
+  genome once before scoring any run, and a run it cannot read fails with one line, not a
+  traceback.
+- `purge_intermediates` reports runs as finished or stopped early instead of hit or failed.
+- `scripts/discover_ltr.sh` now runs LTRquest (`LTRQUEST_SIF` image or `LTRQUEST` install,
+  optional `BIND`) instead of synLTR. `SYNLTR` is no longer read, and finished directories are
+  detected by `*_depth0_clean_ltr.tsv`.
+- The docs describe LTRquest in place of synLTR, and the TE ratios weights as per-insertion draw
+  probabilities.
+
+### Fixed
+
+- `printe-score` reads the age column by name instead of guessing. `--pdist-col` takes a column
+  name or a 1-based number; the default `auto` uses the `p_dist` header column (LTRquest), else
+  `raw_d` (synLTR), or column 7 for a headerless table. A header with neither, text values, or
+  values outside 0-1 are refused with a message. Upgrading from 1.0.3: synLTR's `*_r1_ltr.tsv`
+  tables score as before (`raw_d` is their column 7); a table with another header needs
+  `--pdist-col` with its age column's name or number.
+- The comparison step of `printe-score` runs as a module, which removes an ImportError.
+- The search launcher and `run_loop` run `guided_search` as a module (no ImportError), and
+  `run_loop` counts only the current user's workers of its own search.
+- `scripts/discover_ltr.sh` skips a run that stopped early (no final FASTA) instead of exiting
+  there without a message, and looks only in `insertion_rates_*` folders.
+- A malformed or empty `.fai` index stops scoring and harvest with a message naming the file,
+  instead of counting 0 bp or failing with an IndexError.
+
 ## [1.0.3] - 2026-09-29
 
 1.0.1 and 1.0.2 were tagged without changelog entries or version bumps; their changes are

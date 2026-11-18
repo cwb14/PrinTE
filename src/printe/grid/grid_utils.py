@@ -117,14 +117,18 @@ def build_printe_cmd(
     else:
         lib_flag, lib_path = "--TE_lib", relpath_from(workdir, args.te_lib, base_cwd)
 
+    margin = float(getattr(args, "stop_margin", 0.0) or 0.0)
+    stop_max = round(args.mxgs * (1 + margin))
+    stop_min = round(args.mngs * (1 - margin))
+
     cmd = [
         "bash", printe_script,
         "-ge", str(args.ge),
         "-st", str(args.st),
         "-F", f"{ir},{dr}",
         "-m", str(args.mut),
-        "-mxgs", str(args.mxgs),
-        "-mngs", str(args.mngs),
+        "-mxgs", str(stop_max),
+        "-mngs", str(stop_min),
         "-sr", str(sr),
         "-k", str(lb),
         "-TsTv", str(args.tstv),
@@ -261,7 +265,7 @@ echo "[INFO] Launching {n_tasks} task(s), {threads_per_sample} thread(s) each"
 
 PIDS=()
 for i in $(seq 0 {last_idx}); do
-  nohup python "{runner_script}" \\
+  nohup python -m printe.grid.guided_search \\
     --run-one \\
     --combo-file "{combos_tsv}" \\
     --combo-index "$i" \\
@@ -271,6 +275,7 @@ for i in $(seq 0 {last_idx}); do
     --mut "{args.mut}" \\
     --mxgs "{args.mxgs}" \\
     --mngs "{args.mngs}" \\
+    --stop-margin "{getattr(args, 'stop_margin', 0.0)}" \\
     --tstv "{args.tstv}" \\
     --threads "{threads_per_sample}" \\
     --bed "{args.bed}" \\
@@ -291,3 +296,45 @@ echo "[INFO] All tasks complete: $(date)"
     with sh_path.open("w") as f:
         f.write(contents)
     sh_path.chmod(sh_path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+
+def genome_bp(path) -> int:
+    """
+    Genome size in bases.
+
+    A path ending in .fai sums the length column. For a FASTA, a sibling
+    <path>.fai that is not older than the FASTA is used; otherwise the bases
+    on non-header lines are counted.
+    """
+    path = Path(path)
+    if path.suffix == ".fai":
+        return _sum_fai(path)
+    fai = path.with_name(path.name + ".fai")
+    if fai.exists() and fai.stat().st_mtime >= path.stat().st_mtime:
+        return _sum_fai(fai)
+    total = 0
+    with open(path) as f:
+        for line in f:
+            if not line.startswith(">"):
+                total += len(line.strip())
+    return total
+
+
+def _sum_fai(fai: Path) -> int:
+    """Sum of the length column (2) of a samtools .fai index; a malformed or empty
+    index raises ValueError naming the file."""
+    total = 0
+    with open(fai) as f:
+        for n, line in enumerate(f, 1):
+            if not line.strip():
+                continue
+            fields = line.split("\t")
+            try:
+                total += int(fields[1])
+            except (IndexError, ValueError):
+                raise ValueError(f"{fai}: line {n} is not a .fai line (name, then "
+                                 "length, tab-separated); rebuild it with samtools "
+                                 "faidx") from None
+    if total == 0:
+        raise ValueError(f"{fai} is empty; rebuild it with samtools faidx")
+    return total

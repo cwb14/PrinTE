@@ -42,6 +42,13 @@ python -m printe.grid.guided_search init --samples 100 --seed 7 \
     --clean-lib lib_clean.fa --ratios "$RATIOS" --threads 64
 ```
 
+By default `init` lets runs go past the band before stopping them early: PrinTE stops a run only
+once it is confidently outside the band widened by 10% on each side (`--stop-margin 0.10`), here
+about 160-200 Mb rather than 178.2-181.8 Mb. Whether a run held steady is still judged on the
+tight band. Add `--stop-margin 0` to stop runs at the tight band itself, which saves compute but
+can stop runs that would have ended inside it, as early projections overshoot (see the
+[grid search](#grid-search-finding-parameters-without-bias)).
+
 A run **"held steady"** if its genome size and TE content stayed inside your tolerance band over
 the horizon. The lightest-weight read-out is each run's `genome_size_plot.pdf` and `percent_TE.pdf`
 (flat = stable); for a single number, score each run against the replica with
