@@ -12,7 +12,8 @@ if [[ ! -s search/search_state.json ]]; then
 fi
 GE=$($PRINTE python -c 'import json; print(json.load(open("search/search_state.json"))["ge"])')   # generations, set in step 8
 # Our full search, as shipped: for every run on target, its final genome's index (.fai) and
-# LTR-RT table, plus manifest.tsv naming the target, ancestor and generations it was made for
+# LTR-RT table, plus manifest.tsv naming the target, ancestor and generations it was made for,
+# and all_runs.tsv listing every run of the search
 # (about 19 MB, so it is a release file: downloaded once and checked against full_results/full_results.sha256)
 BUNDLE=$EXAMPLE_DIR/full_results/full_results.tar.gz
 BUNDLE_URL=${BUNDLE_URL:-https://github.com/cwb14/PrinTE/releases/download/v1.0.4/full_results.tar.gz}
@@ -58,6 +59,15 @@ if [[ $FULL != 1 && -s $BUNDLE ]]; then
          "this run has TARGET=$TARGET, ANCESTOR=$ancestor, $GE generations. Set FULL=1 to score your own search." >&2
     exit 1
   fi
+  # The runs off target are not in the download. An empty folder for each run of all_runs.tsv
+  # (CRLF lines, as harvest writes them) that it lacks gets the worst score, as in our own
+  # scoring, so every run of our search is scored. An older download without the list is scored as is.
+  if [[ -s full/all_runs.tsv ]]; then
+    tr -d '\r' < full/all_runs.tsv | awk -F'\t' 'NR == 1 {for (i = 1; i <= NF; i++) c[$i] = i; next}
+      c["ins"] && c["del"] && c["sr"] && c["k"] && $c["ins"] != "" {
+        printf "full/insertion_rates_%s_deletion_rates_%s_solo_ratio_%s_length_bias_%s\n", $c["ins"], $c["del"], $c["sr"], $c["k"]}' \
+      | xargs -r mkdir -p
+  fi
 else
   RUNS=../search LABEL="your search"
   if [[ $FULL == 1 ]]; then echo "FULL=1: scoring your own search"; else echo "No full results here ($BUNDLE): scoring your own search"; fi
@@ -89,7 +99,7 @@ else
 fi
 
 echo "Best 5 fits of $LABEL (lowest Composite = closest to $TARGET):"
-{ head -1 composite_full.tsv; awk -F'\t' 'NR > 1 && $10 > 0' composite_full.tsv | sort -t$'\t' -k20,20g | awk 'NR <= 5'; } | cut -f 1-6,9,10,15,20
+{ head -1 composite_full.tsv; awk -F'\t' 'NR > 1 && $10 > 0' composite_full.tsv | sort -s -t$'\t' -k20,20g | awk 'NR <= 5'; } | cut -f 1-6,9,10,15,20
 if [[ $RUNS == full ]]; then
   echo "Your runs:"
   awk -F'\t' 'NR == 1 || $10 > 0' composite_yours.tsv | cut -f 1-6,9,10,15,20
@@ -101,12 +111,15 @@ if (( SCORED >= 3 )); then
 else
   echo "Only $SCORED scored run(s): too few for fit maps, so contour_full.pdf is skipped."
 fi
-# The fit map with your runs, and the best fit's LTR-RT ages next to TARGET's
-BEST=$(awk -F'\t' 'NR > 1 && $10 > 0' composite_full.tsv | sort -t$'\t' -k20,20g \
+# The result in the design of the paper's Fig. 7: the dated tree colored by genome size with the
+# ancestor circled, the ancestor's LTR-RT ages, the score over insertion and deletion rate, TARGET's
+# LTR-RT ages against the best fit's, and the best fit's settings with those of the best 5% of runs
+BEST=$(awk -F'\t' 'NR > 1 && $10 > 0' composite_full.tsv | sort -s -t$'\t' -k20,20g \
   | awk -F'\t' 'NR == 1 {printf "insertion_rates_%s_deletion_rates_%s_solo_ratio_%s_length_bias_%s", $1, $2, $3, $4}')
-$PRINTE python "$EXAMPLE_DIR/plots.py" fit --composite composite_full.tsv --composite-label "$LABEL" --yours composite_yours.tsv \
-  --ref-tsv ../ltr/${TARGET}_depth0_clean_ltr.tsv --best-tsv $RUNS/$BEST/gen${GE}_LTR_depth0_clean_ltr.tsv \
-  --mut-rate $MUT_RATE --gen-time $GEN_TIME -o fit.png
+$PRINTE python "$EXAMPLE_DIR/plots.py" fit --tree ../genomes/tree.nwk --sizes ../anc/ancestral_genome_size.ancestral_genome_sizes.tsv \
+  --fai-dir ../genomes --bins ../anc/ancestral_summary_bins.tsv --ancestor "${ANCESTOR[@]}" --target $TARGET \
+  --composite composite_full.tsv --ref-tsv ../ltr/${TARGET}_depth0_clean_ltr.tsv --best-tsv $RUNS/$BEST/gen${GE}_LTR_depth0_clean_ltr.tsv \
+  --yours composite_yours.tsv -o fit.png
 
 cd .. && rm -rf score && mv score.tmp score
 end_step

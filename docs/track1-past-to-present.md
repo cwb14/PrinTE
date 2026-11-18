@@ -43,7 +43,8 @@ Rscript R/ancestral_reconstruction_gs.R \
 # (b) Ancestral LTR-RT size  -> needs each tip's LTR-RT FASTA (LTRquest's <tip>_depth0_clean_ltr.fa)
 #     next to tree.nwk; the script sums their bp.
 Rscript R/ancestral_reconstruction_gs.R \
-    --newick tree.nwk --suffix _depth0_clean_ltr.fa --out ancestral_ltrrt_size --label_nodes
+    --newick tree.nwk --suffix _depth0_clean_ltr.fa --out ancestral_ltrrt_size --label_nodes \
+    --legend_title "Intact LTR-RT Size (Mb)"
 
 # (c) Ancestral LTR-RT AGE distribution  -> run from the dir holding each tip's LTR table
 #     (LTRquest's <tip>_depth0_clean_ltr.tsv; the age, 0-1, is in the column named p_dist,

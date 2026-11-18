@@ -36,6 +36,11 @@ Notable changes to PrinTE. Format follows [Keep a Changelog](https://keepachange
   genome once before scoring any run, and a run it cannot read fails with one line, not a
   traceback.
 - `purge_intermediates` reports runs as finished or stopped early instead of hit or failed.
+- The tree plot of `ancestral_reconstruction_gs.R` now reads as in the paper's Fig. 7a: sizes in
+  Mb on the color bar with a title, the bar's length in words ("Bar length = N million years"),
+  no cut-off end labels, and no title above the tree. New options `--legend_title`,
+  `--bar_unit` and `--highlight TIP1,TIP2` (circles the two tips' common ancestor);
+  `--label_nodes` works as before. The reconstruction and its table are unchanged.
 - `scripts/discover_ltr.sh` now runs LTRquest (`LTRQUEST_SIF` image or `LTRQUEST` install,
   optional `BIND`) instead of synLTR. `SYNLTR` is no longer read, and finished directories are
   detected by `*_depth0_clean_ltr.tsv`.
@@ -57,6 +62,9 @@ Notable changes to PrinTE. Format follows [Keep a Changelog](https://keepachange
   there without a message, and looks only in `insertion_rates_*` folders.
 - A malformed or empty `.fai` index stops scoring and harvest with a message naming the file,
   instead of counting 0 bp or failing with an IndexError.
+- The tree plot of `ancestral_reconstruction_gs.R` is colored by the ancestral sizes in its table.
+  It passed them to phytools without `method = "user"`, so phytools estimated them again on the
+  raw bp scale and colored the tree by those.
 
 ## [1.0.3] - 2026-09-29
 

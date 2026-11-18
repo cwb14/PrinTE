@@ -133,13 +133,16 @@ def test_accessions_and_tree_match_species():
 
 def test_plots_smoke(tmp_path):
     a, b = tmp_path / "Aaa_depth0_clean_ltr.tsv", tmp_path / "Bbb_depth0_clean_ltr.tsv"
-    _ltr_table(a, [0.0, 0.004, 0.012, 0.05])
+    _ltr_table(a, [0.0, 0.004, 0.012, 0.05, 0.3])
     _ltr_table(b, [0.002, 0.03])
     out = tmp_path / "ages.png"
-    r = _plots("ages", "--ltr-tables", a, b, "-o", out)
+    r = _plots("ages", "--ltr-tables", a, b, "--target", "Bbb", "-o", out, "-v")
     assert r.returncode == 0, r.stderr
     assert _is_png(out) and out.stat().st_size > 1000
+    assert "Aaa: 5 LTR-RTs, 1 beyond 0.25" in r.stderr
     assert not list(tmp_path.glob("*.tmp*")), "temporary file left behind"
+    r = _plots("ages", "--ltr-tables", a, b, "--target", "Ccc", "-o", out)
+    assert r.returncode == 1 and "--target Ccc" in r.stderr and "Traceback" not in r.stderr
 
 
 def test_plots_refuses_headerless_table(tmp_path):
@@ -169,21 +172,232 @@ def _composite(path, rows):
     path.write_text("\n".join(out) + "\n")
 
 
+# Steps 1-4 as `plots.py fit` reads them, for a 3-tip tree: the tree, each tip's genome index,
+# the ancestral sizes (R's node numbers: tips 1-3, then nodes 4-5) and the ancestral LTR bins
+TREE3 = "(Chis:8.9,(Atha:5.1,Aare:5.1):3.8):0;\n"
+SIZES_HEADER = ("node\trepresentative_tips\tlog10_est\tlog10_CI_lower\tlog10_CI_upper\tbp_est\t"
+                "bp_CI_lower\tbp_CI_upper")
+BINS_HEADER = ("stat_type\tnode\tclade_size\tclade_signature\tdescendant_tips\tbin_index\t"
+               "bin_start\tbin_end\test\tCI_lower\tCI_upper")
+
+
+def _ancestor_files(genomes, anc):
+    genomes.mkdir(parents=True, exist_ok=True)
+    anc.mkdir(parents=True, exist_ok=True)
+    (genomes / "tree.nwk").write_text(TREE3)
+    for tip, bp in (("Chis", 100000), ("Atha", 40000), ("Aare", 60000)):
+        if not (genomes / f"{tip}.fa.fai").exists():
+            (genomes / f"{tip}.fa.fai").write_text(f"chr1\t{bp}\t6\t60\t61\n")
+    (anc / "ancestral_genome_size.ancestral_genome_sizes.tsv").write_text(
+        SIZES_HEADER + "\n4\t(Chis, Atha)\t4.8\t4.7\t4.9\t63000\t50000\t80000\n"
+        "5\t(Atha, Aare)\t4.7\t4.6\t4.8\t50000\t40000\t62000\n")
+    rows = [BINS_HEADER]
+    for node, tips, ests in ((4, "Aare;Atha;Chis", (3.4, 5.2, -0.4, 1.6)),
+                             (5, "Aare;Atha", (7.6, 2.2, 4.4, -1.0))):
+        for i, ((lo, hi), est) in enumerate(zip(((0, 0), (1e-7, 0.01), (0.01, 0.02), (0.02, 0.03)), ests)):
+            rows.append(f"bin_count\t{node}\t{tips.count(';') + 1}\t-\t{tips}\t{i}\t{lo}\t{hi}\t{est}\t0\t9")
+    (anc / "ancestral_summary_bins.tsv").write_text("\n".join(rows) + "\n")
+
+
 def test_plots_fit_smoke(tmp_path):
-    full, yours = tmp_path / "composite_full.tsv", tmp_path / "composite_yours.tsv"
+    _ancestor_files(tmp_path / "genomes", tmp_path / "anc")
+    full = tmp_path / "composite_full.tsv"
     _composite(full, [("1e-11", "2e-12", 40, 3, 76900000, 0.31),
                       ("3e-11", "1e-11", 55, 5, 77200000, 0.12),
-                      ("8e-12", "5e-13", 70, 0, 77500000, 0.45)])
-    _composite(yours, [("2e-11", "4e-12", 35, 2, 77100000, 0.2),
-                       ("5e-10", "1e-15", 90, 9, 0, 0.55)])
+                      ("8e-12", "5e-13", 70, 0, 77500000, 0.45),
+                      ("5e-10", "1e-15", 90, 9, 0, 0.55)])
     ref, best = tmp_path / "Chis_depth0_clean_ltr.tsv", tmp_path / "best.tsv"
     _ltr_table(ref, [0.0, 0.01, 0.02, 0.04, 0.08])
     _ltr_table(best, [0.0, 0.012, 0.03])
     out = tmp_path / "fit.png"
-    r = _plots("fit", "--composite", full, "--yours", yours, "--ref-tsv", ref,
-               "--best-tsv", best, "-o", out)
+    args = ["fit", "--tree", tmp_path / "genomes" / "tree.nwk",
+            "--sizes", tmp_path / "anc" / "ancestral_genome_size.ancestral_genome_sizes.tsv",
+            "--fai-dir", tmp_path / "genomes", "--bins", tmp_path / "anc" / "ancestral_summary_bins.tsv",
+            "--ancestor", "Chis", "Atha", "--target", "Chis", "--composite", full,
+            "--ref-tsv", ref, "--best-tsv", best, "-o", out]
+    r = _plots(*args, "-v")
     assert r.returncode == 0, r.stderr
-    assert _is_png(out)
+    assert _is_png(out) and "best fit: insertion rate 3e-11" in r.stdout
+    assert "landscape: log10 insertion" in r.stderr and "no landscape" not in r.stderr
+    assert not list(tmp_path.glob("*.tmp*")), "temporary file left behind"
+    # Your runs are printed after the table, best first, ranked among the 3 scored runs above
+    # (0.12, 0.31, 0.45; the 0.55 run is not scored): 0.31 ties one, so it ranks 2nd, as
+    # 1 + the runs scoring strictly lower; 0.5 ranks 4th of 4; your run not scored is skipped
+    yours = tmp_path / "composite_yours.tsv"
+    _composite(yours, [("6e-12", "3e-13", 60, 4, 77300000, 0.5), ("2e-11", "4e-12", 35, 2, 77100000, 0.31),
+                       ("5e-10", "1e-15", 90, 9, 0, 0.05)])
+    r = _plots(*args, "--yours", yours)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.splitlines()[-3:] == [
+        "your run (insertion 2e-11, deletion 4e-12): score 0.31, would rank 2 of 4 in the full search",
+        "your run (insertion 6e-12, deletion 3e-13): score 0.5, would rank 4 of 4 in the full search",
+        f"wrote {out}"]
+    yours.write_text(COMPOSITE_HEADER + "\n")           # no scored run of your own: nothing printed
+    r = _plots(*args, "--yours", yours)
+    assert r.returncode == 0 and "your run" not in r.stdout, r.stderr
+    # Fewer than 3 scored runs: no landscape, as Step 10 draws no fit maps, though 5 runs could
+    # span one; the rest is drawn
+    _composite(full, [("1e-11", "2e-12", 40, 3, 76900000, 0.31), ("3e-11", "1e-11", 55, 5, 77200000, 0.12),
+                      ("5e-10", "1e-15", 90, 9, 0, 0.55), ("2e-12", "3e-10", 10, 1, 0, 0.55),
+                      ("4e-10", "6e-17", 30, 2, 0, 0.55)])
+    out.unlink()
+    r = _plots(*args)
+    assert r.returncode == 0, r.stderr
+    assert "no landscape (panel c left blank): 2 scored run(s)" in r.stderr
+    assert "Traceback" not in r.stderr and _is_png(out)
+    # A sizes table made from another tree is refused, without a traceback
+    (tmp_path / "anc" / "ancestral_genome_size.ancestral_genome_sizes.tsv").write_text(
+        SIZES_HEADER + "\n4\t(Atha, Aare)\t4.8\t4.7\t4.9\t63000\t50000\t80000\n"
+        "5\t(Chis, Atha)\t4.7\t4.6\t4.8\t50000\t40000\t62000\n")
+    r = _plots(*args)
+    assert r.returncode == 1 and "made from it" in r.stderr and "Traceback" not in r.stderr
+
+
+def test_plots_fit_refuses_bad_numbers(tmp_path):
+    """A value that is not a number in --bins, --sizes or the best fit's counts, and a score
+    table without runs or without a scored run, each end in one line, before any drawing."""
+    _ancestor_files(tmp_path / "genomes", tmp_path / "anc")
+    sizes = tmp_path / "anc" / "ancestral_genome_size.ancestral_genome_sizes.tsv"
+    bins = tmp_path / "anc" / "ancestral_summary_bins.tsv"
+    full, ref = tmp_path / "composite_full.tsv", tmp_path / "Chis_depth0_clean_ltr.tsv"
+    _ltr_table(ref, [0.0, 0.01, 0.02])
+    runs = [("1e-11", "2e-12", 40, 3, 76900000, 0.31), ("3e-11", "1e-11", 55, 5, 77200000, 0.12),
+            ("8e-12", "5e-13", 70, 0, 77500000, 0.45)]
+    out = tmp_path / "fit.png"
+
+    def fit():
+        return _plots("fit", "--tree", tmp_path / "genomes" / "tree.nwk", "--sizes", sizes,
+                      "--fai-dir", tmp_path / "genomes", "--bins", bins, "--ancestor", "Chis", "Atha",
+                      "--target", "Chis", "--composite", full, "--ref-tsv", ref, "--best-tsv", ref,
+                      "-o", out)
+
+    def refused(why):
+        r = fit()
+        assert r.returncode == 1 and why in r.stderr, r.stderr
+        assert len(r.stderr.splitlines()) == 1 and "Traceback" not in r.stderr and not out.exists()
+
+    _composite(full, runs)
+    assert fit().returncode == 0
+    out.unlink()
+    good = bins.read_text()
+    bins.write_text(good.replace("\t5.2\t", "\tabc\t", 1))
+    refused("is not a number")
+    bins.write_text(good)
+    good = sizes.read_text()
+    sizes.write_text(good.replace("\t63000\t", "\tNA\t"))
+    refused("bp_est 'nan' is not a size above 0")
+    sizes.write_text(good)
+    full.write_text(full.read_text().replace("\t6\t5\t3600\t3000\t77000000\t77200000\t",
+                                             "\tNA\t5\t3600\t3000\t77000000\t77200000\t"))
+    refused("the best fit's ref_ltr_rt_count or exp_ltr_rt_count is not a number")
+    full.write_text(COMPOSITE_HEADER + "\n")
+    refused("the score table holds no runs")
+    _composite(full, [(i, d, s, k, 0, c) for i, d, s, k, _, c in runs])
+    refused("no run was scored")
+
+
+# Lays out `plots.py fit` in a separate python (its style settings stay there) and prints, in
+# inches: the figure size, the tip labels' boxes, e-h's tick labels' boxes, d's x label box and
+# the height of the target's name
+LAYOUT_PROBE = """
+import argparse, importlib.util, json, sys
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("plots", sys.argv[1])
+p = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(p)
+a = argparse.Namespace(**json.loads(sys.argv[2]))
+p.setup_style()
+fig, _ = p.fit_figure(p.load_fit(a), a.target, a.xmax)
+fig.canvas.draw()
+r = fig.canvas.get_renderer()
+box = lambda t: [v / fig.dpi for v in t.get_window_extent(r).extents]
+name = box(fig.text(0, 0, a.target, fontsize=p.FS_TICK))
+print(json.dumps(dict(size=list(fig.get_size_inches()),
+                      tips=sorted(box(t) for t in fig.axes[0].texts if t.get_text() in a.tips),
+                      names=[box(ax.get_xticklabels()[0]) for ax in fig.axes[-4:]],
+                      d_label=box(fig.axes[-5].xaxis.label), name_h=name[3] - name[1])))
+"""
+
+
+def _fit_layout(tmp_path, n_tips, name):
+    """The layout of `plots.py fit` for a ladder tree of n_tips tips named name + 2 digits,
+    the last tip the target."""
+    p = _plots_module()
+    tips = [f"{name}{i:02d}" for i in range(n_tips)]
+    newick = f"{tips[0]}:1"
+    for i, tip in enumerate(tips[1:], 1):
+        newick = f"({newick},{tip}:{i + 1}):1"
+    newick = newick[:-2] + ";"
+    tmp_path.mkdir()
+    (tmp_path / "tree.nwk").write_text(newick + "\n")
+    for i, tip in enumerate(tips):
+        (tmp_path / f"{tip}.fa.fai").write_text(f"chr1\t{100000 + 1000 * i}\t6\t60\t61\n")
+    internal = [n for n in p.parse_newick(newick).preorder() if n.children]
+    (tmp_path / "sizes.tsv").write_text(SIZES_HEADER + "\n" + "".join(
+        f"{n_tips + 1 + k}\t({', '.join(p.listed_tips(n)[:2])})\t5\t4\t6\t{90000 + 500 * k}\t1\t2\n"
+        for k, n in enumerate(internal)))
+    (tmp_path / "bins.tsv").write_text(BINS_HEADER + "\n" + "".join(          # the root's bins
+        f"bin_count\t{n_tips + 1}\t{n_tips}\t-\t{';'.join(tips)}\t{i}\t{lo}\t{hi}\t{est}\t0\t9\n"
+        for i, (lo, hi, est) in enumerate(((0, 0, 3), (0, 0.01, 9), (0.01, 0.02, 4)))))
+    _composite(tmp_path / "composite.tsv", [("1e-11", "2e-12", 40, 3, 76900000, 0.31),
+                                             ("3e-11", "1e-11", 55, 5, 77200000, 0.12),
+                                             ("8e-12", "5e-13", 70, 0, 77500000, 0.45),
+                                             ("5e-10", "1e-15", 90, 9, 0, 0.55)])
+    _ltr_table(tmp_path / "ref.tsv", [0.0, 0.01, 0.02, 0.04])
+    args = dict(tree=str(tmp_path / "tree.nwk"), sizes=str(tmp_path / "sizes.tsv"),
+                fai_dir=str(tmp_path), bins=str(tmp_path / "bins.tsv"), ancestor=tips[-2:],
+                target=tips[-1], composite=str(tmp_path / "composite.tsv"),
+                ref_tsv=str(tmp_path / "ref.tsv"), best_tsv=str(tmp_path / "ref.tsv"),
+                yours=None, xmax=0.25, tips=tips)
+    r = subprocess.run([sys.executable, "-c", LAYOUT_PROBE, str(EX / "plots.py"), json.dumps(args)],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+def test_plots_fit_layout_fits_many_tips_and_a_long_name(tmp_path):
+    """The tree grows with its tips so their labels never overlap, and e-h write the target at
+    45 degrees, as Fig. 7m-p: a 20-character name stays inside the page and clear of its
+    neighbors and of d's axis label. Five tips and a short name keep the tutorial's layout."""
+    p = _plots_module()
+    small = _fit_layout(tmp_path / "small", 5, "Chis")
+    assert small["size"] == pytest.approx([p.FIG_W, p.TOP_PAD + p.B_H + p.ROW_GAP + p.ROW_H + p.BOTTOM_PAD])
+    big = _fit_layout(tmp_path / "big", 20, "Long_species_name_")       # names of 20 characters
+    tips = big["tips"]
+    assert len(tips) == 20 and all(b[1] >= a[3] for a, b in zip(tips, tips[1:])), "tip labels overlap"
+    width, height = big["size"]
+    names = big["names"]
+    assert all(0 <= x0 and 0 <= y0 and x1 <= width and y1 <= height for x0, y0, x1, y1 in names)
+    assert all(a[2] < b[0] for a, b in zip(names, names[1:])), "e-h names overlap"
+    x0, y0, x1, y1 = names[0]
+    assert x1 - x0 == pytest.approx(y1 - y0, rel=0.05), "e's name is not at 45 degrees"
+    # d's axis label ends above the top edge of e's name, which runs down-left at 45 degrees
+    # from its top corner
+    label = big["d_label"]
+    assert label[1] > y1 - (x1 - big["name_h"] / 2 ** 0.5 - label[2])
+
+
+def test_plots_landscape_window():
+    """Panel c's view: 2 decades around the best fit on each axis, widened to every best-5% run,
+    and clipped to the runs' range."""
+    import pandas as pd
+    p = _plots_module()
+    df = pd.DataFrame([dict(insertion_rate=10.0 ** x, deletion_rate=10.0 ** y, exp_genome_size=7.7e7,
+                            Composite=1 + abs(x + 11) + abs(y + 13) / 10)
+                       for x in range(-15, -6) for y in range(-17, -8)])
+
+    def window(best, top):
+        fig, ax = p.plt.subplots()
+        try:
+            return [round(v, 6) for v in p.plot_contour(ax, df, pd.Series(best), pd.DataFrame(top))[1][:4]]
+        finally:
+            p.plt.close(fig)
+
+    best = dict(insertion_rate=1e-11, deletion_rate=1e-13)
+    assert window(best, [best]) == [-13, -9, -15, -11]                       # +/- 2 decades
+    assert window(best, [best, dict(insertion_rate=1e-8, deletion_rate=1e-16)]) == [-13, -8, -16, -11]
+    edge = dict(insertion_rate=1e-14, deletion_rate=1e-16)
+    assert window(edge, [edge]) == [-15, -12, -17, -14]                      # clipped at -15, -17
 
 
 def _example_copy(tmp_path):
@@ -269,20 +483,79 @@ def _plots_module():
     return mod
 
 
-def test_plots_colors_and_narrow_log_ticks():
+def test_plots_tree_palette_and_layout():
+    """Panel a as phytools contMap draws it: the palette runs from red (smallest) to blue
+    (largest); the first tip is at the bottom and a node midway between its children."""
+    import numpy as np
+    from matplotlib.colors import rgb_to_hsv
     p = _plots_module()
-    assert p.YOURS_COLOR != p.BEST_COLOR
-    for lo, hi in ((8e-12, 2e-11), (3e-12, 1e-10), (1e-17, 1e-9)):
-        fig, ax = p.plt.subplots()
-        ax.set_xscale("log")
-        ax.set_xlim(lo, hi)
-        p.log_ticks(ax.xaxis, lo, hi)
-        fig.canvas.draw()
-        a, b = ax.get_xlim()
-        ticks = [v for v in ax.xaxis.get_major_locator()() if a <= v <= b]
-        labels = [ax.xaxis.get_major_formatter()(v, i) for i, v in enumerate(ticks)]
-        assert len(ticks) >= 3 and all(labels), (lo, hi, ticks, labels)
-        p.plt.close(fig)
+    palette = p.rainbow()
+    assert len(palette) == 1001
+    assert np.allclose(palette[0], [1, 0, 0]) and np.allclose(palette[-1], [0.2, 0, 1])
+    assert (np.diff(rgb_to_hsv(palette)[:, 0]) > 0).all()
+    root = p.parse_newick(TREE3)
+    at = {(n.name or ",".join(p.listed_tips(n))): (round(n.x, 6), n.y) for n in root.preorder()}
+    assert at == {"Chis,Atha,Aare": (0, 1.75), "Chis": (8.9, 1), "Atha,Aare": (3.8, 2.5),
+                  "Atha": (8.9, 2), "Aare": (8.9, 3)}
+    for bad in ("(A:1,B:1)", "(A:1,B:1));", "((A:1,B:1);", "(A:1,B:x);", "(A:1,A:1);"):
+        with pytest.raises(p.PlotError):
+            p.parse_newick(bad)
+
+
+def test_plots_node_sizes_match_the_tree(tmp_path):
+    """Step 4 names each node by R's number and its first two tips as phytools lists them.
+    On a balanced tree the root's two tips, (A, B), share a younger ancestor, so a node is
+    found by its number and checked against its tips; a table from another tree is refused."""
+    p = _plots_module()
+    root = p.parse_newick("((A:1,B:1):1,(C:1,D:1):1):0;")
+    assert p.mrca(root, ["A", "B"]) is not root and p.mrca(root, ["B", "C"]) is root
+    table = tmp_path / "sizes.tsv"
+    table.write_text("node\trepresentative_tips\tbp_est\n5\t(A, B)\t10\n6\t(A, B)\t20\n7\t(C, D)\t30\n")
+    got = {"".join(sorted(t.name for t in n.tips())): bp for n, bp in p.node_sizes(root, table).items()}
+    assert got == {"ABCD": 10, "AB": 20, "CD": 30}
+    table.write_text("node\trepresentative_tips\tbp_est\n5\t(A, B)\t10\n6\t(C, D)\t20\n7\t(A, B)\t30\n")
+    with pytest.raises(p.PlotError, match="made from it"):
+        p.node_sizes(root, table)
+
+
+def test_plots_best_5_percent_drops_runs_not_scored():
+    """Fig. 7m-p's set: Composite <= its 5th percentile over all runs, then the runs not scored
+    (exp_genome_size 0: no LTR-RT table, score imputed) dropped."""
+    import pandas as pd
+    p = _plots_module()
+    rows = [dict(insertion_rate=1e-11 * (1 + i / 100), deletion_rate=1e-14, solo_ratio=50,
+                 length_bias=5, exp_genome_size=7.7e7, Composite=1.0 + i) for i in range(40)]
+    rows += [dict(insertion_rate=5e-10, deletion_rate=1e-15, solo_ratio=90, length_bias=9,
+                  exp_genome_size=0, Composite=0.5)] * 2
+    df = pd.DataFrame(rows)
+    best = p.best_fit(df)
+    assert best.Composite == 1.0
+    top = p.q_load_summary(df)
+    # 5th percentile of all 42 runs = 1.05, so 3 runs, of which 2 are not scored
+    assert list(top.Composite) == [1.0] and list(top.solo_ratio) == [50]
+
+
+def test_plots_bar_length():
+    """The color bar under the tree, as Step 4's R script draws it: the tree height to a whole
+    number, or under 1 to one significant digit, so a young tree keeps its bar."""
+    p = _plots_module()
+    got = {h: p.bar_length(h) for h in (8.9, 2.5, 1.0, 0.999, 0.94, 0.34, 0.05)}
+    assert got == {8.9: 9, 2.5: 2, 1.0: 1, 0.999: 1, 0.94: 0.9, 0.34: 0.3, 0.05: 0.05}
+    assert [str(got[h]) for h in (8.9, 0.999, 0.34)] == ["9", "1", "0.3"]
+
+
+def test_plots_ancestor_bins_keep_their_total(tmp_path):
+    """Panel b: the ancestor's bins chosen by its tips, counts rounded with negatives set to 0,
+    and the zero-width first bin (identical LTRs) folded into the next one."""
+    p = _plots_module()
+    _ancestor_files(tmp_path / "genomes", tmp_path / "anc")
+    bins = tmp_path / "anc" / "ancestral_summary_bins.tsv"
+    assert list(p.read_ancestor_bins(bins, ["Atha", "Aare"])[2]) == [8, 2, 4, 0]   # the younger node
+    starts, ends, counts = p.read_ancestor_bins(bins, ["Chis", "Atha", "Aare"])
+    assert list(counts) == [3, 5, 0, 2]
+    s, e, c = p.merge_zero_bins(starts, ends, counts)
+    assert list(c) == [8, 0, 2] and c.sum() == counts.sum()
+    assert list(s) == [0, 0.01, 0.02] and list(e) == [0.01, 0.02, 0.03]
 
 
 # ---- step scripts run with a stand-in apptainer: "apptainer exec [-B D] IMAGE CMD" runs
@@ -311,10 +584,12 @@ def _fake_env(tmp_path, **extra):
 
 
 def _scoring_inputs(ex, runs):
-    """Chis genome index and LTR table, and work/search as step 8 and 9 leave it.
-    runs: (ins, del, sr, k, pdists or None); None = not re-annotated."""
+    """Chis genome index and LTR table, the tree and ancestor that step 10's figure draws, and
+    work/search as step 8 and 9 leave it. runs: (ins, del, sr, k, pdists or None); None = not
+    re-annotated."""
     w = ex / "work"
     (w / "genomes" / "Chis.fa.fai").write_text("chr1\t60000\t6\t60\t61\nchr2\t40000\t61007\t60\t61\n")
+    _ancestor_files(w / "genomes", w / "anc")
     (w / "ltr").mkdir()
     _ltr_table(w / "ltr" / "Chis_depth0_clean_ltr.tsv", [0.0, 0.004, 0.01, 0.02, 0.05])
     s = w / "search"
@@ -332,7 +607,10 @@ def _scoring_inputs(ex, runs):
     (s / "training_data.tsv").write_text("\n".join(rows) + "\n")
 
 
-def _bundle(ex, tmp_path, manifest, runs):
+def _bundle(ex, tmp_path, manifest, runs, all_runs=None):
+    """Our full results: a folder per run on target (runs), manifest.tsv and, unless None,
+    all_runs.tsv listing every run of the search, (ins, del, sr, k, outcome), with the CRLF
+    lines harvest writes."""
     src = tmp_path / "bundle"
     src.mkdir()
     if manifest is not None:
@@ -342,6 +620,11 @@ def _bundle(ex, tmp_path, manifest, runs):
         d.mkdir()
         (d / f"gen{GE}_final.fasta.fai").write_text("chr1\t60500\t6\t60\t61\nchr2\t39900\t61520\t60\t61\n")
         _ltr_table(d / f"gen{GE}_LTR_depth0_clean_ltr.tsv", pdists)
+    if all_runs is not None:
+        lines = ["round\tins\tdel\tsr\tk\tgenome_size\tsource\tdirection\tr2\tpi_lo\tpi_hi\tweight"]
+        lines += [f"0\t{ins}\t{dl}\t{sr}\t{k}\t100000\tcompleted\t{outcome}\t\t\t\t1.0"
+                  for ins, dl, sr, k, outcome in all_runs]
+        (src / "all_runs.tsv").write_bytes(("\r\n".join(lines) + "\r\n").encode())
     (ex / "full_results").mkdir()
     subprocess.run(["tar", "-czf", str(ex / "full_results" / "full_results.tar.gz"), "-C", str(src), "."],
                    check=True)
@@ -426,22 +709,47 @@ def test_step10_scores_your_own_search_with_full1(tmp_path):
     assert len(rows) == 5                     # header + 3 scored + 1 not re-annotated
     assert len((score / "composite_yours.tsv").read_text().splitlines()) == 1
     assert _is_png(score / "fit.png") and (score / "contour_full.pdf").stat().st_size > 0
+    assert "would rank" not in out              # your runs are the search itself
 
 
 @linux_only
-def test_step10_scores_matching_full_results_and_your_runs(tmp_path):
+@pytest.mark.parametrize("listed", [True, False], ids=["with_all_runs", "without_all_runs"])
+def test_step10_scores_matching_full_results_and_your_runs(tmp_path, listed):
+    """Our full results, and your runs scored next to them. The download holds only the runs
+    on target; each run of all_runs.tsv it lacks (off target) gets an empty folder, so
+    printe-score scores it as for us, with the worst score. A download without all_runs.tsv
+    is scored as it is."""
     ex = _example_copy(tmp_path)
     _scoring_inputs(ex, THREE_RUNS[:1] + [("5e-11", "1e-13", 20, 5, None)])
-    _bundle(ex, tmp_path, ("Chis", "Chis,Atha", str(GE)), THREE_RUNS)
+    off = ("7e-10", "3e-16", 55, 4)
+    every_run = [(*run[:4], "hit") for run in THREE_RUNS] + [(*off, "too_large")]
+    _bundle(ex, tmp_path, ("Chis", "Chis,Atha", str(GE)), THREE_RUNS, every_run if listed else None)
     r = subprocess.run(["bash", str(ex / "steps" / "10_score.sh")], capture_output=True,
                        text=True, env=_fake_env(tmp_path))
     out = r.stdout + r.stderr
     assert r.returncode == 0, out
     score = ex / "work" / "score"
-    assert len((score / "composite_full.tsv").read_text().splitlines()) == 4
+    rows = [line.split("\t") for line in (score / "composite_full.tsv").read_text().splitlines()[1:]]
+    scored = [float(row[19]) for row in rows if row[9] != "0"]
+    imputed = [row for row in rows if row[9] == "0"]
+    assert len(scored) == 3
+    if listed:                                 # the run off target, with the worst score
+        assert [row[:4] for row in imputed] == [list(map(str, off))]
+        assert float(imputed[0][19]) == pytest.approx(max(scored) + 0.1)
+    else:
+        assert imputed == []
     yours = (score / "composite_yours.tsv").read_text().splitlines()
     assert len(yours) == 3                     # header + 1 scored + 1 not re-annotated
-    assert "Your runs" in out and _is_png(score / "fit.png")
+    assert "Your runs" in out and _is_png(score / "fit.png") and "no landscape" not in out
+    # the scored one is ranked among our 3 scored runs; the other is not ranked
+    assert out.count("would rank") == 1 and "of 4 in the full search" in out
+
+
+def test_step10_breaks_score_ties_in_file_order():
+    """The best fit drawn in d is the first of tied runs in the score table, as the star and
+    e-h (plots.py best_fit) take it: a stable sort, not a whole-line tiebreak."""
+    text = (EX / "steps" / "10_score.sh").read_text()
+    assert text.count("sort -s -t$'\\t' -k20,20g") == 2 and "| sort -t$'\\t'" not in text
 
 
 def _step8_inputs(ex):
@@ -609,8 +917,8 @@ def test_main_readme_and_track1_doc_link_the_tutorial():
 
 def test_readme_opens_with_the_headline_figure():
     opening = README.read_text().split("\n## ", 1)[0]
-    m = re.search(r"!\[[^\]]*\]\((img/headline\.png)\)", opening)
-    assert m, "the opening (before the first '## ' heading) does not show img/headline.png"
+    m = re.search(r"!\[[^\]]*\]\((img/fit\.png)\)", opening)
+    assert m, "the opening (before the first '## ' heading) does not show img/fit.png"
     assert _is_png(EX / m.group(1))
 
 

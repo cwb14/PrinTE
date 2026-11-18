@@ -36,5 +36,5 @@ done >> ltr_summary.tsv
 cat ltr_summary.tsv
 
 tables=(); for tip in "${SPECIES[@]}"; do tables+=(${tip}_depth0_clean_ltr.tsv); done
-$PRINTE python "$EXAMPLE_DIR/plots.py" ages --ltr-tables "${tables[@]}" --mut-rate $MUT_RATE --gen-time $GEN_TIME -o ages.png
+$PRINTE python "$EXAMPLE_DIR/plots.py" ages --ltr-tables "${tables[@]}" --target $TARGET -o ages.png
 end_step

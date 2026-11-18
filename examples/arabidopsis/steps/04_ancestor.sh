@@ -14,8 +14,8 @@ for tip in "${SPECIES[@]}"; do
 done
 
 # Genome size, then intact LTR-RT bp, at every ancestral node (log scale, with a 95% interval)
-$PRINTE Rscript /opt/printe/R/ancestral_reconstruction_gs.R --newick tree.nwk --suffix .fa --out ancestral_genome_size --label_nodes
-$PRINTE Rscript /opt/printe/R/ancestral_reconstruction_gs.R --newick tree.nwk --suffix _depth0_clean_ltr.fa --out ancestral_ltrrt_size --label_nodes
+$PRINTE Rscript /opt/printe/R/ancestral_reconstruction_gs.R --newick tree.nwk --suffix .fa --out ancestral_genome_size --highlight "${ANCESTOR[0]},${ANCESTOR[1]}"
+$PRINTE Rscript /opt/printe/R/ancestral_reconstruction_gs.R --newick tree.nwk --suffix _depth0_clean_ltr.fa --out ancestral_ltrrt_size --highlight "${ANCESTOR[0]},${ANCESTOR[1]}" --legend_title "Intact LTR-RT Size (Mb)"
 # LTR-RT age (p-distance) profile at every ancestral node; also writes node_map.tsv
 $PRINTE Rscript /opt/printe/R/ancestral_reconstruction_ltr_age.R --newick tree.nwk --suffix _depth0_clean_ltr.tsv
 

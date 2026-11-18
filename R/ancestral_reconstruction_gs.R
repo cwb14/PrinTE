@@ -1,13 +1,13 @@
 #!/usr/bin/env Rscript
 
 # ancestral_reconstruction_gs.R
-## Ancestral genome size (remove --label_nodes for prettier tree. 
-# Rscript R/ancestral_reconstruction_gs.R --suffix .fa --newick subset.nwk --abrev abrev.tsv --out ancestral_genome_size --label_nodes
+## Ancestral genome size (add --label_nodes to print node numbers on the tree).
+# Rscript R/ancestral_reconstruction_gs.R --suffix .fa --newick subset.nwk --out ancestral_genome_size --highlight Atha,Chis
 #
 ## Ancestral LTR-RT size.
-# Rscript R/ancestral_reconstruction_gs.R --suffix _ltr.ltrharvest.full_length.dedup.fa.rexdb-plant.cls.lib.fa --newick subset.nwk --abrev abrev.tsv --out ancestral_ltrrt_size --label_nodes
+# Rscript R/ancestral_reconstruction_gs.R --suffix _ltr.ltrharvest.full_length.dedup.fa.rexdb-plant.cls.lib.fa --newick subset.nwk --abrev abrev.tsv --out ancestral_ltrrt_size --legend_title "Intact LTR-RT Size (Mb)"
 #
-## Peak at the PDF to figure out with nodes youre interested in. Im interested in 20.
+## Peek at the PDF (rerun with --label_nodes) to find the nodes you are interested in. Say 20.
 ## Ancestral LTR-RT or genome size of node 20.
 # cat ancestral_genome_size.ancestral_genome_sizes.tsv | awk '$1 == 20' | cut -f 6
 #
@@ -27,6 +27,10 @@
 #   --label_nodes   OPTIONAL flag: add internal node numbers to the output PDF (default: off)
 #   --node_cex      OPTIONAL: size of node-number labels (default: 0.65)
 #   --node_adj      OPTIONAL: comma-separated adj for node labels (default: 1.2,-0.2)
+#   --legend_title  OPTIONAL: title above the color bar (default: "Genome Size (Mb)")
+#   --bar_unit      OPTIONAL: unit named in "Bar length = N <unit>" (default: "million years")
+#   --highlight     OPTIONAL: TIP1,TIP2 (tip labels as plotted, after --abrev): mark their
+#                   most recent common ancestor with a blue circle
 #
 # Notes:
 # - Genome size is computed from a samtools faidx index (.fai): the sum of the
@@ -69,7 +73,16 @@ option_list <- list(
               metavar = "FLOAT"),
   make_option(c("--node_adj"), type = "character", default = "1.2,-0.2",
               help = "Comma-separated adj for node labels (x,y). Default: 1.2,-0.2",
-              metavar = "X,Y")
+              metavar = "X,Y"),
+  make_option(c("--legend_title"), type = "character", default = "Genome Size (Mb)",
+              help = "Title above the color bar (default: 'Genome Size (Mb)').",
+              metavar = "TEXT"),
+  make_option(c("--bar_unit"), type = "character", default = "million years",
+              help = "Unit in the 'Bar length = N <unit>' legend line (default: 'million years').",
+              metavar = "TEXT"),
+  make_option(c("--highlight"), type = "character", default = NULL,
+              help = "TIP1,TIP2: circle the most recent common ancestor of these two tips (labels as plotted, after --abrev).",
+              metavar = "TIP1,TIP2")
 )
 
 opt <- parse_args(OptionParser(option_list = option_list))
@@ -222,6 +235,20 @@ if (!is.null(opt$abrev)) {
   }
 }
 
+# --------------------- check --highlight against the tip labels as plotted --
+
+highlight_pair <- NULL
+if (!is.null(opt$highlight)) {
+  highlight_pair <- trimws(strsplit(opt$highlight, ",", fixed = TRUE)[[1]])
+  if (length(highlight_pair) != 2) stop("--highlight must be two comma-separated tip labels, e.g. Atha,Chis")
+  if (highlight_pair[1] == highlight_pair[2]) stop("--highlight needs two different tips, got the same tip twice: ", highlight_pair[1])
+  not_found <- setdiff(highlight_pair, tree$tip.label)
+  if (length(not_found) > 0) {
+    stop(paste0("--highlight tip(s) not in the tree: ", paste(not_found, collapse = ", "),
+                ". Tip labels as plotted: ", paste(tree$tip.label, collapse = ", ")))
+  }
+}
+
 # --------------------- match genome sizes to (possibly relabeled) tree tips -
 
 if (!all(tree$tip.label %in% names(genome_bp))) {
@@ -309,6 +336,7 @@ cont_obj <- contMap(
   tree,
   x          = genome_bp,
   anc.states = anc_bp,
+  method     = "user",
   plot       = FALSE,
   res        = opt$res
 )
@@ -318,16 +346,74 @@ pdf(pdf_file, width = 7, height = 4)
 
 # longest root-to-tip distance (tree "height") in branch-length units
 tree_height <- max(phytools::nodeHeights(cont_obj$tree)[, 2])
-tree_height_legend <- as.integer(round(tree_height))  # nearest whole number
+# the bar's length: the tree height to the nearest whole number, or for a tree under 1
+# tall to one significant digit (0.34 -> 0.3)
+tree_height_legend <- if (tree_height >= 1) as.integer(round(tree_height)) else signif(tree_height, 1)
 
+# Draw the tree only; the color bar legend is drawn below with sizes in Mb.
+# BAR_DROP: how far below the phytools default position the bar sits.
+# LAB_OFF / SUB_OFF: gap of the labels above / the length line below the bar.
+BAR_DROP <- 0.30
+LAB_OFF  <- 0.32
+SUB_OFF  <- 0.32
+
+n_tip <- length(cont_obj$tree$tip.label)
+bar_x <- 0
+bar_y <- 1 - 0.08 * (n_tip - 1) - BAR_DROP
+
+# ylim: the paper's lower limit reserves the space phytools uses for its own
+# legend. It is lowered further (to 0.6 below the bar) whenever that leaves no
+# room for the line of text under the bar, which is the case for trees of fewer
+# than about 24 tips.
 plot(
   cont_obj,
-  legend  = tree_height_legend,
-  fsize   = 0.8,
-  outline = FALSE
+  legend     = FALSE,
+  fsize      = 0.8,
+  outline    = FALSE,
+  underscore = TRUE,
+  ylim       = c(min(1 - 0.12 * (n_tip - 1), bar_y - 0.6), n_tip)
 )
 
-mtext("Genome size (bp)", side = 3, line = 1)
+# Color bar legend: end values in whole Mb with thousands separators.
+mb_fmt <- function(v) formatC(as.integer(round(v / 1e6)),
+                              big.mark = ",", format = "d")
+lo_lab <- mb_fmt(cont_obj$lims[1])
+hi_lab <- mb_fmt(cont_obj$lims[2])
+
+add.color.bar(
+  leg      = tree_height_legend,
+  cols     = cont_obj$cols,
+  title    = "",
+  subtitle = "",
+  lims     = NULL,
+  prompt   = FALSE,
+  x        = bar_x,
+  y        = bar_y,
+  fsize    = 0.85,
+  outline  = FALSE
+)
+
+text(x = bar_x + tree_height_legend / 2, y = bar_y, opt$legend_title,
+     pos = 3, offset = LAB_OFF, cex = 0.85)
+text(x = bar_x,                      y = bar_y, lo_lab,
+     pos = 3, offset = LAB_OFF, cex = 0.85)
+text(x = bar_x + tree_height_legend, y = bar_y, hi_lab,
+     pos = 3, offset = LAB_OFF, cex = 0.85)
+text(x = bar_x + tree_height_legend / 2, y = bar_y,
+     paste0("Bar length = ", tree_height_legend, " ", opt$bar_unit),
+     pos = 1, offset = SUB_OFF, cex = 0.85)
+
+# ---- OPTIONAL: circle the common ancestor of two tips (checked above) ----
+if (!is.null(highlight_pair)) {
+  nodelabels(
+    node = ape::getMRCA(cont_obj$tree, highlight_pair),
+    pch  = 21,
+    cex  = 1.3,
+    bg   = "#4477AA",
+    col  = "black",
+    lwd  = 1.0
+  )
+}
 
 # ---- OPTIONAL: node numbers on the plot ----
 if (isTRUE(opt$label_nodes)) {

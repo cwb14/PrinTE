@@ -11,13 +11,15 @@ difference dates the insertion. An intact LTR-RT still has both LTRs and the int
 between them. To run in an afternoon, the example uses only *A. thaliana* chromosome 4 and the
 matching chromosomes of four relatives.
 
-![The five species' chromosomes and the rebuilt ancestor (A), genome size over time in 900 simulated runs (B), runs by insertion and deletion rate (C, D), LTR-RT ages (E) and intact LTR-RT content against genome size (F)](img/headline.png)
+![The dated tree colored by genome size, the rebuilt ancestor circled (a); the ancestor's LTR-RT ages (b); the fit score over insertion and deletion rate (c); LTR-RT ages of Chis and the best fit (d); the settings of the best fit and of the best 5% of runs (e–h)](img/fit.png)
 
-PrinTE evolved the rebuilt ancestor (blue) 900 times. For this 45 Mb ancestor and 8.9 million
-years, the runs that end at *C. hispida*'s size all share one narrow insertion rate, whatever
-their deletion rate (B–D). But every one carries 2.5 to 2.8 times as many intact LTR-RTs as
-*C. hispida* (A; 1.6 to 1.8 times the bp, F), and older ones (E). See
-[What the fit tells you](#what-the-fit-tells-you).
+The result, drawn by Step 10 as in the paper's
+[Fig. 7](https://www.nature.com/articles/s41467-026-78884-0): PrinTE evolved the rebuilt
+ancestor (circled, a) 900 times toward *C. hispida* (Chis). For this 45 Mb ancestor and 8.9
+million years, the runs that fit Chis best share one narrow insertion rate, whatever their
+deletion rate, solo-LTR % and length bias (c, e–h). But the best fit carries 2.7 times as many
+intact LTR-RTs as Chis, and older ones (d), as does every run on target (2.5 to 2.8 times; 1.6
+to 1.8 times the bp). See [What the fit tells you](#what-the-fit-tells-you).
 
 To use your own species, see [Use your own species](#use-your-own-species): you supply FASTAs,
 a dated tree and a protein file, and edit config.sh.
@@ -317,7 +319,7 @@ then counts each species' LTR-RTs into `work/ltr/ltr_summary.tsv` and plots thei
 `work/ltr/`:
 
 ```bash
-$PRINTE python "$EXAMPLE_DIR/plots.py" ages --ltr-tables "${tables[@]}" --mut-rate $MUT_RATE --gen-time $GEN_TIME -o ages.png
+$PRINTE python "$EXAMPLE_DIR/plots.py" ages --ltr-tables "${tables[@]}" --target $TARGET -o ages.png
 ```
 
 **You'll see**
@@ -333,7 +335,7 @@ Chis     2280     14873844   77065948   19.30
 
 and `work/ltr/ages.png`:
 
-![Every LTR-RT's p-distance per species, and each species' cumulative distribution](img/ages.png)
+![Each species' LTR-RTs by p-distance, one histogram per species](img/ages.png)
 
 Ours: [expected/ltr_summary.tsv](expected/ltr_summary.tsv).
 
@@ -341,9 +343,9 @@ Ours: [expected/ltr_summary.tsv](expected/ltr_summary.tsv).
 
 - Chis carries 2,280 intact LTR-RTs, 14.9 Mb or 19.3% of its chromosomes, about three times
   Atha's share (6.0%) and above the other three (5.0–11.1%).
-- In the plot each dot is one LTR-RT (A), and each curve the share of a species' LTR-RTs below
-  a given p-distance (B); the top axis converts p-distance to millions of years (0.01 ≈ 0.7).
-  Atha has the smallest share of young copies.
+- The plot counts each species' LTR-RTs by p-distance, as in the paper's Fig. 7b–d; at this
+  tutorial's rate a p-distance of 0.01 is about 0.7 million years. Atha has the smallest share
+  of young copies.
 - Each species' table, `work/ltr/<tip>_depth0_clean_ltr.tsv`, has one row per LTR-RT, with its
   age in the column named `p_dist`.
 
@@ -411,8 +413,8 @@ It runs, in `work/anc/` (a temporary folder until every command has succeeded):
 
 ```bash
 # Genome size, then intact LTR-RT bp, at every ancestral node (log scale, with a 95% interval)
-$PRINTE Rscript /opt/printe/R/ancestral_reconstruction_gs.R --newick tree.nwk --suffix .fa --out ancestral_genome_size --label_nodes
-$PRINTE Rscript /opt/printe/R/ancestral_reconstruction_gs.R --newick tree.nwk --suffix _depth0_clean_ltr.fa --out ancestral_ltrrt_size --label_nodes
+$PRINTE Rscript /opt/printe/R/ancestral_reconstruction_gs.R --newick tree.nwk --suffix .fa --out ancestral_genome_size --highlight "${ANCESTOR[0]},${ANCESTOR[1]}"
+$PRINTE Rscript /opt/printe/R/ancestral_reconstruction_gs.R --newick tree.nwk --suffix _depth0_clean_ltr.fa --out ancestral_ltrrt_size --highlight "${ANCESTOR[0]},${ANCESTOR[1]}" --legend_title "Intact LTR-RT Size (Mb)"
 # LTR-RT age (p-distance) profile at every ancestral node; also writes node_map.tsv
 $PRINTE Rscript /opt/printe/R/ancestral_reconstruction_ltr_age.R --newick tree.nwk --suffix _depth0_clean_ltr.tsv
 
@@ -434,9 +436,11 @@ NODE=6
 
 and the tree colored by genome size, `work/anc/ancestral_genome_size.contMap.pdf`:
 
-![The dated tree, colored by reconstructed genome size](img/ancestral_genome_size.png)
+![The dated tree, colored by reconstructed genome size, with the ancestor circled](img/ancestral_genome_size.png)
 
-Color is reconstructed genome size, red for small and blue for large; the numbers are node IDs.
+As in the paper's Fig. 7a, color is genome size, from Atha's 19 Mb (red) to Chis's 77 Mb (blue),
+and the circle marks the ancestor. Along Chis's branch the color runs from the ancestor's green
+to blue, along Atha's to red. The color bar doubles as a scale for the branches.
 Ours: [expected/ancestor.env](expected/ancestor.env),
 [expected/ancestor.LTR.bins.freq](expected/ancestor.LTR.bins.freq), and every node's estimates in
 [expected/ancestral_genome_size.ancestral_genome_sizes.tsv](expected/ancestral_genome_size.ancestral_genome_sizes.tsv)
@@ -456,16 +460,6 @@ and
   50 p-distance bins from 0 to 0.15 (0 to about 10.7 million years); 12.2% have identical
   LTRs. It pools the five species' copies, and 119 of their 4,493 lie beyond 0.15 and are left
   out ([log lines](expected/log_excerpts.txt)).
-
-<details>
-<summary>Reading the picture</summary>
-
-The color scale runs from Atha's 18,585,056 bp to Chis's 77,065,948 bp; the first digit of the
-left label is cut off in the PDF. Along Chis's branch the color runs from the ancestor's green
-to blue, and along Atha's to red. `length=4.45` is the length of the color bar in millions of
-years, a scale for the branches.
-
-</details>
 
 **For your species**
 
@@ -905,9 +899,10 @@ up its distances from Chis, each times a weight: the difference between their LT
 profiles (the p-distance histograms, from 0 for identical to 1 for no overlap) times 10, and
 their relative difference in genome size times 1. Lower is closer. `ALPHAS` in config.sh holds
 the weights, in the order LTR-RT count, LTR-RT bp, age profile, genome size, so count and bp are
-reported but not scored. The step scores our full results, the 225 runs on target of our full
-search, and your runs from Steps 8 and 9 the same way; a run that Step 9 did not annotate gets
-the worst score.
+reported but not scored. The step scores all 900 runs of our full search: the 225 on target
+from their LTR-RT tables, and the 675 that missed the size band, which have no LTR-RT table,
+with the worst score. It scores your runs from Steps 8 and 9 the same way; a run that Step 9
+did not annotate also gets the worst score.
 
 **Run**
 
@@ -925,9 +920,10 @@ $PRINTE printe-score --pattern "$RUNS/insertion_rates_*" --ref-tsv ../ltr/${TARG
   --gen-prefix gen${GE}_final.fasta.fai --exp-tsv-name gen${GE}_LTR_depth0_clean_ltr.tsv --dist-metric rms --alphas $ALPHAS --pdist-col p_dist \
   --output composite_full.tsv --threads $THREADS
 $PRINTE python -m printe.grid.contour_plot --input composite_full.tsv --output contour_full.pdf --log_params --highlight_top_pct 5
-$PRINTE python "$EXAMPLE_DIR/plots.py" fit --composite composite_full.tsv --composite-label "$LABEL" --yours composite_yours.tsv \
-  --ref-tsv ../ltr/${TARGET}_depth0_clean_ltr.tsv --best-tsv $RUNS/$BEST/gen${GE}_LTR_depth0_clean_ltr.tsv \
-  --mut-rate $MUT_RATE --gen-time $GEN_TIME -o fit.png
+$PRINTE python "$EXAMPLE_DIR/plots.py" fit --tree ../genomes/tree.nwk --sizes ../anc/ancestral_genome_size.ancestral_genome_sizes.tsv \
+  --fai-dir ../genomes --bins ../anc/ancestral_summary_bins.tsv --ancestor "${ANCESTOR[@]}" --target $TARGET \
+  --composite composite_full.tsv --ref-tsv ../ltr/${TARGET}_depth0_clean_ltr.tsv --best-tsv $RUNS/$BEST/gen${GE}_LTR_depth0_clean_ltr.tsv \
+  --yours composite_yours.tsv -o fit.png
 ```
 
 Your runs are scored by the same `printe-score` command with
@@ -948,10 +944,9 @@ your run (insertion 1.2823e-11, deletion 1.09137e-15): score 1.121, would rank 1
 your run (insertion 1.178e-11, deletion 1.21074e-17): score 1.252, would rank 217 of 226 in the full search
 ```
 
-then `work/score/fit.png`:
-
-![Scores of our 225 runs on target and your 2 runs by insertion and deletion rate (A), and the LTR-RT ages of Chis and the best fit (B)](img/fit_demo.png)
-
+then `work/score/fit.png`, the figure at the top of this page. It draws our full search, so
+yours should look the same, but in the PrinTE image's font (DejaVu Sans); your own runs appear
+only in the lines above.
 Ours: [expected/score_demo.txt](expected/score_demo.txt), all scores of your runs in
 [expected/composite_yours.tsv](expected/composite_yours.tsv), and the ten best of our full
 search in [expected/composite_full_top10.tsv](expected/composite_full_top10.tsv).
@@ -964,9 +959,13 @@ search in [expected/composite_full_top10.tsv](expected/composite_full_top10.tsv)
   runs, which ended below the size band, would rank 165 and 217 of 226; runs on target score
   0.974 to 1.295, mostly through their age profiles
   ([expected/fit_checks.tsv](expected/fit_checks.tsv)).
-- In `fit.png`, panel A, our runs on target (dots, colored by score) share a narrow band of
-  insertion rates across a wide range of deletion rates, with no trend in score along it.
-  Panel B: the best fit's LTR-RTs are older than Chis's, and 2.7 times as many.
+- `fit.png` reads like the paper's Fig. 7. The score landscape (c, lower is closer) is one thin
+  vertical stripe: runs fit at a single insertion rate across six decades of deletion rate, with
+  no trend in score along it; the star is the best fit. The best 5% of all runs (e–h, one dot
+  each) share that insertion rate, while their deletion rates spread over most of the range
+  searched and their solo-LTR % and length bias over all of it; the bar is the best fit. In d
+  the best fit's LTR-RTs are older than Chis's, and 2.7 times as many. Panels a and b repeat
+  Step 4's tree and the ancestor's age profile, which the simulation started from.
 - [What the fit tells you](#what-the-fit-tells-you) reads these results.
 
 **For your species**

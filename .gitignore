@@ -40,3 +40,4 @@ backbone.*
 # Tracked files the patterns above would otherwise hide.
 !nf/modules/burnin.nf
 !tests/data/*.gff
+!examples/arabidopsis/expected/burnin.stat
