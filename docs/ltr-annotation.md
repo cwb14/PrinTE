@@ -16,17 +16,18 @@ the LTRquest image builds the library and dates the LTRs.
 Get LTRquest as a container image:
 
 ```bash
-apptainer pull ltrquest.sif docker://ghcr.io/cwb14/ltrquest:sha-5042a1e
+apptainer pull ltrquest.sif docker://ghcr.io/cwb14/ltrquest:sha-88f960c
 ```
 
 **Annotate LTR-RTs in a genome** (real or simulated). `--max-rounds 1` does a single, non-nested
-pass, the right setting for PrinTE. `--proteins` is a protein FASTA from a relative, used to
-classify elements (the bundled `data/TAIR10.pep.fa.gz` works for most plant genomes).
-`--run-sdust` masks low-complexity sequence and `--reboundary` re-checks where each element ends:
+pass, the right setting for PrinTE. `--proteins` is a protein FASTA from a relative, which keeps
+genes from being called as elements (the bundled `data/TAIR10.pep.fa.gz` works for most plant
+genomes). LTRquest's defaults drop candidates made mostly of low-complexity sequence and
+re-check where each element ends:
 
 ```bash
 ./ltrquest.sif --genome mygenome.fa --proteins data/TAIR10.pep.fa.gz \
-    --max-rounds 1 --run-sdust --reboundary --no-plots \
+    --max-rounds 1 --no-plots \
     --threads 64 --out_prefix mygenome
 ```
 

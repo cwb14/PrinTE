@@ -44,7 +44,7 @@ workflow SIMULATE_ONE {
     ratios
 
     main:
-    combo = Channel.of(
+    combo = channel.of(
         [params.insert_rate, params.delete_rate, params.solo_rate, params.length_bias, 'single']
     )
     SIMULATE(combo.combine(start), lib, ratios)
@@ -75,7 +75,7 @@ workflow SWEEP {
             [d, i, dl, s, k, fa, bed, lb,
              file("${params.outdir}/simulations/${d}/${params.exp_tsv_name}")]
         }
-        .filter { it[8].exists() }
+        .filter { row -> row[8].exists() }
 
     SCORE(scored, file(params.ref_tsv), file(params.ref_fasta))
     AGGREGATE(SCORE.out.collect())
@@ -88,7 +88,7 @@ workflow SWEEP {
 workflow {
     if (params.help) {
         helpMessage()
-        return
+        exit 0
     }
 
     if (!params.clean_lib && !params.te_lib) {
@@ -102,7 +102,7 @@ workflow {
     ratios = params.ratios ? file(params.ratios) : file("${projectDir}/assets/NO_RATIOS")
 
     if (params.fasta && params.bed) {
-        start = Channel.of([file(params.fasta), file(params.bed)])
+        start = channel.of([file(params.fasta), file(params.bed)])
     } else {
         BURNIN(lib, cds, ratios)
         start = BURNIN.out.start

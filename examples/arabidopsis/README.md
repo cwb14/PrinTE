@@ -72,10 +72,11 @@ To keep it running after you log out, start it as `nohup bash run_all.sh > run_a
 - Each step logs to `work/logs/<step>.log`, from a line like
   `== step 03: find LTR-RTs in each genome` to `== step 03 done in <N> min`. Our results are
   in [expected/](expected/) (tables on this page have aligned columns; the files are
-  tab-separated). Every step is seeded, so with the same images and `THREADS=16` yours should
-  match ours exactly, Steps 8–10 included. Another `THREADS` value can change Steps 8–10,
-  because each evolving run then gets a different number of threads, and PrinTE draws its
-  random mutations per thread.
+  tab-separated). Every step is seeded, but our results come from an older LTRquest than the
+  one pinned here, which can call a few LTR-RTs differently, so yours can differ from ours from
+  Step 3 on ([LTRquest's version](#step-3-find-the-ltr-rts-in-each-genome)). Another `THREADS`
+  value can also change Steps 8–10, because each evolving run then gets a different number of
+  threads, and PrinTE draws its random mutations per thread.
 
 <details>
 <summary>Run part of it, change a setting, redo a step</summary>
@@ -143,14 +144,14 @@ $PRINTE printe --version
 
 ```
 PrinTE 1.0.4
-LTRquest commit: 5042a1e6a71d5b384387ae880345c2953b7a103d
+LTRquest commit: 88f960c6860ddbe92bff46f12eb22e53cb6f3695
 ```
 
 **What it means**
 
 - `printe.sif` and `ltrquest.sif`, about 1.1 GB each, now sit in this folder; a rerun keeps
   them.
-- LTRquest is pinned by its commit, `5042a1e`, because that version still reports 1.0.1, like
+- LTRquest is pinned by its commit, `88f960c`, because that version still reports 1.0.1, like
   an older release that cannot run this tutorial.
 - Lines from Apptainer that start with `INFO:`, such as `fuse2fs not found`, are harmless.
 
@@ -312,7 +313,7 @@ bash steps/03_find_ltr.sh
 It runs LTRquest once per species, in `work/ltr/<tip>/`:
 
 ```bash
-$LTRQUEST ltrquest --genome ../../genomes/$tip.fa --proteins "$PROTEINS" --max-rounds 1 --run-sdust --reboundary --no-plots --threads $THREADS --out_prefix $tip
+$LTRQUEST ltrquest --genome ../../genomes/$tip.fa --proteins "$PROTEINS" --max-rounds 1 --no-plots --threads $THREADS --out_prefix $tip
 ```
 
 then counts each species' LTR-RTs into `work/ltr/ltr_summary.tsv` and plots their ages, in
@@ -372,17 +373,27 @@ CP094635.1:4321-9716#LTR/Copia/Ale   5396     404       0.0123762  Chis_fam00051
 </details>
 
 <details>
-<summary>LTRquest's settings, and its run time</summary>
+<summary>LTRquest's settings, its run time and its version</summary>
 
 - `--max-rounds 1` searches once, without chasing copies hidden inside other copies.
-- `--run-sdust` drops candidates made mostly of simple sequence.
-- `--reboundary` moves ends that the LTR callers placed a few bases off.
 - `--proteins` (*A. thaliana* proteins, bundled with PrinTE) lets LTRquest mask genes first.
+- LTRquest's defaults do the rest. They drop candidates made mostly of simple sequence, move
+  ends that the LTR callers placed a few bases off, and give each LTR caller at most 300 s on
+  one piece of the genome, searching a piece it did not finish with a third caller, FastLTR,
+  instead.
 
 LTRquest took 74 min for the five genomes: Atha 10, Aare 4, Ahal 33, Alyr 15 and Chis, the
 largest, 12 ([log lines](expected/log_excerpts.txt)). Ahal spent 30 min calling LTRs, Chis 9.
 While Ahal's run went on, we saw one 500 kb piece of its chromosome OZ185641.1 keep LTRharvest,
 one of LTRquest's LTR callers, busy for about 25 min.
+
+These times, and all our results, come from an older LTRquest (commit 5042a1e) that let each
+LTR caller run as long as it needed. With the pinned LTRquest, Ahal took 9 min, because
+LTRharvest was cut short on 8 of its 114 pieces. Its table kept 992 of our 1,014 LTR-RTs as they
+were, moved the ends of 19, lost 3 and gained 6 (1,017 LTR-RTs, 11.11% of the genome against our
+11.07%). On one of Step 9's simulated genomes no piece reached the limit, and the table came out
+identical to ours. So your tables can differ from ours by a few LTR-RTs wherever the limit is
+reached, and so can the numbers built on them in Steps 4–10.
 
 </details>
 
@@ -599,8 +610,9 @@ Ours: [expected/burnin.stat](expected/burnin.stat), and the intact LTR-RTs by su
 **What it means**
 
 - A 44,962,590 bp genome in 4 chromosomes (PrinTE's default number): genes 20.00%, 1,396
-  intact LTR-RTs 10.41% and 105,709 MITE fragments 30.00%. The same seed gives the same
-  genome, so your `burnin.stat` should match ours.
+  intact LTR-RTs 10.41% and 105,709 MITE fragments 30.00%. The same seed and inputs give the
+  same genome, so your `burnin.stat` matches ours when your Step 3 tables do
+  ([LTRquest's version](#step-3-find-the-ltr-rts-in-each-genome)).
   `--cds_percent 20` and `-ftp 30` are judgment values kept from our earlier work on these
   species, not reconstructions.
 - Long copies are scarce. PrinTE drew 2,693 intact copies and placed the 1,396 that found a free
@@ -659,7 +671,7 @@ bash steps/07_benchmark.sh
 It runs LTRquest in `work/burnin/ltrquest/`:
 
 ```bash
-$LTRQUEST ltrquest --genome ../burnin.fasta --proteins "$PROTEINS" --max-rounds 1 --run-sdust --reboundary --no-plots --threads $THREADS --out_prefix burnin
+$LTRQUEST ltrquest --genome ../burnin.fasta --proteins "$PROTEINS" --max-rounds 1 --no-plots --threads $THREADS --out_prefix burnin
 ```
 
 then scores LTRquest's table against the burn-in's BED file, in `work/burnin/`:
@@ -799,9 +811,10 @@ Ours: [expected/demo_harvest.tsv](expected/demo_harvest.tsv), from
   above it and three below. Most single guesses miss, even in these narrow ranges, which is why
   a real search runs in rounds: ours needed 9 rounds of 100 runs, 900 in all, to get 225 on
   target ([expected/search_summary.tsv](expected/search_summary.tsv)).
-- You get our 10 settings, since `SEED` fixes them, and with `THREADS=16` our genomes too: each
-  run is seeded (PrinTE's default seed, 42), so your table should match ours line for line.
-  Another `THREADS` value can change the genomes (see [Run it](#run-it)).
+- You get our 10 settings, since `SEED` fixes them. Each run is seeded too (PrinTE's default
+  seed, 42), so with `THREADS=16` and a burn-in identical to ours your table matches ours line
+  for line. Another `THREADS` value, or another burn-in, changes the genomes (see
+  [Run it](#run-it)).
 - At its end Step 8 deleted 7.89 GB of saved genomes and kept each finished run's final genome,
   `work/search/<run>/gen8900000_final.fasta`. The outcome of every run of our full search is in
   [full_results/all_runs.tsv](full_results/all_runs.tsv).
@@ -850,7 +863,7 @@ For each chosen run `$run`, it runs LTRquest in `work/search/$run/ltrquest/`, th
 run's final genome from `work/search/`:
 
 ```bash
-$LTRQUEST ltrquest --genome ../gen${GE}_final.fasta --proteins "$PROTEINS" --max-rounds 1 --run-sdust --reboundary --no-plots --threads $THREADS --out_prefix gen${GE}_LTR
+$LTRQUEST ltrquest --genome ../gen${GE}_final.fasta --proteins "$PROTEINS" --max-rounds 1 --no-plots --threads $THREADS --out_prefix gen${GE}_LTR
 $PRINTE samtools faidx $run/gen${GE}_final.fasta
 ```
 
@@ -1064,9 +1077,9 @@ share of growth in intact LTR-RTs   0.32       0.66   0.65–0.69
   (best fit: 6,151 of the 9,044 that PrinTE placed, 68%; 70% of their bp), and it searches
   simulated genomes twice (Step 7).
 - **The tutorial's ranges come from our answer**, so its 10 runs are not a search (Step 8).
-- **Reruns.** Every step is seeded, so with the same images and `THREADS=16` you should get our
-  numbers exactly, Steps 8–10 included; another `THREADS` value can change Steps 8–10
-  ([Run it](#run-it)).
+- **Reruns.** Every step is seeded, but our results come from an older LTRquest than the one
+  pinned here, so your numbers can differ from ours from Step 3 on; another `THREADS` value can
+  also change Steps 8–10 ([Run it](#run-it)).
 
 </details>
 

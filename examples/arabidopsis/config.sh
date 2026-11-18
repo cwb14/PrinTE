@@ -60,7 +60,7 @@ SEED=${SEED:-7}                       # random seed: the same seed gives the sam
 
 # ---- Software: two container images -------------------------------------------
 PRINTE_IMAGE=ghcr.io/cwb14/printe:1.0.4
-LTRQUEST_IMAGE=ghcr.io/cwb14/ltrquest:sha-5042a1e
+LTRQUEST_IMAGE=ghcr.io/cwb14/ltrquest:sha-88f960c
 PRINTE_SIF=${PRINTE_SIF:-$EXAMPLE_DIR/printe.sif}
 LTRQUEST_SIF=${LTRQUEST_SIF:-$EXAMPLE_DIR/ltrquest.sif}
 # Apptainer lets a container see only your home folder and the current folder.

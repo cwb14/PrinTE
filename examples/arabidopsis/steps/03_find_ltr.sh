@@ -19,7 +19,7 @@ for tip in "${SPECIES[@]}"; do
   echo "LTRquest on $tip"
   # LTRquest writes many files, so it runs in a folder of its own (restarted from scratch if a run was cut short)
   rm -rf "$tip" && mkdir "$tip"
-  (cd "$tip" && $LTRQUEST ltrquest --genome ../../genomes/$tip.fa --proteins "$PROTEINS" --max-rounds 1 --run-sdust --reboundary --no-plots --threads $THREADS --out_prefix $tip)
+  (cd "$tip" && $LTRQUEST ltrquest --genome ../../genomes/$tip.fa --proteins "$PROTEINS" --max-rounds 1 --no-plots --threads $THREADS --out_prefix $tip)
   mv $tip/${tip}_depth0_clean_ltr.fa .
   mv $tip/${tip}_depth0_clean_ltr.tsv .
 done

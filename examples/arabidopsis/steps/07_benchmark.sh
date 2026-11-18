@@ -10,7 +10,7 @@ cd burnin
 # Same LTRquest settings as step 3, in a folder of its own
 if [[ ! -s burnin_depth0_clean_ltr.tsv ]]; then
   rm -rf ltrquest && mkdir ltrquest
-  (cd ltrquest && $LTRQUEST ltrquest --genome ../burnin.fasta --proteins "$PROTEINS" --max-rounds 1 --run-sdust --reboundary --no-plots --threads $THREADS --out_prefix burnin)
+  (cd ltrquest && $LTRQUEST ltrquest --genome ../burnin.fasta --proteins "$PROTEINS" --max-rounds 1 --no-plots --threads $THREADS --out_prefix burnin)
   mv ltrquest/burnin_depth0_clean_ltr.tsv .
 fi
 

@@ -46,6 +46,10 @@ Notable changes to PrinTE. Format follows [Keep a Changelog](https://keepachange
   detected by `*_depth0_clean_ltr.tsv`.
 - The docs describe LTRquest in place of synLTR, and the TE ratios weights as per-insertion draw
   probabilities.
+- LTRquest is pinned at commit 88f960c (image `sha-88f960c`) instead of 5042a1e. Its dust filter
+  and re-boundarying are now on by default, so the tutorial, `scripts/discover_ltr.sh` and the
+  docs no longer pass `--run-sdust` and `--reboundary`. It also gives each LTR caller at most
+  300 s per piece of genome. The tutorial's expected outputs were made with 5042a1e.
 
 ### Fixed
 
@@ -65,6 +69,9 @@ Notable changes to PrinTE. Format follows [Keep a Changelog](https://keepachange
 - The tree plot of `ancestral_reconstruction_gs.R` is colored by the ancestral sizes in its table.
   It passed them to phytools without `method = "user"`, so phytools estimated them again on the
   raw bp scale and colored the tree by those.
+- The Nextflow pipeline runs under the strict syntax of current Nextflow, which refused the
+  `return` after `--help` (CI failed on 26.10.6). Tested on Nextflow 23.10.1, 24.04.4 and
+  26.10.6.
 
 ## [1.0.3] - 2026-09-29
 

@@ -30,9 +30,9 @@ for run in ${RUNS[@]+"${RUNS[@]}"}; do    # (this form also works when RUNS is e
   if [[ -s $run/gen${GE}_LTR_depth0_clean_ltr.tsv ]]; then echo "$run: already done"; continue; fi
   echo "LTRquest on $run/gen${GE}_final.fasta"
   rm -rf $run/ltrquest && mkdir $run/ltrquest
-  (cd $run/ltrquest && $LTRQUEST ltrquest --genome ../gen${GE}_final.fasta --proteins "$PROTEINS" --max-rounds 1 --run-sdust --reboundary --no-plots --threads $THREADS --out_prefix gen${GE}_LTR)
+  (cd $run/ltrquest && $LTRQUEST ltrquest --genome ../gen${GE}_final.fasta --proteins "$PROTEINS" --max-rounds 1 --no-plots --threads $THREADS --out_prefix gen${GE}_LTR)
   $PRINTE samtools faidx $run/gen${GE}_final.fasta
   mv $run/ltrquest/gen${GE}_LTR_depth0_clean_ltr.tsv $run/
-  rm -rf $run/ltrquest    # LTRquest's other files (about 30 MB per genome) are not needed
+  rm -rf $run/ltrquest    # LTRquest's other files (about 20 MB per genome) are not needed
 done
 end_step

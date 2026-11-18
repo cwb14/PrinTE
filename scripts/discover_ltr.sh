@@ -7,7 +7,7 @@
 # The annotator is LTRquest, which is not part of PrinTE. Use it from its container
 # image (default) or from an installed copy:
 #
-#   apptainer pull ltrquest.sif docker://ghcr.io/cwb14/ltrquest:sha-5042a1e
+#   apptainer pull ltrquest.sif docker://ghcr.io/cwb14/ltrquest:sha-88f960c
 #   LTRQUEST_SIF=./ltrquest.sif ./scripts/discover_ltr.sh              # image form
 #   LTRQUEST=ltrquest ./scripts/discover_ltr.sh                        # installed form
 #   LTRQUEST_SIF=./ltrquest.sif GENERATION=5100000 THREADS=64 ./scripts/discover_ltr.sh
@@ -71,7 +71,7 @@ for d in insertion_rates_*/; do
     "${runner[@]}" \
       --genome "$fasta" \
       --proteins "$PROTEINS" \
-      --max-rounds 1 --run-sdust --reboundary --no-plots \
+      --max-rounds 1 --no-plots \
       --threads "$THREADS" \
       --out_prefix "$prefix"
   )
