@@ -19,7 +19,7 @@ FASTA** (`<tip>.fa`, where `<tip>` is the exact tip name in the tree). First che
 tree and the genomes agree: `printe-track1 check --newick tree.nwk --fasta-dir .` stops and
 names every tree tip without a `<tip>.fa` and every `.fa` without a tip. It counts every `.fa`
 in the folder, so run it while the folder holds only the genomes. Then run
-[LTRquest](ltr-annotation.md) on each tip's genome with `--out_prefix <tip>` to produce, per
+[LTR_peel](ltr-annotation.md) on each tip's genome with `--out_prefix <tip>` to produce, per
 tip, an LTR-RT table `<tip>_depth0_clean_ltr.tsv` (age = the `p_dist` column, read by name) and
 an LTR-RT FASTA `<tip>_depth0_clean_ltr.fa`. So each tip has three files (genome, table, LTR-RT
 FASTA) which drive the three reconstructions below. (Distance trees can be time-scaled with a
@@ -41,14 +41,14 @@ package they need. From the container, run them as
 Rscript R/ancestral_reconstruction_gs.R \
     --newick tree.nwk --suffix .fa --out ancestral_genome_size --label_nodes
 
-# (b) Ancestral LTR-RT size  -> needs each tip's LTR-RT FASTA (LTRquest's <tip>_depth0_clean_ltr.fa)
+# (b) Ancestral LTR-RT size  -> needs each tip's LTR-RT FASTA (LTR_peel's <tip>_depth0_clean_ltr.fa)
 #     next to tree.nwk; the script sums their bp.
 Rscript R/ancestral_reconstruction_gs.R \
     --newick tree.nwk --suffix _depth0_clean_ltr.fa --out ancestral_ltrrt_size --label_nodes \
     --legend_title "Intact LTR-RT Size (Mb)"
 
 # (c) Ancestral LTR-RT AGE distribution  -> run from the dir holding each tip's LTR table
-#     (LTRquest's <tip>_depth0_clean_ltr.tsv; the age, 0-1, is in the column named p_dist,
+#     (LTR_peel's <tip>_depth0_clean_ltr.tsv; the age, 0-1, is in the column named p_dist,
 #     which the script finds by name; change it with --pdist_col).
 Rscript R/ancestral_reconstruction_ltr_age.R \
     --newick tree.nwk --suffix _depth0_clean_ltr.tsv
@@ -88,7 +88,7 @@ printe-track1 burnin-args \
 Put the `SIZE=` and `ITP=` lines into shell variables (`eval "$(printe-track1 burnin-args ...)"`
 does it). Optionally, replace the bundled ratios file (Step 3) with one built from your tips' own LTR
 superfamilies: `printe-track1 ratios --ltr-tables <tip>_depth0_clean_ltr.tsv ... --filler
-MITE/DTA -o ratios.tsv` pools the tables (they must have LTRquest's header; the
+MITE/DTA -o ratios.tsv` pools the tables (they must have LTR_peel's header; the
 command refuses a table without one), weights each superfamily (the `class/superfamily` after `#`
 in `seq_id`) by its share of elements (table rows) and adds a row for a fragmented-only filler
 superfamily. The weights are per-insertion draw probabilities (PrinTE draws one superfamily per new
@@ -97,10 +97,10 @@ simulated mix match the real one; `--weights bp` gives bp shares instead, which 
 long superfamilies. Use these ratios only with a library that holds every superfamily they
 name, the filler included: PrinTE gives a superfamily with no member in the library no
 insertions, with a warning, and its weight goes to the others. So build the library from the
-same LTRquest runs (their `<tip>_depth0_clean_ltr.fa`, see
+same LTR_peel runs (their `<tip>_depth0_clean_ltr.fa`, see
 [Annotating LTR-RTs](ltr-annotation.md)) and add the
 filler's sequences, as the [tutorial](../examples/arabidopsis/) does in its Step 5; the bundled
-library, for one, has no `mixture` superfamily, which LTRquest tables can name.
+library, for one, has no `mixture` superfamily, which LTR_peel tables can name.
 
 The time the simulation must cover is the sum of branch lengths from the ancestor down to the
 tip you want to match: `printe-track1 branch --newick tree.nwk --ancestor Chis Atha --target

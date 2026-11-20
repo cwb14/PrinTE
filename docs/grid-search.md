@@ -123,11 +123,11 @@ in a new folder. **Choose local or SLURM:**
 
 The grid runs skip post-processing for speed, so the simulated genomes are **not** dated
 automatically. Annotate each one's LTR-RTs with the **same tool you used to benchmark**
-([LTRquest](ltr-annotation.md)), producing in every simulation directory a
+([LTR_peel](ltr-annotation.md)), producing in every simulation directory a
 `<genome>_depth0_clean_ltr.tsv` table (a `#` header line; **`seq_id` =
 `chrom:start-end#class/superfamily/clade`, age in the column named `p_dist`**, which is what the
 scorer reads by name). `scripts/discover_ltr.sh` loops over every simulation directory and runs
-LTRquest (from the image or an installed copy); see its header for the settings. It annotates
+LTR_peel (from the image or an installed copy); see its header for the settings. It annotates
 only runs whose `pipeline.log` says they completed, and says why it skips the others (stopped
 early, or still running or failed). Build the **reference** table the same way on your real
 genome.

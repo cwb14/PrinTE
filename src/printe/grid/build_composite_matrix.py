@@ -267,7 +267,7 @@ def build_parser():
         "--ref-tsv",
         required=True,
         help="LTR-RT table of the real (reference) genome, made by the same annotation as "
-             "the runs' tables, e.g. LTRquest's Athal_depth0_clean_ltr.tsv",
+             "the runs' tables, e.g. LTR_peel's Athal_depth0_clean_ltr.tsv",
     )
     parser.add_argument(
         "--ref-fasta",
@@ -298,7 +298,7 @@ def build_parser():
         default=None,
         help="Name of the run's LTR-RT table inside each simulation directory, e.g. "
              "gen5400000_depth0_clean_ltr.tsv (what scripts/discover_ltr.sh writes with "
-             "LTRquest). Without it, the name is derived from --gen-prefix as <genome name "
+             "LTR_peel). Without it, the name is derived from --gen-prefix as <genome name "
              "without .fai, .fasta and _final>_ltr_r1_kmer2ltr_dedup, the Kmer2LTR table "
              "name of earlier releases.",
     )
@@ -332,7 +332,7 @@ def build_parser():
         help="Column holding the LTR age (p-distance), forwarded to "
              "compare_genomes: a header name such as p_dist, or a 1-based "
              "column number. 'auto' (default) uses the p_dist column of a '#' "
-             "header line (LTRquest), else raw_d (synLTR), and column 7 for a "
+             "header line (LTR_peel), else raw_d (synLTR), and column 7 for a "
              "headerless table.",
     )
     parser.add_argument(

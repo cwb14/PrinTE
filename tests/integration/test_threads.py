@@ -7,7 +7,7 @@ import re
 
 import pytest
 
-from tests.conftest import LOCATION_VARS, _seed_dir, run_printe
+from tests.conftest import LOCATION_VARS, _seed_dir, run_printe, usable_cpus
 
 pytestmark = pytest.mark.slow
 
@@ -37,8 +37,10 @@ def digest(path):
 
 
 def test_the_same_seed_gives_the_same_simulation_at_any_thread_count(tmp_path):
-    # The mutator may use as many threads as requested (OMP_NUM_THREADS would cap them).
-    env = {k: v for k, v in os.environ.items() if k not in (*LOCATION_VARS, "OMP_NUM_THREADS")}
+    # A shell's OMP_NUM_THREADS (some servers set one for every login) does not lower -t;
+    # only the CPUs this test may use do, so a 2-CPU runner runs the mutator at -t 4 on 2.
+    env = {k: v for k, v in os.environ.items() if k not in LOCATION_VARS}
+    env["OMP_NUM_THREADS"] = "1"
 
     def run(threads):
         d = tmp_path / f"t{threads}"
@@ -47,7 +49,8 @@ def test_the_same_seed_gives_the_same_simulation_at_any_thread_count(tmp_path):
         (d / "cp_ratios.tsv").write_text(CP_RATIOS)
         run_printe(d, *ARGS, "-t", str(threads), env=env)
         log = (d / "pipeline.log").read_text()
-        assert len(re.findall(rf"^Threads: {threads}$", log, re.M)) == 4, threads  # 2 steps x 2
+        used = min(threads, usable_cpus())
+        assert len(re.findall(rf"^Threads: {used}$", log, re.M)) == 4, threads  # 2 steps x 2
         files = sorted(p.name for p in d.iterdir() if SIMULATION.match(p.name))
         return {name: digest(d / name) for name in files}
 

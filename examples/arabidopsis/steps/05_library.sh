@@ -14,7 +14,7 @@ for tip in "${SPECIES[@]}"; do
 done
 
 # One MITE family supplies the TE fragments of the burn-in. It is not an LTR-RT, but nearby
-# fragments can look like the two LTRs of one copy; LTRquest's false-positive check masks
+# fragments can look like the two LTRs of one copy; LTR_peel's false-positive check masks
 # them (step 7). Take the first $FILLER record of PrinTE's bundled library.
 $PRINTE cat "$($PRINTE python -m printe.paths maize_rice_arab_curated_TE.lib.gz)" | gzip -dc \
   | awk -v f="$FILLER" '/^>/ {n = split($1, a, "#"); keep = !found && n > 1 && a[n] == f; found = found || keep} keep' > filler.fa

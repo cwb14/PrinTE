@@ -14,20 +14,20 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "discover_ltr.sh"
 RUN = "insertion_rates_{}e-11_deletion_rates_1e-12_solo_ratio_50_length_bias_1"
 
-# Stands in for LTRquest: writes the table LTRquest would write for --out_prefix
-FAKE_LTRQUEST = """#!/usr/bin/env bash
+# Stands in for LTR_peel: writes the table LTR_peel would write for --out_prefix
+FAKE_LTR_PEEL = """#!/usr/bin/env bash
 while (( $# )); do
   case $1 in --out_prefix) prefix=$2; shift 2 ;; --genome) genome=$2; shift 2 ;; --proteins) proteins=$2; shift 2 ;; *) shift ;; esac
 done
-[[ -s $genome ]] || { echo "fake ltrquest: no genome $genome" >&2; exit 1; }
-[[ -s $proteins ]] || { echo "fake ltrquest: no proteins $proteins" >&2; exit 1; }
+[[ -s $genome ]] || { echo "fake ltr_peel: no genome $genome" >&2; exit 1; }
+[[ -s $proteins ]] || { echo "fake ltr_peel: no proteins $proteins" >&2; exit 1; }
 printf '#seq_id\\tp_dist\\nc1:1-10\\t0.01\\n' > "${prefix}_depth0_clean_ltr.tsv"
 """
 
 DONE = "Pipeline completed at Thu Nov 19 09:00:00 2026\n"
 
 linux_only = pytest.mark.skipif(sys.platform != "linux",
-                                reason="discover_ltr.sh drives LTRquest, which runs on Linux")
+                                reason="discover_ltr.sh drives LTR_peel, which runs on Linux")
 
 
 def _run_dir(search, i, log, fastas=("gen5400000", "gen2700000")):
@@ -60,14 +60,14 @@ def _search(tmp_path):
 
 
 def _discover(tmp_path, search, proteins_arg=None, **extra):
-    fake = tmp_path / "ltrquest"
-    fake.write_text(FAKE_LTRQUEST)
+    fake = tmp_path / "ltr_peel"
+    fake.write_text(FAKE_LTR_PEEL)
     fake.chmod(0o755)
     proteins = tmp_path / "prot.fa.gz"
     proteins.write_bytes(b"MKV\n")
-    env = {**os.environ, "LTRQUEST": str(fake), "THREADS": "1", **extra,
+    env = {**os.environ, "LTR_PEEL": str(fake), "THREADS": "1", **extra,
            "PROTEINS": proteins_arg or str(proteins)}
-    env.pop("LTRQUEST_SIF", None)
+    env.pop("LTR_PEEL_SIF", None)
     return subprocess.run(["bash", str(SCRIPT)], cwd=search, env=env, capture_output=True, text=True)
 
 
@@ -128,7 +128,7 @@ def test_relative_proteins_path_works_inside_each_run_directory(tmp_path):
 
 # Stands in for apptainer: records the folders bound into the image and, as the image sees
 # only bound folders, refuses a bind that is not a folder from where it runs; then runs the
-# command (here the ltrquest stand-in on PATH).
+# command (here the ltr_peel stand-in on PATH).
 FAKE_APPTAINER = """#!/usr/bin/env bash
 [[ $1 == exec ]] || { echo "fake apptainer: exec only" >&2; exit 1; }
 shift
@@ -151,15 +151,15 @@ def test_relative_proteins_path_is_bound_into_the_image(tmp_path):
     (search / "prot" / "p.fa.gz").write_bytes(b"MKV\n")
     bindir = tmp_path / "bin"
     bindir.mkdir()
-    for name, body in (("apptainer", FAKE_APPTAINER), ("ltrquest", FAKE_LTRQUEST)):
+    for name, body in (("apptainer", FAKE_APPTAINER), ("ltr_peel", FAKE_LTR_PEEL)):
         (bindir / name).write_text(body)
         (bindir / name).chmod(0o755)
-    (tmp_path / "ltrquest.sif").write_bytes(b"")
+    (tmp_path / "ltr_peel.sif").write_bytes(b"")
     log = tmp_path / "binds.log"
     env = {**os.environ, "PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}", "THREADS": "1",
-           "LTRQUEST_SIF": str(tmp_path / "ltrquest.sif"), "PROTEINS": "prot/p.fa.gz",
+           "LTR_PEEL_SIF": str(tmp_path / "ltr_peel.sif"), "PROTEINS": "prot/p.fa.gz",
            "BIND_LOG": str(log)}
-    env.pop("LTRQUEST", None)
+    env.pop("LTR_PEEL", None)
     r = subprocess.run(["bash", str(SCRIPT)], cwd=search, env=env, capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
     assert _tables(search) == [f"{RUN.format(i)}/gen5400000_depth0_clean_ltr.tsv" for i in (1, 3, 6)]

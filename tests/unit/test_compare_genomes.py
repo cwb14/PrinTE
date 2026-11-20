@@ -17,26 +17,26 @@ ROWS = (
 
 
 @pytest.fixture
-def ltrquest_tsv(tmp_path):
-    p = tmp_path / "ltrquest.tsv"
+def ltr_peel_tsv(tmp_path):
+    p = tmp_path / "ltr_peel.tsv"
     p.write_text(HEADER + ROWS)
     return str(p)
 
 
 @pytest.fixture
-def ltrquest_headerless(tmp_path):
+def ltr_peel_headerless(tmp_path):
     p = tmp_path / "headerless.tsv"
     p.write_text(ROWS)
     return str(p)
 
 
-def test_reads_p_dist_by_header_name(ltrquest_tsv):
-    assert read_tsv_metrics(ltrquest_tsv) == (2, 5430 + 7337, [0.0159453, 0.0330579])
+def test_reads_p_dist_by_header_name(ltr_peel_tsv):
+    assert read_tsv_metrics(ltr_peel_tsv) == (2, 5430 + 7337, [0.0159453, 0.0330579])
 
 
-def test_explicit_name_and_index(ltrquest_tsv):
-    assert read_tsv_metrics(ltrquest_tsv, "p_dist")[2] == [0.0159453, 0.0330579]
-    assert read_tsv_metrics(ltrquest_tsv, 8)[2] == [0.0159453, 0.0330579]
+def test_explicit_name_and_index(ltr_peel_tsv):
+    assert read_tsv_metrics(ltr_peel_tsv, "p_dist")[2] == [0.0159453, 0.0330579]
+    assert read_tsv_metrics(ltr_peel_tsv, 8)[2] == [0.0159453, 0.0330579]
 
 
 def test_legacy_headerless_uses_column_7(tmp_path):
@@ -48,14 +48,14 @@ def test_legacy_headerless_uses_column_7(tmp_path):
     assert read_tsv_metrics(str(p)) == (2, 100 + 201, [0.01, 0.02])
 
 
-def test_wrong_column_fails_loudly(ltrquest_headerless):
+def test_wrong_column_fails_loudly(ltr_peel_headerless):
     with pytest.raises(ValueError, match="wrong column"):
-        read_tsv_metrics(ltrquest_headerless)
+        read_tsv_metrics(ltr_peel_headerless)
 
 
-def test_text_in_chosen_column_fails_loudly(ltrquest_headerless):
+def test_text_in_chosen_column_fails_loudly(ltr_peel_headerless):
     with pytest.raises(ValueError, match="wrong column"):
-        read_tsv_metrics(ltrquest_headerless, 3)
+        read_tsv_metrics(ltr_peel_headerless, 3)
 
 
 def test_auto_refuses_header_without_p_dist(tmp_path):
@@ -66,14 +66,14 @@ def test_auto_refuses_header_without_p_dist(tmp_path):
     assert "identity" in str(e.value)
 
 
-def test_named_column_needs_header(ltrquest_headerless):
+def test_named_column_needs_header(ltr_peel_headerless):
     with pytest.raises(ValueError):
-        read_tsv_metrics(ltrquest_headerless, "p_dist")
+        read_tsv_metrics(ltr_peel_headerless, "p_dist")
 
 
-def test_unknown_name_in_header(ltrquest_tsv):
+def test_unknown_name_in_header(ltr_peel_tsv):
     with pytest.raises(ValueError, match="no_such_col"):
-        read_tsv_metrics(ltrquest_tsv, "no_such_col")
+        read_tsv_metrics(ltr_peel_tsv, "no_such_col")
 
 
 def test_interval_is_one_based_inclusive():
@@ -119,13 +119,13 @@ def test_auto_error_names_both_age_columns(tmp_path):
     assert "p_dist" in str(e.value) and "raw_d" in str(e.value)
 
 
-def test_cli_reports_a_bad_table_in_one_line(tmp_path, ltrquest_tsv):
+def test_cli_reports_a_bad_table_in_one_line(tmp_path, ltr_peel_tsv):
     bad = tmp_path / "other_tool.tsv"
     bad.write_text("#seq_id\tseq_len\tidentity\n" + ROWS)
     fai = tmp_path / "g.fa.fai"
     fai.write_text("c1\t1000\t5\t60\t61\n")
     r = subprocess.run(
-        [sys.executable, "-m", "printe.grid.compare_genomes", "--ref-tsv", ltrquest_tsv,
+        [sys.executable, "-m", "printe.grid.compare_genomes", "--ref-tsv", ltr_peel_tsv,
          "--exp-tsv", str(bad), "--ref-fasta", str(fai), "--exp-fasta", str(fai),
          "--alphas", "0", "0", "10", "1"],
         capture_output=True, text=True)

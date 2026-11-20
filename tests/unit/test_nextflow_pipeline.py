@@ -36,7 +36,7 @@ LTR_HEADER = "#seq_id\tseq_len\tstatus\tltr5_start\tltr5_end\tltr3_start\tltr3_e
 
 
 def write_ltr_table(path, ages):
-    """A LTRquest-style table: one dated LTR-RT per age, 5 kb apart on chr1."""
+    """An LTR_peel-style table: one dated LTR-RT per age, 5 kb apart on chr1."""
     rows = [f"chr1:{1 + 6000 * i}-{5000 + 6000 * i}#LTR/Gypsy\t5000\tpass\t1\t400\t4601\t5000\t{a}\n"
             for i, a in enumerate(ages)]
     path.write_text(LTR_HEADER + "".join(rows))

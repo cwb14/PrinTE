@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Step 3: find the intact LTR retrotransposons (LTR-RTs) in each genome with
-# LTRquest, count them, and plot their ages.
+# LTR_peel, count them, and plot their ages.
 set -euo pipefail
 source "$(dirname "$0")/../config.sh"
 outputs=(ltr/ages.png)
@@ -16,10 +16,10 @@ fi
 
 for tip in "${SPECIES[@]}"; do
   [[ -s ${tip}_depth0_clean_ltr.tsv && -s ${tip}_depth0_clean_ltr.fa ]] && continue
-  echo "LTRquest on $tip"
-  # LTRquest writes many files, so it runs in a folder of its own (restarted from scratch if a run was cut short)
+  echo "LTR_peel on $tip"
+  # LTR_peel writes many files, so it runs in a folder of its own (restarted from scratch if a run was cut short)
   rm -rf "$tip" && mkdir "$tip"
-  (cd "$tip" && $LTRQUEST ltrquest --genome ../../genomes/$tip.fa --proteins "$PROTEINS" --max-rounds 1 --no-plots --threads $THREADS --out_prefix $tip)
+  (cd "$tip" && $LTR_PEEL ltr_peel --genome ../../genomes/$tip.fa --proteins "$PROTEINS" --max-rounds 1 --no-plots --threads $THREADS --out_prefix $tip)
   mv $tip/${tip}_depth0_clean_ltr.fa .
   mv $tip/${tip}_depth0_clean_ltr.tsv .
 done

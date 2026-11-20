@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Step 9: find the LTR-RTs in the evolved genomes with exactly the LTRquest settings
+# Step 9: find the LTR-RTs in the evolved genomes with exactly the LTR_peel settings
 # of step 3, so simulated and real genomes are measured the same way.
 set -euo pipefail
 source "$(dirname "$0")/../config.sh"
@@ -28,11 +28,11 @@ fi
 
 for run in ${RUNS[@]+"${RUNS[@]}"}; do    # (this form also works when RUNS is empty on bash < 4.4)
   if [[ -s $run/gen${GE}_LTR_depth0_clean_ltr.tsv ]]; then echo "$run: already done"; continue; fi
-  echo "LTRquest on $run/gen${GE}_final.fasta"
-  rm -rf $run/ltrquest && mkdir $run/ltrquest
-  (cd $run/ltrquest && $LTRQUEST ltrquest --genome ../gen${GE}_final.fasta --proteins "$PROTEINS" --max-rounds 1 --no-plots --threads $THREADS --out_prefix gen${GE}_LTR)
+  echo "LTR_peel on $run/gen${GE}_final.fasta"
+  rm -rf $run/ltr_peel && mkdir $run/ltr_peel
+  (cd $run/ltr_peel && $LTR_PEEL ltr_peel --genome ../gen${GE}_final.fasta --proteins "$PROTEINS" --max-rounds 1 --no-plots --threads $THREADS --out_prefix gen${GE}_LTR)
   $PRINTE samtools faidx $run/gen${GE}_final.fasta
-  mv $run/ltrquest/gen${GE}_LTR_depth0_clean_ltr.tsv $run/
-  rm -rf $run/ltrquest    # LTRquest's other files (about 20 MB per genome) are not needed
+  mv $run/ltr_peel/gen${GE}_LTR_depth0_clean_ltr.tsv $run/
+  rm -rf $run/ltr_peel    # LTR_peel's other files (about 20 MB per genome) are not needed
 done
 end_step

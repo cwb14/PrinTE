@@ -54,7 +54,7 @@ def test_grid_doc_alpha_order():
     assert "weights genome size most heavily" not in text
 
 
-def test_docs_name_ltrquest_outputs():
+def test_docs_name_ltr_peel_outputs():
     text = (ROOT / "docs" / "track1-past-to-present.md").read_text()
     assert "_depth0_clean_ltr.tsv" in text
     assert "p_dist" in text
@@ -226,7 +226,7 @@ def test_tutorial_quotes_what_printe_track1_prints_and_what_a_rerun_keeps():
     for message in ("tip(s) not in the tree: ", "missing FASTA for tip(s): ",
                     "FASTA with no tip in the tree: "):
         assert message in track1 and f"`{message}...`" in text, message
-    # printe-benchmark converts LTRquest's 1-based starts, and THREADS changes only the speed
+    # printe-benchmark converts LTR_peel's 1-based starts, and THREADS changes only the speed
     for wrong in ("reads both as written", "You get our 10 settings",
                   "another `THREADS` value can also change", "Another `THREADS` value, or"):
         assert wrong not in text, wrong

@@ -29,6 +29,15 @@ def _this_checkout_first():
 _this_checkout_first()
 
 
+def usable_cpus():
+    """The CPUs this process may run on, which is what caps ltr_mutator's -threads: the
+    affinity mask on Linux (which Slurm and taskset set), every CPU on macOS."""
+    try:
+        return len(os.sched_getaffinity(0))
+    except AttributeError:
+        return os.cpu_count() or 1
+
+
 @pytest.fixture(scope="session")
 def repo():
     return REPO

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Step 0: download the two container images that hold every tool (PrinTE with R
-# and samtools; LTRquest), then print their versions.
+# and samtools; LTR_peel), then print their versions.
 set -euo pipefail
 source "$(dirname "$0")/../config.sh"
 start_step 00 "get the tools"
@@ -12,12 +12,12 @@ if [[ ! -s $PRINTE_SIF ]]; then
   mv "$PRINTE_SIF.tmp" "$PRINTE_SIF"
   pulled=1
 fi
-if [[ ! -s $LTRQUEST_SIF ]]; then
-  apptainer pull --force "$LTRQUEST_SIF.tmp" "docker://$LTRQUEST_IMAGE"
-  mv "$LTRQUEST_SIF.tmp" "$LTRQUEST_SIF"
+if [[ ! -s $LTR_PEEL_SIF ]]; then
+  apptainer pull --force "$LTR_PEEL_SIF.tmp" "docker://$LTR_PEEL_IMAGE"
+  mv "$LTR_PEEL_SIF.tmp" "$LTR_PEEL_SIF"
   pulled=1
 fi
 
 $PRINTE printe --version
-echo "LTRquest commit: $(apptainer inspect --labels "$LTRQUEST_SIF" | awk '/image.revision/ {print $2}')"
+echo "LTR_peel commit: $(apptainer inspect --labels "$LTR_PEEL_SIF" | awk '/image.revision/ {print $2}')"
 if (( pulled )); then end_step; else echo "== step 00: already done (both images are here)"; fi

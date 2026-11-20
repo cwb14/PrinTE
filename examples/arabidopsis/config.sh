@@ -20,7 +20,7 @@ TARGET=${TARGET:-Chis}                # and evolves it toward this present-day s
 # Input files; give full paths (the steps run inside work/)
 TREE=${TREE:-$EXAMPLE_DIR/data/arab_At4.time.nwk}       # dated tree, branch lengths in millions of years
 ACCESSIONS=${ACCESSIONS:-$EXAMPLE_DIR/data/accessions.tsv}  # NCBI records per species, with checksums
-# Proteins of a related species, so LTRquest can recognize LTR retrotransposon
+# Proteins of a related species, so LTR_peel can recognize LTR retrotransposon
 # (LTR-RT) genes. Default: A. thaliana's, which step 3 copies out of the PrinTE image.
 PROTEINS=${PROTEINS:-$WORK/ltr/TAIR10.pep.fa.gz}
 
@@ -64,19 +64,19 @@ SEED=${SEED:-7}                       # random seed: the same seed gives the sam
 
 # ---- Software: two container images -------------------------------------------
 PRINTE_IMAGE=ghcr.io/cwb14/printe:1.0.4
-LTRQUEST_IMAGE=ghcr.io/cwb14/ltrquest:sha-88f960c
+LTR_PEEL_IMAGE=ghcr.io/cwb14/ltr_peel:sha-fa36482
 PRINTE_SIF=${PRINTE_SIF:-$EXAMPLE_DIR/printe.sif}
-LTRQUEST_SIF=${LTRQUEST_SIF:-$EXAMPLE_DIR/ltrquest.sif}
+LTR_PEEL_SIF=${LTR_PEEL_SIF:-$EXAMPLE_DIR/ltr_peel.sif}
 # Apptainer lets a container see only your home folder and the current folder.
 # BINDS adds this tutorial's folder; add every folder that holds your own input
 # files, comma-separated, e.g. BINDS=$EXAMPLE_DIR,/data/genomes
 BINDS=${BINDS:-$EXAMPLE_DIR}
 PRINTE="apptainer exec -B $BINDS $PRINTE_SIF"
-LTRQUEST="apptainer exec -B $BINDS $LTRQUEST_SIF"
-KMER2LTR="apptainer exec -B $BINDS $LTRQUEST_SIF env PYTHONPATH=/opt/ltrquest/tools/Kmer2LTR/src python -m kmer2ltr"
+LTR_PEEL="apptainer exec -B $BINDS $LTR_PEEL_SIF"
+KMER2LTR="apptainer exec -B $BINDS $LTR_PEEL_SIF env PYTHONPATH=/opt/ltr_peel/tools/Kmer2LTR/src python -m kmer2ltr"
 
 # ---- Used by the step scripts; no need to edit --------------------------------
-for path in "$EXAMPLE_DIR" "$BINDS" "$PRINTE_SIF" "$LTRQUEST_SIF"; do
+for path in "$EXAMPLE_DIR" "$BINDS" "$PRINTE_SIF" "$LTR_PEEL_SIF"; do
   if [[ $path == *" "* ]]; then
     echo "ERROR: '$path' contains a space; the tutorial folder, BINDS and the images need paths without spaces" >&2
     exit 1

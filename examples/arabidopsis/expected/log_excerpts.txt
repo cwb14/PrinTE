@@ -2,8 +2,9 @@
 # work/ is examples/arabidopsis/work/ of each run. Steps 0-7 come from one run, Steps 8-10 from
 # a run at the tutorial's settings on 16 cores, and the full-search lines from the search behind
 # full_results/. Step 0 was timed by downloading the published PrinTE 1.0.3 image; our steps
-# ran a pre-release build of 1.0.4 that still reported version 1.0.3. Every LTRquest run here
-# used commit 5042a1e (image sha-5042a1e), older than the 88f960c the tutorial now pins.
+# ran a pre-release build of 1.0.4 that still reported version 1.0.3. Every LTR_peel run here
+# used commit 5042a1e (image ghcr.io/cwb14/ltrquest:sha-5042a1e), from before the tool was
+# renamed from LTRquest, so these lines say LTRquest. The tutorial now pins fa36482.
 
 ## Step 0: image downloads, at the start of our setup log (times in [hh:mm:ss])
 [18:37:21] pull printe 1.0.3

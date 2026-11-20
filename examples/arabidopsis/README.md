@@ -28,9 +28,9 @@ a dated tree and a protein file, and edit config.sh.
 
 - **Linux with [Apptainer](https://apptainer.org)**, which runs the two container images
   (single files that hold a program and all it needs): PrinTE, with R and samtools, and
-  LTRquest, which finds LTR-RTs. Otherwise the steps use standard Linux tools: bash, curl, awk,
+  LTR_peel, which finds LTR-RTs. Otherwise the steps use standard Linux tools: bash, curl, awk,
   gzip, md5sum and tar. They do not run on macOS or Windows.
-- **16 or more cores and about 10 GB of memory** (LTRquest peaked at 8.7 GB in our tests).
+- **16 or more cores and about 10 GB of memory** (LTR_peel peaked at 8.7 GB in our tests).
 - **About 12 GB of free disk**: 2.2 GB for the images, 1.7 GB for Steps 0–7, and about 8 GB
   more while Step 8 runs, which it deletes when it ends. Afterwards `work/` holds 2.1 GB.
 - **Internet access** for Steps 0, 1 and 10.
@@ -38,14 +38,14 @@ a dated tree and a protein file, and edit config.sh.
 
 | Step | What it does | Output | Time |
 |---|---|---|---|
-| [0](#step-0-get-the-tools) | download the two images | `printe.sif`, `ltrquest.sif` | about 3 min |
+| [0](#step-0-get-the-tools) | download the two images | `printe.sif`, `ltr_peel.sif` | about 3 min |
 | [1](#step-1-get-the-genomes) | download the chromosomes | `work/genomes/` | under 1 min |
 | [2](#step-2-check-the-dated-tree) | check the dated tree | `work/genomes/tree.nwk` | under 1 min |
 | [3](#step-3-find-the-ltr-rts-in-each-genome) | find the LTR-RTs in each genome | `work/ltr/` | 74 min |
 | [4](#step-4-rebuild-the-ancestor) | rebuild the ancestor | `work/anc/` | under 1 min |
 | [5](#step-5-build-the-te-library) | build the TE library | `work/lib/` | under 1 min |
 | [6](#step-6-build-the-ancestor-genome-the-burn-in) | build the ancestor genome | `work/burnin/` | under 1 min |
-| [7](#step-7-check-ltrquest-on-the-simulated-ancestor) | check LTRquest on it | `work/burnin/benchmark.txt` | 31 min |
+| [7](#step-7-check-ltr_peel-on-the-simulated-ancestor) | check LTR_peel on it | `work/burnin/benchmark.txt` | 31 min |
 | [8](#step-8-evolve-the-ancestor-toward-chis) | evolve it toward Chis, 10 runs | `work/search/` | about 3 min |
 | [9](#step-9-find-the-ltr-rts-in-the-evolved-genomes) | find the LTR-RTs in 2 evolved genomes | LTR tables in `work/search/<run>/` | 32 min |
 | [10](#step-10-score-the-fit) | score the fit | `work/score/` | under 1 min |
@@ -73,9 +73,9 @@ To keep it running after you log out, start it as `nohup bash run_all.sh > run_a
   `== step 03: find LTR-RTs in each genome` to `== step 03 done in <N> min`. Our results are
   in [expected/](expected/) (tables on this page have aligned columns; the files are
   tab-separated). They were made with PrinTE before its 1.0.4 fixes, so a fresh run gives
-  slightly different numbers. Every step is seeded, but our results come from an older LTRquest than the
+  slightly different numbers. Every step is seeded, but our results come from an older LTR_peel than the
   one pinned here, which can call a few LTR-RTs differently, so yours can differ from ours from
-  Step 3 on ([LTRquest's version](#step-3-find-the-ltr-rts-in-each-genome)). `THREADS` changes
+  Step 3 on ([LTR_peel's version](#step-3-find-the-ltr-rts-in-each-genome)). `THREADS` changes
   only the speed, not the results.
 
 <details>
@@ -96,7 +96,7 @@ To keep it running after you log out, start it as `nohup bash run_all.sh > run_a
 
   Steps 7 and 9 write into an earlier step's folder. To redo Step 7 alone, delete
   `work/burnin/benchmark.txt`, `work/burnin/burnin_depth0_clean_ltr.tsv` and
-  `work/burnin/ltrquest/`; to redo Step 9, delete `work/search/*/gen*_LTR_depth0_clean_ltr.tsv`.
+  `work/burnin/ltr_peel/`; to redo Step 9, delete `work/search/*/gen*_LTR_depth0_clean_ltr.tsv`.
 
 </details>
 
@@ -110,8 +110,8 @@ which runs a command inside the PrinTE image.
 | Variable | Meaning |
 |---|---|
 | `$PRINTE` | run what follows inside the PrinTE image (`apptainer exec -B <this folder> printe.sif`) |
-| `$LTRQUEST` | the same, inside the LTRquest image |
-| `$KMER2LTR` | Kmer2LTR, a tool in the LTRquest image that finds the two LTRs of each copy |
+| `$LTR_PEEL` | the same, inside the LTR_peel image |
+| `$KMER2LTR` | Kmer2LTR, a tool in the LTR_peel image that finds the two LTRs of each copy |
 | `$tip` | one species, named as in the tree: Atha, Aare, Ahal, Alyr or Chis |
 | `$THREADS`, `$SEED`, `$MUT_RATE`, ... | the settings in config.sh |
 
@@ -136,7 +136,7 @@ It runs the following, keeping each image under a temporary name until it is com
 
 ```bash
 apptainer pull --force "$PRINTE_SIF.tmp" "docker://$PRINTE_IMAGE"
-apptainer pull --force "$LTRQUEST_SIF.tmp" "docker://$LTRQUEST_IMAGE"
+apptainer pull --force "$LTR_PEEL_SIF.tmp" "docker://$LTR_PEEL_IMAGE"
 $PRINTE printe --version
 ```
 
@@ -144,15 +144,16 @@ $PRINTE printe --version
 
 ```
 PrinTE 1.0.4
-LTRquest commit: 88f960c6860ddbe92bff46f12eb22e53cb6f3695
+LTR_peel commit: fa364825c8a7310e97aa607aabdc5795ddd4e26a
 ```
 
 **What it means**
 
-- `printe.sif` and `ltrquest.sif`, about 1.1 GB each, now sit in this folder; a rerun keeps
+- `printe.sif` and `ltr_peel.sif`, about 1.1 GB each, now sit in this folder; a rerun keeps
   them.
-- LTRquest is pinned by its commit, `88f960c`, because that version still reports 1.0.1, like
-  an older release that cannot run this tutorial.
+- LTR_peel is pinned by its commit, `fa36482`, because that version still reports 1.0.1, like
+  an older release that cannot run this tutorial. LTR_peel was called LTRquest until this
+  commit, which changed only its name, so older logs, ours included, say LTRquest.
 - Lines from Apptainer that start with `INFO:`, such as `fuse2fs not found`, are harmless.
 
 **For your species**
@@ -300,7 +301,7 @@ From the common ancestor of Chis Atha to Chis: 8.9 million years
 
 **What it does**
 
-Runs LTRquest on each genome to find its intact LTR-RTs, the copies that still have both LTRs
+Runs LTR_peel on each genome to find its intact LTR-RTs, the copies that still have both LTRs
 and the internal region between them. For each copy it measures the p-distance, the share of
 aligned sites at which the two LTRs differ. Both LTRs are identical at insertion, so p-distance
 grows with age: age ≈ p-distance / (2 × mutation rate).
@@ -311,10 +312,10 @@ grows with age: age ≈ p-distance / (2 × mutation rate).
 bash steps/03_find_ltr.sh
 ```
 
-It runs LTRquest once per species, in `work/ltr/<tip>/`:
+It runs LTR_peel once per species, in `work/ltr/<tip>/`:
 
 ```bash
-$LTRQUEST ltrquest --genome ../../genomes/$tip.fa --proteins "$PROTEINS" --max-rounds 1 --no-plots --threads $THREADS --out_prefix $tip
+$LTR_PEEL ltr_peel --genome ../../genomes/$tip.fa --proteins "$PROTEINS" --max-rounds 1 --no-plots --threads $THREADS --out_prefix $tip
 ```
 
 then counts each species' LTR-RTs into `work/ltr/ltr_summary.tsv` and plots their ages, in
@@ -364,32 +365,32 @@ CP094635.1:4321-9716#LTR/Copia/Ale   5396     404       0.0123762  Chis_fam00051
 - `seq_id` is `chromosome:start-end#class/superfamily/clade` (a clade is a lineage within a
   superfamily), counted from 1 with both ends included: 5396 = 9716 − 4321 + 1.
 - Always pick `p_dist` by its header name, never by position: the column order has changed
-  between LTRquest versions. Every tool in this tutorial looks it up by name.
-- Ignore `k2p_time`, an age in years from LTRquest's own default rate of 3e-8, not this
+  between LTR_peel versions. Every tool in this tutorial looks it up by name.
+- Ignore `k2p_time`, an age in years from LTR_peel's own default rate of 3e-8, not this
   tutorial's 7e-9.
 - `depth0` holds copies with no other element nested inside them, and `clean` means after
-  LTRquest's false-positive filter. The tutorial uses this table type for real and simulated
-  genomes alike, though LTRquest takes an extra pass on simulated ones (Step 7).
+  LTR_peel's false-positive filter. The tutorial uses this table type for real and simulated
+  genomes alike, though LTR_peel takes an extra pass on simulated ones (Step 7).
 
 </details>
 
 <details>
-<summary>LTRquest's settings, its run time and its version</summary>
+<summary>LTR_peel's settings, its run time and its version</summary>
 
 - `--max-rounds 1` searches once, without chasing copies hidden inside other copies.
-- `--proteins` (*A. thaliana* proteins, bundled with PrinTE) lets LTRquest mask genes first.
-- LTRquest's defaults do the rest. They drop candidates made mostly of simple sequence, move
+- `--proteins` (*A. thaliana* proteins, bundled with PrinTE) lets LTR_peel mask genes first.
+- LTR_peel's defaults do the rest. They drop candidates made mostly of simple sequence, move
   ends that the LTR callers placed a few bases off, and give each LTR caller at most 300 s on
   one piece of the genome, searching a piece it did not finish with a third caller, FastLTR,
   instead.
 
-LTRquest took 74 min for the five genomes: Atha 10, Aare 4, Ahal 33, Alyr 15 and Chis, the
+LTR_peel took 74 min for the five genomes: Atha 10, Aare 4, Ahal 33, Alyr 15 and Chis, the
 largest, 12 ([log lines](expected/log_excerpts.txt)). Ahal spent 30 min calling LTRs, Chis 9.
 While Ahal's run went on, we saw one 500 kb piece of its chromosome OZ185641.1 keep LTRharvest,
-one of LTRquest's LTR callers, busy for about 25 min.
+one of LTR_peel's LTR callers, busy for about 25 min.
 
-These times, and all our results, come from an older LTRquest (commit 5042a1e) that let each
-LTR caller run as long as it needed. With the pinned LTRquest, Ahal took 9 min, because
+These times, and all our results, come from an older LTR_peel (commit 5042a1e) that let each
+LTR caller run as long as it needed. With the pinned LTR_peel, Ahal took 9 min, because
 LTRharvest was cut short on 8 of its 114 pieces. Its table kept 992 of our 1,014 LTR-RTs as they
 were, moved the ends of 19, lost 3 and gained 6 (1,017 LTR-RTs, 11.11% of the genome against our
 11.07%). On one of Step 9's simulated genomes no piece reached the limit, and the table came out
@@ -402,7 +403,7 @@ reached, and so can the numbers built on them in Steps 4–10.
 
 - `PROTEINS` in config.sh: a protein FASTA (gzipped is fine) of your species or a close
   relative; the default is *A. thaliana*'s.
-- If you change LTRquest's settings, change them the same way in Steps 3, 7 and 9, so real and
+- If you change LTR_peel's settings, change them the same way in Steps 3, 7 and 9, so real and
   simulated genomes go through the same settings.
 - Time grows with genome size and repeat content.
 
@@ -510,7 +511,7 @@ $PRINTE printe-track1 ratios --ltr-tables "${TABLES[@]}" --filler $FILLER -o rat
 
 ```bash
 # One MITE family supplies the TE fragments of the burn-in. It is not an LTR-RT, but nearby
-# fragments can look like the two LTRs of one copy; LTRquest's false-positive check masks
+# fragments can look like the two LTRs of one copy; LTR_peel's false-positive check masks
 # them (step 7). Take the first $FILLER record of PrinTE's bundled library.
 $PRINTE cat "$($PRINTE python -m printe.paths maize_rice_arab_curated_TE.lib.gz)" | gzip -dc \
   | awk -v f="$FILLER" '/^>/ {n = split($1, a, "#"); keep = !found && n > 1 && a[n] == f; found = found || keep} keep' > filler.fa
@@ -545,7 +546,7 @@ superfamily in [expected/library_summary.tsv](expected/library_summary.tsv).
 **What it means**
 
 - The library holds 4,456 LTR-RTs from the five species, grouped into superfamilies: 1,886
-  Gypsy, 1,399 Copia, 1,163 that LTRquest could not assign (`unknown`) and 8 whose protein
+  Gypsy, 1,399 Copia, 1,163 that LTR_peel could not assign (`unknown`) and 8 whose protein
   domains are split between superfamilies (`mixture`). Kmer2LTR rebuilt each with a copy of its
   first LTR at both ends, as at insertion, so new copies start at p-distance 0; it left out a
   few (2 of Atha's 169, 20 of Chis's 2,280).
@@ -559,7 +560,7 @@ superfamily in [expected/library_summary.tsv](expected/library_summary.tsv).
   transposon without LTRs. Its weights (intact 0, fragments 1) make it the only source of
   fragments, the old, broken TE pieces that fill real genomes. Fragments cut from LTR-RTs could
   be called as LTR-RTs; one MITE family rather than many is a modeling choice from earlier
-  tests with an older LTRquest. Step 7 shows that nearby MITE fragments still fool LTRquest's
+  tests with an older LTR_peel. Step 7 shows that nearby MITE fragments still fool LTR_peel's
   first pass.
 
 **For your species**
@@ -613,14 +614,14 @@ Ours: [expected/burnin.stat](expected/burnin.stat), and the intact LTR-RTs by su
 - A 44,962,590 bp genome in 4 chromosomes (PrinTE's default number): genes 20.00%, 1,396
   intact LTR-RTs 10.41% and 105,709 MITE fragments 30.00%. The same seed and inputs give the
   same genome, so your `burnin.stat` matches ours when your Step 3 tables do
-  ([LTRquest's version](#step-3-find-the-ltr-rts-in-each-genome)).
+  ([LTR_peel's version](#step-3-find-the-ltr-rts-in-each-genome)).
   `--cds_percent 20` and `-ftp 30` are judgment values kept from our earlier work on these
   species, not reconstructions.
 - Long copies are scarce. PrinTE drew 2,693 intact copies and placed the 1,396 that found a free
   stretch long enough, so Gypsy, the longest of the main superfamilies, has 42% of the weight
   but only 16% of the placed copies, at about half its library length (4.2 vs 8.5 kb). By
   superfamily: [expected/burnin_composition.tsv](expected/burnin_composition.tsv). So Step 7
-  checks LTRquest on copies shorter than real ones.
+  checks LTR_peel on copies shorter than real ones.
 - `burnin.bed` is a BED file, one feature per line: chromosome, start, end, name, target-site
   duplication (TSD, the few host bases copied on both sides of an insertion) and strand, counted
   from 0 with the end left out, so `17 5885` covers bases 18 to 5885 counted from 1. A name
@@ -655,12 +656,12 @@ the start time; it is not an error.
 - `MUT_RATE` (substitutions per bp per generation) and `TSTV`: published values for your
   group. `SEED`: any whole number.
 
-## Step 7: Check LTRquest on the simulated ancestor
+## Step 7: Check LTR_peel on the simulated ancestor
 
 **What it does**
 
-In the burn-in we know where every intact LTR-RT is. This step runs LTRquest on it with exactly
-the settings of Step 3 and scores its calls against the truth. A good score means LTRquest finds
+In the burn-in we know where every intact LTR-RT is. This step runs LTR_peel on it with exactly
+the settings of Step 3 and scores its calls against the truth. A good score means LTR_peel finds
 nearly every LTR-RT in a simulated genome and calls few false ones.
 
 **Run**
@@ -669,13 +670,13 @@ nearly every LTR-RT in a simulated genome and calls few false ones.
 bash steps/07_benchmark.sh
 ```
 
-It runs LTRquest in `work/burnin/ltrquest/`:
+It runs LTR_peel in `work/burnin/ltr_peel/`:
 
 ```bash
-$LTRQUEST ltrquest --genome ../burnin.fasta --proteins "$PROTEINS" --max-rounds 1 --no-plots --threads $THREADS --out_prefix burnin
+$LTR_PEEL ltr_peel --genome ../burnin.fasta --proteins "$PROTEINS" --max-rounds 1 --no-plots --threads $THREADS --out_prefix burnin
 ```
 
-then scores LTRquest's table against the burn-in's BED file, in `work/burnin/`:
+then scores LTR_peel's table against the burn-in's BED file, in `work/burnin/`:
 
 ```bash
 $PRINTE printe-benchmark -pass_scn burnin_depth0_clean_ltr.tsv -bed burnin.bed -r 0.9 --printe-intact > benchmark.txt.tmp
@@ -701,13 +702,13 @@ Ours: [expected/benchmark.txt](expected/benchmark.txt).
 
 - The truth is the burn-in's 1,393 intact LTR-RTs of class LTR (`--printe-intact` leaves out
   genes, fragments and the 3 `mixture` copies). A call is a hit when it and a true LTR-RT
-  overlap by at least 90% of each one's length: 1,319 of LTRquest's 1,329 calls are hits (true
+  overlap by at least 90% of each one's length: 1,319 of LTR_peel's 1,329 calls are hits (true
   positives), 10 are false (FP), and 74 true LTR-RTs were missed (false negatives).
 - Precision, hits / calls = 0.9925: nearly every call is real. Recall, hits / true LTR-RTs =
   0.9469: few are missed. F1 = 2 × precision × recall / (precision + recall) = 0.9691 is high
   only when both are. As a rule of thumb, not a law, an F1 below about 0.9 means fix the
   annotation before fitting rates.
-- On simulated genomes LTRquest flags many of its first-pass calls (69% here, most likely MITE
+- On simulated genomes LTR_peel flags many of its first-pass calls (69% here, most likely MITE
   fragments), masks them and searches again; on the real genomes it makes one pass. Step 7
   shows that the final calls on a simulated genome are accurate (F1 0.9691). It cannot show that
   the two paths treat real and simulated LTR-RTs the same, and the burn-in's copies are shorter
@@ -716,7 +717,7 @@ Ours: [expected/benchmark.txt](expected/benchmark.txt).
 <details>
 <summary>The two passes in numbers, and coordinates</summary>
 
-On its first pass LTRquest's false-positive check flagged 2,518 of 3,670 calls and masked the
+On its first pass LTR_peel's false-positive check flagged 2,518 of 3,670 calls and masked the
 13,006,681 bp they matched, close to the 13,489,010 bp of MITE fragments in the burn-in. The
 calls scored above come from its second pass on the masked genome. It took a second pass on
 the two evolved genomes of Step 9 too (14% and 15% of first-pass calls flagged, about 11 Mb
@@ -724,7 +725,7 @@ masked in each) and on all 225 genomes on target of our full search
 ([expected/fit_checks.tsv](expected/fit_checks.tsv)). On the five real genomes it flagged at
 most 2.3% (58 of Chis's 2,507), under its 10% trigger ([log lines](expected/log_excerpts.txt)).
 
-LTRquest names each call `chromosome:start-end`, counted from 1 with both ends included, while
+LTR_peel names each call `chromosome:start-end`, counted from 1 with both ends included, while
 the BED counts from 0 and leaves out the end. `printe-benchmark` converts each call's start to
 the BED's counting before it compares them. Our numbers above were made when it still read both
 as written, which put each call 1 bp short at its start and cost one match: converted, the same
@@ -741,7 +742,7 @@ Nothing to supply. If F1 is low, list the true LTR-RTs it missed: in `work/burni
 $PRINTE printe-benchmark -pass_scn burnin_depth0_clean_ltr.tsv -bed burnin.bed -r 0.9 --printe-intact -print unique-bed
 ```
 
-If you then change LTRquest's settings, change Steps 3, 7 and 9 alike, delete `work/ltr` and
+If you then change LTR_peel's settings, change Steps 3, 7 and 9 alike, delete `work/ltr` and
 every later folder, and run `bash run_all.sh --from 03`.
 
 ## Step 8: Evolve the ancestor toward Chis
@@ -853,7 +854,7 @@ Ours: [expected/demo_harvest.tsv](expected/demo_harvest.tsv), from
 
 **What it does**
 
-Runs LTRquest, with exactly the settings of Steps 3 and 7, on the final genome of the 2 finished
+Runs LTR_peel, with exactly the settings of Steps 3 and 7, on the final genome of the 2 finished
 runs closest to Chis's size (`N_REANNOTATE`), on target or not, so that Step 10 compares
 simulated and real LTR-RTs measured the same way.
 
@@ -863,17 +864,18 @@ simulated and real LTR-RTs measured the same way.
 bash steps/09_reannotate.sh
 ```
 
-For each chosen run `$run`, it runs LTRquest in `work/search/$run/ltrquest/`, then indexes the
+For each chosen run `$run`, it runs LTR_peel in `work/search/$run/ltr_peel/`, then indexes the
 run's final genome from `work/search/`:
 
 ```bash
-$LTRQUEST ltrquest --genome ../gen${GE}_final.fasta --proteins "$PROTEINS" --max-rounds 1 --no-plots --threads $THREADS --out_prefix gen${GE}_LTR
+$LTR_PEEL ltr_peel --genome ../gen${GE}_final.fasta --proteins "$PROTEINS" --max-rounds 1 --no-plots --threads $THREADS --out_prefix gen${GE}_LTR
 $PRINTE samtools faidx $run/gen${GE}_final.fasta
 ```
 
 **You'll see**
 
-Among the many lines in `work/logs/09.log` ([ours](expected/log_excerpts.txt)):
+Among the many lines in `work/logs/09.log` ([ours](expected/log_excerpts.txt), which predates
+the rename and so says LTRquest where yours says LTR_peel):
 
 ```
 2 finished runs to re-annotate
@@ -893,19 +895,19 @@ and in each run's folder `gen8900000_LTR_depth0_clean_ltr.tsv`, a table like tho
 
 **What it means**
 
-- Both genomes took LTRquest's mask-and-search-again path, like every simulated genome here
+- Both genomes took LTR_peel's mask-and-search-again path, like every simulated genome here
   (Step 7).
 - The two tables hold 5,862 and 5,380 intact LTR-RTs, 2.6 and 2.4 times Chis's 2,280, though
   neither genome is larger than Chis's. Step 10 shows them, and
   [What the fit tells you](#what-the-fit-tells-you) explains them.
-- LTRquest took 17 and 15 min per genome on 16 threads.
+- LTR_peel took 17 and 15 min per genome on 16 threads.
 
 **For your species**
 
 - `N_REANNOTATE` sets how many runs are annotated (2 here, to fit an afternoon). With `FULL=1`
   every run on target is annotated, the costly part of a full search
   ([Use your own species](#use-your-own-species)).
-- Keep LTRquest's settings the same in Steps 3, 7 and 9.
+- Keep LTR_peel's settings the same in Steps 3, 7 and 9.
 
 ## Step 10: Score the fit
 
@@ -1048,7 +1050,7 @@ share of growth in intact LTR-RTs   0.32       0.66   0.65–0.69
 - **The simulations match Chis's size, not its content.** Every run on target carries 2.5 to 2.8
   times Chis's intact LTR-RTs (1.6 to 1.8 times their bp), and older ones. Here a genome grows
   only by intact LTR-RT insertions; real Chis gained much of its DNA in other forms (TE
-  fragments, decayed copies, solo-LTRs, other DNA): LTRquest finds two thirds of the simulated
+  fragments, decayed copies, solo-LTRs, other DNA): LTR_peel finds two thirds of the simulated
   growth as intact LTR-RTs, but a third of Chis's. So read the insertion rate as the rate needed
   if all of Chis's growth were intact LTR-RT insertions.
 
@@ -1078,12 +1080,12 @@ share of growth in intact LTR-RTs   0.32       0.66   0.65–0.69
   measured rates of transposition or deletion.
 - **Synthetic chromosomes.** The burn-in has 4 synthetic chromosomes, not homologous to Chis's 2;
   only totals and age profiles are compared.
-- **LTRquest sees part of a simulated genome.** It finds about two thirds of its intact LTR-RTs
+- **LTR_peel sees part of a simulated genome.** It finds about two thirds of its intact LTR-RTs
   (best fit: 6,151 of the 9,044 that PrinTE placed, 68%; 70% of their bp), and it searches
   simulated genomes twice (Step 7).
 - **The tutorial's ranges come from our answer**, so its 10 runs are not a search (Step 8).
 - **Reruns.** Every step is seeded and `THREADS` changes only the speed, but our results come
-  from PrinTE before its 1.0.4 fixes and from an older LTRquest than the one pinned here, so your
+  from PrinTE before its 1.0.4 fixes and from an older LTR_peel than the one pinned here, so your
   numbers can differ from ours from Step 3 on ([Run it](#run-it)).
 
 </details>
@@ -1097,7 +1099,7 @@ accessions table, so Step 1 uses your own genome files and never downloads or de
 ```bash
 mkdir ../my_species
 cp -r config.sh run_all.sh plots.py steps ../my_species/
-ln -s "$PWD/printe.sif" "$PWD/ltrquest.sif" ../my_species/
+ln -s "$PWD/printe.sif" "$PWD/ltr_peel.sif" ../my_species/
 cd ../my_species
 mkdir -p data work/genomes
 printf 'species\taccession\tsequence_md5\n' > data/accessions.tsv
@@ -1121,7 +1123,7 @@ printf 'species\taccession\tsequence_md5\n' > data/accessions.tsv
    `BINDS=$EXAMPLE_DIR,/path/to/data`: a container sees only your home folder, the current
    folder and these.
 5. **Run Steps 0–7** with `bash run_all.sh --until 07`, and check the F1 of
-   [Step 7](#step-7-check-ltrquest-on-the-simulated-ancestor) before going on.
+   [Step 7](#step-7-check-ltr_peel-on-the-simulated-ancestor) before going on.
 6. **The search.** Our tutorial ranges and full results fit Chis only, and Step 10 refuses our
    results for any other target. Set `FULL=1`: Step 8 then searches wide ranges in rounds until
    200 runs land in the size band ([Step 8](#step-8-evolve-the-ancestor-toward-chis)). A full
@@ -1134,7 +1136,7 @@ printf 'species\taccession\tsequence_md5\n' > data/accessions.tsv
    [What the fit tells you](#what-the-fit-tells-you) before you trust the rates.
 7. **Compute.** Our full search ran 900 runs, one thread each, in 1.5 hours on 100 threads
    ([log lines](expected/log_excerpts.txt)), and runs that leave the size band stop early.
-   LTRquest then took a median of 25 min per genome on 8 threads, so 200 genomes take roughly
+   LTR_peel then took a median of 25 min per genome on 8 threads, so 200 genomes take roughly
    two days on 16 cores ([expected/fit_checks.tsv](expected/fit_checks.tsv)). Both grow with
    genome size and repeat content, and the simulation also with the number of generations.
 8. **Write down your judgment calls**: `GEN_TIME`, `MUT_RATE`, `CDS_PERCENT`, `FRAG_PERCENT` and

@@ -19,7 +19,7 @@ annotation pipeline. **Do this once before either track.**
    printe --burnin_only -sz 100Mb -cn 1 -P 4 -itp 10
    ```
 
-2. **Annotate the LTR-RTs** in `burnin.fasta`. We recommend [LTRquest](ltr-annotation.md):
+2. **Annotate the LTR-RTs** in `burnin.fasta`. We recommend [LTR_peel](ltr-annotation.md):
    with `--out_prefix burnin` it writes `burnin_depth0_clean_ltr.tsv`, whose first column,
    `seq_id`, is `chrom:start-end#class/superfamily/clade` (1-based, both ends included).
    `printe-benchmark` reads that as a PASS list and converts it to the BED's 0-based half-open

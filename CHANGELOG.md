@@ -37,7 +37,7 @@ from 1.0.3 for the same seed; see [Results change for existing seeds](#results-c
 - `burnin.stat` gives the requested composition per superfamily beside what was reached.
 - `examples/arabidopsis`, a Track 1 tutorial on five Arabidopsis-family chromosome sets, and
   `printe-track1` with `check`, `node`, `branch`, `burnin-args` and `ratios` (superfamily
-  weights from LTRquest tables as element-count shares, or bp shares with `--weights bp`).
+  weights from LTR_peel tables as element-count shares, or bp shares with `--weights bp`).
   `docs/run-folder.md` describes every file a run writes, `--continue`, and starting from your
   own genome.
 - The Nextflow sweep's `--pdist_col` (default `auto`), the age column SCORE reads; a citation
@@ -55,6 +55,8 @@ from 1.0.3 for the same seed; see [Results change for existing seeds](#results-c
   of it, so LTR-RT ages came out about one step young, and step 1 mutated the burn-in for only
   part of the step.
 - A seed gives the same result at any `--threads` (threads changed mutations and deletions).
+- `ltr_mutator` uses `--threads` as given: an `OMP_NUM_THREADS` from the shell (some servers set
+  one for every login) no longer lowers it. Only the CPUs the run may use cap it.
 - `--continue` gives the same genome as an uninterrupted run (last library, its cut-and-paste
   debt, the run's N0 and starting files), checks `-s`, `-st` and any `--fasta`/`--bed` against
   `printe_state.tsv`, logs under `=== Resumed at ... ===`, and refuses a half-written last
@@ -120,11 +122,12 @@ from 1.0.3 for the same seed; see [Results change for existing seeds](#results-c
   on a titled color bar, the bar's length in words, no cut-off labels, no title), with new
   options `--legend_title`, `--bar_unit` and `--highlight TIP1,TIP2`; the reconstruction and
   its table are unchanged.
-- LTRquest replaces synLTR in the docs and `scripts/discover_ltr.sh` (`LTRQUEST_SIF` image or
-  `LTRQUEST` install, optional `BIND`; `SYNLTR` is not read). It is pinned at 88f960c (image
-  `sha-88f960c`) instead of 5042a1e: its dust filter and re-boundarying are on by default, so
-  nothing passes `--run-sdust` or `--reboundary`, and each LTR caller gets at most 300 s per
-  piece of genome. The tutorial's expected outputs were made with 5042a1e.
+- LTR_peel (formerly LTRquest) replaces synLTR in the docs and `scripts/discover_ltr.sh`
+  (`LTR_PEEL_SIF` image or `LTR_PEEL` install, optional `BIND`; `SYNLTR` is not read). It is
+  pinned at fa36482 (image `ghcr.io/cwb14/ltr_peel:sha-fa36482`, the same code as LTRquest
+  88f960c under its new name) instead of 5042a1e: its dust filter and re-boundarying are on
+  by default, so nothing passes `--run-sdust` or `--reboundary`, and each LTR caller gets at
+  most 300 s per piece of genome. The tutorial's expected outputs were made with 5042a1e.
 - The container runs a command that starts with `bash`, `sh`, `env` or a program's absolute
   path as given, as Nextflow's executors start tasks (Fusion's as `/usr/bin/fusion bash ...`);
   it ran every command as options of `printe`.
@@ -190,7 +193,7 @@ from 1.0.3 for the same seed; see [Results change for existing seeds](#results-c
   output and caches, and `make apptainer` builds this version; the bioconda recipe ships the
   reference libraries and R scripts and tests a burn-in.
 - `printe-score` reads the age column by name: `--pdist-col` takes a name or a 1-based number,
-  and the default `auto` uses `p_dist` (LTRquest), else `raw_d` (synLTR, whose tables score as
+  and the default `auto` uses `p_dist` (LTR_peel), else `raw_d` (synLTR, whose tables score as
   in 1.0.3), or column 7 without a header; other headers need `--pdist-col`, and text or values
   outside 0-1 are refused. It, the search launcher and `run_loop` no longer fail with an
   ImportError; `run_loop` counts only its own workers; a malformed or empty `.fai` stops

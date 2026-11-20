@@ -42,17 +42,17 @@ median_p_distance_on_target_max	0.0478	same
 intact_ltr_rts_burnin	1329	rows of work/burnin/burnin_depth0_clean_ltr.tsv (Step 7)
 intact_ltr_bp_burnin	4580563	sum of seq_len in the same table
 genome_bp_burnin	44962590	work/burnin/burnin.fasta.fai
-growth_share_intact_chis	0.32	(intact LTR-RT bp - the burn-in's) / (genome bp - the burn-in's), both as LTRquest measures them
+growth_share_intact_chis	0.32	(intact LTR-RT bp - the burn-in's) / (genome bp - the burn-in's), both as LTR_peel measures them
 growth_share_intact_best_fit	0.66	same
 growth_share_intact_on_target_min	0.65	same, each run on target
 growth_share_intact_on_target_max	0.69	same
 true_intact_ltr_rts_best_fit	9044	the best fit's PrinTE BED (gen8900000_final.bed, not in our download): intact LTR-RTs, a copy split by a later insertion counted once
 true_intact_ltr_bp_best_fit	37523753	their bp (BED end - start)
-found_by_ltrquest_best_fit_by_count	0.68	6151 / true count
-found_by_ltrquest_best_fit_by_bp	0.70	26333276 / true bp
+found_by_ltr_peel_best_fit_by_count	0.68	6151 / true count
+found_by_ltr_peel_best_fit_by_bp	0.70	26333276 / true bp
 true_intact_gain_per_growth_best_fit	0.999	(true intact LTR-RT bp - the burn-in's 4682493) / (genome bp - the burn-in's)
-ltrquest_genomes_on_target	225	Step 9 of our full search, 8 threads per genome: 'FP-correction complete' lines of the LTRquest logs
-ltrquest_genomes_with_second_pass	225	of those, '2 attempt(s)'
-ltrquest_minutes_per_genome_median	24.6	same lines, total time
-ltrquest_minutes_per_genome_min	15.3	same
-ltrquest_minutes_per_genome_max	30.5	same
+ltr_peel_genomes_on_target	225	Step 9 of our full search, 8 threads per genome: 'FP-correction complete' lines of the LTR_peel logs
+ltr_peel_genomes_with_second_pass	225	of those, '2 attempt(s)'
+ltr_peel_minutes_per_genome_median	24.6	same lines, total time
+ltr_peel_minutes_per_genome_min	15.3	same
+ltr_peel_minutes_per_genome_max	30.5	same

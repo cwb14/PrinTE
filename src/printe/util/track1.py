@@ -8,7 +8,7 @@ Subcommands:
     node         ancestral node id of the smallest clade holding given tips
     branch       branch length (Myr) from the ancestor of two tips to a target tip
     burnin-args  genome size, LTR fraction and -mb bin file for one node
-    ratios       TE class/superfamily weights (element-count or bp share) from LTRquest tables
+    ratios       TE class/superfamily weights (element-count or bp share) from LTR_peel tables
 """
 import argparse
 import os
@@ -293,7 +293,7 @@ def _read_ltr_table(path, shares, weights="count"):
                 first[0].lstrip("#").strip() == "seq_id" and "seq_len" in first):
             raise Track1Error(
                 f"{path}: no '#seq_id ... seq_len' header line. Expected an "
-                "LTRquest *_depth0_clean_ltr.tsv table; refusing to guess columns.")
+                "LTR_peel *_depth0_clean_ltr.tsv table; refusing to guess columns.")
         i_len = first.index("seq_len")
         for n, line in enumerate(f, 2):
             if not line.strip() or line.startswith("#"):
@@ -389,7 +389,7 @@ def build_parser():
 
     p = add("ratios", "Write a TE ratios file from LTR superfamily shares (element counts by default), plus a fragmented-only filler row. Pair it with a library holding every superfamily it names.", cmd_ratios)
     p.add_argument("--ltr-tables", required=True, nargs="+",
-                   help="LTRquest *_depth0_clean_ltr.tsv tables (header required), pooled")
+                   help="LTR_peel *_depth0_clean_ltr.tsv tables (header required), pooled")
     p.add_argument("--filler", required=True, help="filler superfamily as CLASS/SUPERFAMILY, e.g. MITE/DTA")
     p.add_argument("--weights", choices=("count", "bp"), default="count",
                    help="what a superfamily's weight is: 'count' = its share of elements (table "

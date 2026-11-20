@@ -14,7 +14,7 @@ from scipy.stats import ks_2samp, wasserstein_distance
 from ..util._figure import add_title_args
 from .grid_utils import genome_bp
 
-# Age columns tried in order by --pdist-col auto: LTRquest's p_dist, then synLTR's raw_d
+# Age columns tried in order by --pdist-col auto: LTR_peel's p_dist, then synLTR's raw_d
 # (its raw share of differing sites, column 7 of its *_r1_ltr.tsv tables).
 AUTO_PDIST_COLUMNS = ("p_dist", "raw_d")
 
@@ -68,7 +68,7 @@ def parse_args():
         help="Column holding the p-distance (LTR age): a header name such as "
              "p_dist, or a 1-based column number. 'auto' (default) uses the first "
              "of " + " or ".join(AUTO_PDIST_COLUMNS) + " named in a '#' header line "
-             "(LTRquest tables have p_dist, synLTR tables raw_d), and column 7 "
+             "(LTR_peel tables have p_dist, synLTR tables raw_d), and column 7 "
              "when the file has no header."
     )
     parser.add_argument(
@@ -223,7 +223,7 @@ def read_tsv_metrics(tsv_path: str, pdist_col: "str|int" = "auto",
                         f"{tsv_path} line {i+1}: '{pdist_str}' in column "
                         f"{col_idx + 1} is not a number, so this is the wrong "
                         "column. Name the age column with --pdist-col "
-                        "(LTRquest tables use p_dist)."
+                        "(LTR_peel tables use p_dist)."
                     ) from None
 
     if short_rows and not sample_count:
@@ -235,7 +235,7 @@ def read_tsv_metrics(tsv_path: str, pdist_col: "str|int" = "auto",
             f"{tsv_path}: {len(bad)} of {len(p_dists)} p-distance values are "
             f"outside 0-1 (for example {bad[0]:g}), so this is the wrong column "
             f"(column {col_idx + 1}). Name the age column with --pdist-col "
-            "(LTRquest tables use p_dist)."
+            "(LTR_peel tables use p_dist)."
         )
 
     return sample_count, cumulative_length, p_dists
@@ -244,7 +244,7 @@ def read_tsv_metrics(tsv_path: str, pdist_col: "str|int" = "auto",
 def _beyond_the_table(tsv_path: str, col_idx: int, n_columns: int) -> ValueError:
     return ValueError(
         f"{tsv_path}: the age column, column {col_idx + 1}, is beyond the table's "
-        f"{n_columns} columns. Name the age column with --pdist-col (LTRquest tables use "
+        f"{n_columns} columns. Name the age column with --pdist-col (LTR_peel tables use "
         "p_dist)."
     )
 

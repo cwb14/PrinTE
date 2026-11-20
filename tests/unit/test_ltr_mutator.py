@@ -17,6 +17,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.conftest import usable_cpus
+
 REPO = Path(__file__).resolve().parents[2]
 MASK = (1 << 64) - 1
 
@@ -156,11 +158,22 @@ def test_same_seed_gives_the_same_genome_at_any_thread_count(mutator, tmp_path):
     first = outs[(1, 1)]
     for key, out in outs.items():
         assert out[:2] == first[:2], f"-threads {key[0]} OMP_NUM_THREADS={key[1]} differs"
-    assert "Threads: 3" in outs[(3, 3)][2] and "Threads: 1" in outs[(3, 1)][2]
+    # -threads is used as given: OMP_NUM_THREADS=1 does not lower it, the CPUs here may
+    used = min(3, usable_cpus())
+    assert f"Threads: {used}\n" in outs[(3, 3)][2] and f"Threads: {used}\n" in outs[(3, 1)][2]
     # it did mutate: ~1e-2 per bp
     mutated = read_fa(tmp_path / "t1_omp1" / "gen100_mut.fa")
     n = sum(len(diff_positions(a[1], b[1])) for a, b in zip(recs, mutated))
     assert 0.8 * 900 < n < 1.2 * 900
+
+
+def test_threads_are_capped_at_the_cpus_this_process_may_use(mutator, tmp_path):
+    toy_genome(tmp_path / "toy.fa")
+    cpus = usable_cpus()
+    p = run(mutator, tmp_path / "toy.fa", tmp_path / "gen1_mut", rate=1e-4, G=1, mode=0,
+            seed=7, threads=cpus + 1, omp=cpus + 1)
+    assert f"Threads: {cpus}\n" in p.stdout
+    assert f"Requested {cpus + 1} threads, but only {cpus} available. Using {cpus}." in p.stderr
 
 
 def test_input_order_changes_only_the_record_order(mutator, tmp_path):

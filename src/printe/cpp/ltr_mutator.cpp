@@ -151,7 +151,8 @@ void print_usage() {
         "               a row flagged by a bare new_TE is a TE of its own\n"
         "  -new_gen     mode 4: generation of the step whose TEs mutate\n"
         "  -seed        step seed, a decimal integer in [0, 2^64)\n"
-        "  -threads     worker threads (default 1); the output does not depend on it\n"
+        "  -threads     worker threads (default 1), capped at the CPUs this process may use;\n"
+        "               OMP_NUM_THREADS does not lower it. The output does not depend on it\n"
         "  -TsTv        transition/transversion ratio (default 1.0)\n"
         "  -version     print the interface version and exit\n"
         "  -selftest    print stream seeds for fixed inputs and exit\n"
@@ -633,12 +634,15 @@ int main(int argc, char* argv[]) {
 
     std::cout << "Using Ts/Tv ratio: " << tsTv << "\n";
 
+    // -threads is used as given. An OMP_NUM_THREADS from the shell (some servers set one
+    // for every login) does not lower it; only the CPUs this process may run on (its
+    // affinity, which Slurm and taskset set) cap it.
     int threads = std::max(1, o.threads);
-    int max_threads = omp_get_max_threads();
-    if (threads>max_threads) {
+    const int procs = omp_get_num_procs();
+    if (threads>procs) {
         std::cerr<<"Requested "<<threads<<" threads, but only "
-                 <<max_threads<<" available. Using "<<max_threads<<".\n";
-        threads = max_threads;
+                 <<procs<<" available. Using "<<procs<<".\n";
+        threads = procs;
     }
     omp_set_dynamic(0);
     omp_set_num_threads(threads);

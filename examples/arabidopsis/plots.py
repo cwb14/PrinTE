@@ -208,7 +208,7 @@ def species_name(path):
 
 
 def read_ages(path):
-    """p_dist of every LTR-RT in an LTRquest table, found by its header name."""
+    """p_dist of every LTR-RT in an LTR_peel table, found by its header name."""
     try:
         f = open(path)
     except OSError as e:
@@ -216,7 +216,7 @@ def read_ages(path):
     with f:
         header = f.readline().rstrip("\n").split("\t")
         if not header[0].startswith("#"):
-            raise PlotError(f"{path}: no '#' header line. Expected an LTRquest "
+            raise PlotError(f"{path}: no '#' header line. Expected an LTR_peel "
                             "*_depth0_clean_ltr.tsv table; refusing to guess the age column.")
         names = [h.lstrip("#").strip() for h in header]
         if "p_dist" not in names:
@@ -947,7 +947,7 @@ def build_parser():
 
     p = add("ages", "LTR divergence histogram of each species, stacked on one axis.", cmd_ages)
     p.add_argument("--ltr-tables", required=True, nargs="+", metavar="TSV",
-                   help="LTRquest <species>_depth0_clean_ltr.tsv tables, one per species")
+                   help="LTR_peel <species>_depth0_clean_ltr.tsv tables, one per species")
     p.add_argument("--target", metavar="TIP", help="species drawn in blue (optional)")
     p = add("fit", "The fit to the target species, in the design of the paper's Fig. 7.", cmd_fit)
     p.add_argument("--tree", required=True, help="dated Newick tree (branch lengths in million years)")
@@ -961,8 +961,8 @@ def build_parser():
     p.add_argument("--composite", required=True, help="printe-score table of the runs")
     p.add_argument("--yours", metavar="TSV", help="printe-score table of your own runs; their "
                    "scores and ranks are printed, not drawn (optional)")
-    p.add_argument("--ref-tsv", required=True, help="LTRquest table of the target species")
-    p.add_argument("--best-tsv", required=True, help="LTRquest table of the best-fitting run")
+    p.add_argument("--ref-tsv", required=True, help="LTR_peel table of the target species")
+    p.add_argument("--best-tsv", required=True, help="LTR_peel table of the best-fitting run")
     return ap
 
 

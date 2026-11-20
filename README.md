@@ -465,6 +465,8 @@ shaped by genome composition, selection, and chromatin.
   last is kept otherwise).
 - **`--seed` / `--threads`** - reproducibility and parallelism. The seed is a whole number from
   0 to 2^64 - 1 (default 42), and the same seed gives the same result at any `--threads`.
+  `--threads` is used as given, also where the shell sets `OMP_NUM_THREADS`; only the CPUs
+  the run may use (a Slurm allocation, say) cap it.
 
 ### Outputs
 
@@ -547,8 +549,9 @@ here, new insertions are drawn from the bundled default library - supply `-i you
 ---
 ## Requirements & supported systems
 
-Supported on **Linux** and **macOS**. Tested on macOS 14.6.1 (Apple M2 Pro, 16 GB RAM) and
-Ubuntu 22.04.5 LTS (AMD EPYC 7763). Requires ~2 GB RAM minimum; 16 GB+ and 4+ cores are
+Supported on **Linux** and **macOS**. Tested on macOS 14.6.1 (Apple M2 Pro, 16 GB RAM),
+Ubuntu 22.04.5 LTS (AMD EPYC 7763) and Rocky Linux 8.10 in a 4-core Slurm job (AMD EPYC 7763,
+glibc 2.28). Requires ~2 GB RAM minimum; 16 GB+ and 4+ cores are
 recommended. A source install needs a network connection once, to clone Kmer2LTR on the first
 `--postproc` run; the container needs none. PrinTE compiles its own `ltr_mutator` from
 source on first use (`g++ -std=c++17 -O3 -fopenmp`), and again whenever that build won't run

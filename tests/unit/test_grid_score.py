@@ -96,7 +96,7 @@ ARGS = ["--ref-tsv", "ref.tsv", "--ref-fasta", "ref.fa.fai", "--gen-prefix", FAI
 
 
 def _table(path, ages):
-    """An LTRquest table: seq_id chrom:start-end (1-based, closed), age in p_dist."""
+    """An LTR_peel table: seq_id chrom:start-end (1-based, closed), age in p_dist."""
     path.write_text(HEADER + "".join(
         f"c1:{1 + 10000 * i}-{5000 + 10000 * i}\t5000\tpass\t1\t2\t3\t5000\t{a}\n"
         for i, a in enumerate(ages)))
@@ -250,6 +250,6 @@ def test_score_help_names_the_current_tools():
     out = subprocess.run([sys.executable, "-m", "printe.grid.build_composite_matrix", "--help"],
                          capture_output=True, text=True).stdout
     flat = " ".join(out.split())
-    assert "_depth0_clean_ltr.tsv" in flat and "LTRquest" in flat
+    assert "_depth0_clean_ltr.tsv" in flat and "LTR_peel" in flat
     assert "Kmer2LTR_TSD_class_purge" not in flat and "ltrharvest" not in flat
     assert "(default: rms)" in flat

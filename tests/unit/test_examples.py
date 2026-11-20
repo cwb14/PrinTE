@@ -70,7 +70,7 @@ def _text_files():
 
 
 def _ltr_table(path, pdists):
-    """A tiny LTRquest-like table: '#' header, age in the column named p_dist."""
+    """A tiny LTR_peel-like table: '#' header, age in the column named p_dist."""
     rows = ["#seq_id\tseq_len\tstatus\tltr5_start\tp_dist\tfamily"]
     for i, p in enumerate(pdists):
         rows.append(f"chr1:{1000 * i + 1}-{1000 * i + 600}#LTR/Gypsy/Tat\t600\tpass\t1\t{p}\tf{i}")
@@ -122,7 +122,7 @@ def test_config_values():
 
 def test_pins_are_exact():
     text = (EX / "config.sh").read_text()
-    assert "ghcr.io/cwb14/ltrquest:sha-88f960c" in text
+    assert "ghcr.io/cwb14/ltr_peel:sha-fa36482" in text
     assert "ghcr.io/cwb14/printe:1.0.4" in text
     assert ":latest" not in text
 
@@ -520,7 +520,7 @@ def test_fit_snapshots_arithmetic():
 
 @linux_only
 def test_config_rejects_spaces_in_paths():
-    for var in ("BINDS", "PRINTE_SIF", "LTRQUEST_SIF"):
+    for var in ("BINDS", "PRINTE_SIF", "LTR_PEEL_SIF"):
         r = _bash_config(["echo sourced"], {var: "/tmp/with space/x"})
         assert r.returncode == 1 and "space" in r.stderr, (var, r.stdout, r.stderr)
 
@@ -933,7 +933,7 @@ def test_all_runs_carries_each_runs_round():
 
 README = EX / "README.md"
 STEP_LABELS = ("What it does", "Run", "You'll see", "What it means", "For your species")
-TOOL_PREFIXES = ("$PRINTE", "$LTRQUEST", "$KMER2LTR", "apptainer", "printe", "curl")
+TOOL_PREFIXES = ("$PRINTE", "$LTR_PEEL", "$KMER2LTR", "apptainer", "printe", "curl")
 # The interpretation after Step 10 has the step layout without **Run** (no script of its own)
 FIT_SECTION = "What the fit tells you"
 FIT_LABELS = ("What it does", "You'll see", "What it means", "For your species")

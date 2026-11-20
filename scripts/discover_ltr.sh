@@ -6,48 +6,48 @@
 # not finished (still running, or failed) is skipped, with the reason printed. GENERATION
 # selects one snapshot; the run must also have that generation's FASTA.
 #
-# The annotator is LTRquest, which is not part of PrinTE. Use it from its container
+# The annotator is LTR_peel, which is not part of PrinTE. Use it from its container
 # image (default) or from an installed copy:
 #
-#   apptainer pull ltrquest.sif docker://ghcr.io/cwb14/ltrquest:sha-88f960c
-#   LTRQUEST_SIF=./ltrquest.sif ./scripts/discover_ltr.sh              # image form
-#   LTRQUEST=ltrquest ./scripts/discover_ltr.sh                        # installed form
-#   LTRQUEST_SIF=./ltrquest.sif GENERATION=5100000 THREADS=64 ./scripts/discover_ltr.sh
+#   apptainer pull ltr_peel.sif docker://ghcr.io/cwb14/ltr_peel:sha-fa36482
+#   LTR_PEEL_SIF=./ltr_peel.sif ./scripts/discover_ltr.sh              # image form
+#   LTR_PEEL=ltr_peel ./scripts/discover_ltr.sh                        # installed form
+#   LTR_PEEL_SIF=./ltr_peel.sif GENERATION=5100000 THREADS=64 ./scripts/discover_ltr.sh
 #
 # The image only sees the current directory and $HOME; add other folders with
 # BIND=/path (passed to apptainer as -B). PROTEINS defaults to the bundled
 # data/TAIR10.pep.fa.gz.
 #
 # Each directory gets <prefix>_depth0_clean_ltr.tsv and .fa (prefix = the genome name
-# without _final.fasta). See docs/ltr-annotation.md for what LTRquest produces and
+# without _final.fasta). See docs/ltr-annotation.md for what LTR_peel produces and
 # docs/nextflow.md for where this fits in a sweep.
 
 set -euo pipefail
 
-LTRQUEST_SIF="${LTRQUEST_SIF:-}"
-LTRQUEST="${LTRQUEST:-}"
+LTR_PEEL_SIF="${LTR_PEEL_SIF:-}"
+LTR_PEEL="${LTR_PEEL:-}"
 GENERATION="${GENERATION:-}"
 THREADS="${THREADS:-16}"
 BIND="${BIND:-}"
 PROTEINS="${PROTEINS:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/data/TAIR10.pep.fa.gz}"
 
-if [[ -n "$LTRQUEST_SIF" ]]; then
-  [[ -f "$LTRQUEST_SIF" ]] || { echo "Not found: $LTRQUEST_SIF" >&2; exit 1; }
-  LTRQUEST_SIF="$(cd "$(dirname "$LTRQUEST_SIF")" && pwd)/$(basename "$LTRQUEST_SIF")"
-elif [[ -n "$LTRQUEST" ]]; then
-  command -v "$LTRQUEST" >/dev/null || { echo "Not found on PATH: $LTRQUEST" >&2; exit 1; }
-  runner=("$LTRQUEST")
+if [[ -n "$LTR_PEEL_SIF" ]]; then
+  [[ -f "$LTR_PEEL_SIF" ]] || { echo "Not found: $LTR_PEEL_SIF" >&2; exit 1; }
+  LTR_PEEL_SIF="$(cd "$(dirname "$LTR_PEEL_SIF")" && pwd)/$(basename "$LTR_PEEL_SIF")"
+elif [[ -n "$LTR_PEEL" ]]; then
+  command -v "$LTR_PEEL" >/dev/null || { echo "Not found on PATH: $LTR_PEEL" >&2; exit 1; }
+  runner=("$LTR_PEEL")
 else
-  echo "Set LTRQUEST_SIF=<ltrquest.sif> (image) or LTRQUEST=ltrquest (installed)." >&2
+  echo "Set LTR_PEEL_SIF=<ltr_peel.sif> (image) or LTR_PEEL=ltr_peel (installed)." >&2
   exit 1
 fi
 [[ -f "$PROTEINS" ]] || { echo "Not found: $PROTEINS" >&2; exit 1; }
 # Each annotation runs inside its run directory, so a relative path would break there.
 PROTEINS="$(cd "$(dirname "$PROTEINS")" && pwd)/$(basename "$PROTEINS")"
-if [[ -n "$LTRQUEST_SIF" ]]; then
+if [[ -n "$LTR_PEEL_SIF" ]]; then
   # The proteins file lives outside the run directories, so bind its folder too.
   binds="$(dirname "$PROTEINS")${BIND:+,$BIND}"
-  runner=(apptainer exec -B "$binds" "$LTRQUEST_SIF" ltrquest)
+  runner=(apptainer exec -B "$binds" "$LTR_PEEL_SIF" ltr_peel)
 fi
 
 # run_status DIR: completed, stopped_early or running_or_failed, from the text of
