@@ -5,7 +5,7 @@
 # Rscript R/ancestral_reconstruction_gs.R --suffix .fa --newick subset.nwk --out ancestral_genome_size --highlight Atha,Chis
 #
 ## Ancestral LTR-RT size.
-# Rscript R/ancestral_reconstruction_gs.R --suffix _ltr.ltrharvest.full_length.dedup.fa.rexdb-plant.cls.lib.fa --newick subset.nwk --abrev abrev.tsv --out ancestral_ltrrt_size --legend_title "Intact LTR-RT Size (Mb)"
+# Rscript R/ancestral_reconstruction_gs.R --suffix _depth0_clean_ltr.fa --newick subset.nwk --abrev abrev.tsv --out ancestral_ltrrt_size --legend_title "Intact LTR-RT Size (Mb)"
 #
 ## Peek at the PDF (rerun with --label_nodes) to find the nodes you are interested in. Say 20.
 ## Ancestral LTR-RT or genome size of node 20.

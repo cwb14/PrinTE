@@ -17,15 +17,29 @@ distribution) over a short horizon (~1 My)?
 emits a genome FASTA (`TEgenomeSimulator.fa`) and a TE GFF3 (`TEgenomeSimulator.gff`). Unlike
 Track 1, TEgenomeSimulator, not PrinTE, creates the burn-in here.
 
-**2. Convert it to PrinTE format** and (optionally) confirm it loads:
+**2. Convert it to PrinTE format** and (optionally) confirm it loads. The converter needs
+PrinTE's processed copy of the TE library you gave TEgenomeSimulator (`lib_clean.fa`), so make
+that first:
 
 ```bash
-python -m printe.util.gff_to_bed TEgenomeSimulator.gff TEgenomeSimulator.bed
+# Processes my_TE.lib and writes lib_clean.fa (plus a 1 Mb burn-in you can delete).
+printe --burnin_only -sz 1Mb -cn 1 -P 4 -itp 10 -i my_TE.lib
+python -m printe.util.gff_to_bed TEgenomeSimulator.gff TEgenomeSimulator.bed --lib lib_clean.fa
 # Sanity check: one short evolve step should run cleanly.
-printe -f TEgenomeSimulator.fa -b TEgenomeSimulator.bed -i my_TE.lib -ge 100000 -st 100000 -t 20
+printe -f TEgenomeSimulator.fa -b TEgenomeSimulator.bed -cl lib_clean.fa -ge 100000 -st 100000 -t 20
 ```
 
-**3. Scan for the stability regime.** Use the same [grid search](#grid-search-finding-parameters-without-bias),
+`gff_to_bed` turns the GFF's 1-based closed coordinates into BED's 0-based half-open ones,
+gives the pieces of each TE one element ID when the GFF names identify elements, and copies
+each LTR-RT family's `~LTRlen` from `--lib`. Without `--lib` it warns: the imported LTR-RTs
+would never transpose or leave solo-LTRs. A record of only an LTR or only the internal region
+(its name ends, before the `#`, in a part marker such as `_LTR` or `_INT`, as in
+`TE_00000004_INT#LTR/Copia`) is not a whole LTR-RT: it is marked `_FRAG` and gets no
+`~LTRlen`, and the converter warns once with the number of such records. A record whose
+strand is not + or -, or whose start is not between 1 and its end, stops the conversion with
+the file and line, and nothing is written.
+
+**3. Scan for the stability regime.** Use the same [grid search](grid-search.md),
 but with the **replica genome as the reference**, a **tight size band** around the current size,
 and a **short horizon**. For example, with a current genome of ~180,000,000 bp:
 
@@ -47,13 +61,15 @@ once it is confidently outside the band widened by 10% on each side (`--stop-mar
 about 160-200 Mb rather than 178.2-181.8 Mb. Whether a run held steady is still judged on the
 tight band. Add `--stop-margin 0` to stop runs at the tight band itself, which saves compute but
 can stop runs that would have ended inside it, as early projections overshoot (see the
-[grid search](#grid-search-finding-parameters-without-bias)).
+[grid search](grid-search.md)).
 
 A run **"held steady"** if its genome size and TE content stayed inside your tolerance band over
-the horizon. The lightest-weight read-out is each run's `genome_size_plot.pdf` and `percent_TE.pdf`
-(flat = stable); for a single number, score each run against the replica with
-`build_composite_matrix.py` (low Composite = stayed close to the start). Because there is no ground
-truth, treat Track 2 as **hypothesis generation** about genome stability - report *which rate
-regimes maintain the genome* and which let it expand or erode, not a single historical rate.
+the horizon. The grid runs skip post-processing, so they draw no plots; the lightest-weight
+read-out is each run's `genome_size_trajectory.tsv`, its genome size in bp after every step
+(flat = stable). For a single number, annotate the runs and the replica as in the grid search
+and score each run against the replica with `printe-score` (low Composite = stayed close to
+the start). Because there is no ground truth, treat Track 2 as **hypothesis generation** about
+genome stability - report *which rate regimes maintain the genome* and which let it expand or
+erode, not a single historical rate.
 
 ---

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-r"""How the input library was normalised before running this script, and the
+r"""How the input library was normalized before running this script, and the
 shape of the -k alias file it expects.
 
 #### Download library. ####
@@ -39,11 +39,11 @@ rRNA_gene	SO:0002360	rRNA_gene,rDNA/45S,rRNA,rDNA
 rDNA_intergenic_spacer_element	SO:0001860	rDNA_intergenic_spacer_element,rDNA/spacer,rDNA/IGS
 cytosolic_2S_rRNA	SO:0002337	cytosolic_2S_rRNA,rDNA/2s_rRNA,rDNA/2S,2S_rRNA,2s_rRNA,rDNA/2s
 cytosolic_5S_rRNA	SO:0000652	cytosolic_5S_rRNA,rDNA/5s_rRNA,rDNA/5S,5S_rRNA,5s_rRNA,rDNA/5s
-cytosolic_5_8S_rRNA     SO:0000375      cytosolic_5_8S_rRNA,rDNA/5.8s_rRNA,rDNA/5.8S_rRNA,5.8s_rRNA,5_8s_rRNA,5_8S_rRNA_gene,rDNA/5.8S,rDNA/5.8s,5.8S_rRNA,rDNA/5_8S,5_8S_rRNA
+cytosolic_5_8S_rRNA	SO:0000375	cytosolic_5_8S_rRNA,rDNA/5.8s_rRNA,rDNA/5.8S_rRNA,5.8s_rRNA,5_8s_rRNA,5_8S_rRNA_gene,rDNA/5.8S,rDNA/5.8s,5.8S_rRNA,rDNA/5_8S,5_8S_rRNA
 cytosolic_16S_rRNA	SO:0001000	cytosolic_16S_rRNA,rDNA/16s_rRNA,rDNA/16S_rRNA,rDNA/16S,rDNA/16s,16S_rRNA,16s_rRNA
-cytosolic_18S_rRNA      SO:0000407      cytosolic_18S_rRNA,rDNA/18s_rRNA,rDNA/18S_rRNA,18s_rRNA,rDNA/18S,rDNA/18s,18S_rRNA
+cytosolic_18S_rRNA	SO:0000407	cytosolic_18S_rRNA,rDNA/18s_rRNA,rDNA/18S_rRNA,18s_rRNA,rDNA/18S,rDNA/18s,18S_rRNA
 cytosolic_23S_rRNA	SO:0001001	cytosolic_23S_rRNA,rDNA/23s_rRNA,rDNA/23S_rRNA,rDNA/23S,rDNA/23s,23S_rRNA,23s_rRNA
-cytosolic_25S_rRNA      SO:0001002      cytosolic_25S_rRNA,rDNA/25s_rRNA,rDNA/25S_rRNA,25S_rRNA,rDNA/25S,rDNA/25s,25s_rRNA
+cytosolic_25S_rRNA	SO:0001002	cytosolic_25S_rRNA,rDNA/25s_rRNA,rDNA/25S_rRNA,25S_rRNA,rDNA/25S,rDNA/25s,25s_rRNA
 cytosolic_28S_rRNA	SO:0000653	cytosolic_28S_rRNA,rDNA/28s_rRNA,rDNA/28S_rRNA,rDNA/28S,rDNA/28s,28S_rRNA,28s_rRNA
 
 ## TIR DNA transposons
@@ -92,7 +92,7 @@ tRNA_SINE_retrotransposon	SO:0002274	tRNA_SINE_retrotransposon,SINE/tRNA,SINE/RS
 7SL_SINE_retrotransposon	SO:0002275	7SL_SINE_retrotransposon,SINE/7SL,SINE/RSL,nonLTR/RSL,RSL,SINE1/7SL
 YR_retrotransposon	SO:0002286	YR_retrotransposon,YR/unknown,YR/Unknown
 Ngaro_YR_retrotransposon	SO:0002288	Ngaro_YR_retrotransposon,YR/Ngaro,YR/RYN,Ngaro,RYN,LTR/Ngaro,DIRS/Ngaro
-DIRS_YR_retrotransposon	SO:0002287	DIRS_YR_retrotransposonYR/DIRS,YR/RYD,DIRS,RYD,LTR/DIRS,DIRS/NA,LTR/DIRS?,DIRS/PAT-like
+DIRS_YR_retrotransposon	SO:0002287	DIRS_YR_retrotransposon,YR/DIRS,YR/RYD,DIRS,RYD,LTR/DIRS,DIRS/NA,LTR/DIRS?,DIRS/PAT-like
 Viper_YR_retrotransposon	SO:0002289	Viper_YR_retrotransposon,YR/Viper,YR/RYV,Viper,RYV
 Penelope_retrotransposon	SO:0002290	Penelope_retrotransposon,Penelope,nonLTR/RPP,RPP,nonLTR/Penelope,Penelope/NA,LINE/Penelope,PLE/Chlamys
 

@@ -2,6 +2,7 @@
 import argparse
 import os
 import re
+import sys
 
 import matplotlib
 
@@ -9,34 +10,12 @@ matplotlib.use("Agg")  # for non-interactive / cluster use
 import matplotlib.pyplot as plt
 from matplotlib.backends.backend_pdf import PdfPages
 
+from .. import te_classify as tc
 from ._figure import add_title_args, resolve_title
 
 
-def parse_line(line):
-    parts = line.strip().split("\t")
-    if len(parts) < 6:
-        return None
-    chrom, start, end, name, tsd, strand = parts[:6]
-    return {
-        'chrom': chrom,
-        'start': start,
-        'end': end,
-        'name': name,
-        'tsd': tsd,
-        'strand': strand
-    }
-
-def parse_attributes(name):
-    if ";" in name:
-        parts = name.split(";")
-        feature_id = parts[0]
-        additional = parts[1:]
-    else:
-        feature_id = name
-        additional = []
-    return feature_id, additional
-
 def process_bed_file(bed_file):
+    """Feature bp per category, from printe.te_classify (a split TE counts as fragments)."""
     feature_lengths = {
         "Intact gene": 0,
         "Fragmented gene": 0,
@@ -44,31 +23,15 @@ def process_bed_file(bed_file):
         "SoloLTR": 0,
         "Fragmented TE": 0
     }
-
-    with open(bed_file) as f:
-        for line in f:
-            if line.startswith("#") or line.strip() == "":
-                continue
-            record = parse_line(line)
-            if not record:
-                continue
-            feature_id, additional = parse_attributes(record['name'])
-
-            if feature_id.startswith("gene"):
-                category = "Intact gene" if not additional else "Fragmented gene"
-            elif "_SOLO" in feature_id:
-                category = "SoloLTR"
-            elif "_FRAG" in feature_id:
-                category = "Fragmented TE"
-            else:
-                category = "Fragmented TE" if additional and "CUT_BY" in additional[0] else "Intact TE"
-
-            try:
-                length = int(record['end']) - int(record['start'])
-                feature_lengths[category] += length
-            except ValueError:
-                continue
-
+    key = {
+        tc.Category.GENE: "Intact gene",
+        tc.Category.GENE_DISRUPTED: "Fragmented gene",
+        tc.Category.INTACT: "Intact TE",
+        tc.Category.SOLO: "SoloLTR",
+        tc.Category.FRAGMENT: "Fragmented TE",
+    }
+    for f in tc.classify(tc.read_bed(bed_file)):
+        feature_lengths[key[f.category]] += f.length
     return feature_lengths
 
 def get_genome_length(fasta_file):
@@ -81,10 +44,9 @@ def get_genome_length(fasta_file):
     return total_length
 
 def extract_gen_number(label):
-    if "burnin" in label.lower():
-        return 0
-    match = re.search(r'gen(\d+)_', label)
-    return int(match.group(1)) if match else None
+    """Generation N from a gen<N>_ label; any other start file is generation 0."""
+    match = re.match(r'gen(\d+)_', label)
+    return int(match.group(1)) if match else 0
 
 def main():
     parser = argparse.ArgumentParser(
@@ -100,7 +62,8 @@ def main():
     parser.add_argument("--out_prefix", required=True, help="Output prefix for stats files and plot (PDF).")
     parser.add_argument("--ymax", type=int, default=100, help="Maximum y-axis limit for the plot. Default is 100.")
     parser.add_argument("--vert_grid", type=int, default=None,
-                        help="Interval at which to draw vertical grid lines on the plot (e.g., every 10 generations).")
+                        help="Draw a vertical grid line at every Nth data point (the Nth, 2Nth, ... "
+                             "plotted file), not every N generations.")
 
     add_title_args(parser)
     args = parser.parse_args()
@@ -115,7 +78,10 @@ def main():
 
     for bed_file, fasta_file in zip(args.bed, args.fasta):
         file_base = os.path.splitext(os.path.basename(bed_file))[0]
-        feature_lengths = process_bed_file(bed_file)
+        try:
+            feature_lengths = process_bed_file(bed_file)
+        except tc.BedFormatError as e:
+            sys.exit(f"ERROR: {e}")
         genome_length = get_genome_length(fasta_file)
 
         per_feature_percent = {}
@@ -128,9 +94,6 @@ def main():
         overall_percent = (total_bp / genome_length * 100) if genome_length > 0 else 0
         # Attempt to extract the generation number from the file name.
         gen_num = extract_gen_number(file_base)
-        if gen_num is None:
-            # If no generation number can be extracted, assume generation zero.
-            gen_num = 0
 
         generation_data.append((gen_num, file_base, overall_percent, per_feature_percent))
 

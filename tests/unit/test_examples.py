@@ -94,6 +94,14 @@ def test_step_scripts_parse():
         assert r.returncode == 0, f"{p.name}: {r.stderr}"
 
 
+@pytest.mark.skipif(shutil.which("shellcheck") is None, reason="needs shellcheck on PATH")
+def test_tutorial_scripts_pass_shellcheck():
+    scripts = [EX / "config.sh", EX / "run_all.sh", *sorted((EX / "steps").glob("*.sh"))]
+    r = subprocess.run(["shellcheck", "-S", "warning", "-x", *map(str, scripts)],
+                       capture_output=True, text=True, cwd=EX)
+    assert r.returncode == 0, r.stdout
+
+
 def test_no_server_specific_paths():
     files = list(_text_files())
     assert files, "examples/arabidopsis is empty"
@@ -432,6 +440,52 @@ def test_step_does_not_trust_a_temporary_output(tmp_path):
     assert r.returncode != 0
     assert "already done" not in r.stdout
     assert not (ex / "work" / "genomes" / "tree.nwk").exists()
+
+
+FAKE_APPTAINER = """#!/usr/bin/env bash
+[[ $1 == exec ]] || { echo "fake apptainer: exec only" >&2; exit 1; }
+shift
+while [[ $1 == -* ]]; do case $1 in -B|--bind) shift 2 ;; *) shift ;; esac; done
+shift
+exec "$@"
+"""
+FAKE_TRACK1 = f"""#!/usr/bin/env bash
+exec {sys.executable} -c "import sys; from printe.util.track1 import main; sys.exit(main())" "$@"
+"""
+
+
+def _step02_env(tmp_path):
+    """A PATH where `apptainer exec <image> CMD` just runs CMD, and printe-track1 is this checkout's."""
+    fake = tmp_path / "fakebin"
+    fake.mkdir()
+    for name, body in (("apptainer", FAKE_APPTAINER), ("printe-track1", FAKE_TRACK1)):
+        (fake / name).write_text(body)
+        (fake / name).chmod(0o755)
+    return {"PATH": f"{fake}:/usr/bin:/bin", "HOME": os.environ.get("HOME", "/tmp"),
+            "PYTHONPATH": str(ROOT / "src")}
+
+
+def _step02(ex, env, **extra):
+    return subprocess.run(["bash", str(ex / "steps" / "02_check_tree.sh")], capture_output=True,
+                          text=True, env={**env, **extra})
+
+
+@linux_only
+def test_step_02_validates_ancestor_and_target_before_marking_the_step_done(tmp_path):
+    ex = _example_copy(tmp_path)
+    genomes = ex / "work" / "genomes"
+    for tip in "Atha Aare Ahal Alyr Chis".split():
+        (genomes / f"{tip}.fa").write_text(">c\nACGT\n")
+    env = _step02_env(tmp_path)
+    r = _step02(ex, env, TARGET="Chiss")
+    assert r.returncode != 0 and "Chiss" in r.stdout + r.stderr, r.stdout + r.stderr
+    assert not (genomes / "tree.nwk").exists(), "the step was marked done after a bad TARGET"
+    again = _step02(ex, env, TARGET="Chiss")              # not "already done": it fails again
+    assert again.returncode != 0 and "already done" not in again.stdout
+    ok = _step02(ex, env)
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    assert "million years" in ok.stdout and (genomes / "tree.nwk").is_file()
+    assert not (genomes / "tree.nwk.tmp").exists()
 
 
 @linux_only
@@ -780,6 +834,54 @@ def test_step8_stops_when_work_search_holds_another_search(tmp_path, recorded):
         ["search_state.json"] + ([] if recorded is None else ["settings.txt"]))
 
 
+# Stands in for printe-grid init: writes the search state and a launcher that records the
+# run folders still there, then stops step 8 before any run starts.
+FAKE_GRID_INIT = """#!/usr/bin/env bash
+[[ $1 == init ]] || { echo "fake printe-grid: init only" >&2; exit 1; }
+mkdir -p slurm_grid
+echo '{"round": 0}' > search_state.json
+printf 'ins\\tdel\\tsr\\tk\\n' > slurm_grid/combos.tsv
+printf '%s\\n' 'ls -d insertion_rates_* > kept_runs.txt' 'exit 3' > slurm_grid/submit_array.sh
+"""
+
+
+@linux_only
+def test_step8_restarts_only_runs_that_neither_completed_nor_stopped_early(tmp_path):
+    """Step 8 reads a run's status as printe-grid does, from its pipeline.log after the last
+    "=== Resumed" line: a run resumed after it completed, and not finished since, starts
+    again; a completed run and one that stopped early (which then prints the completion
+    line too) are kept."""
+    ex = _example_copy(tmp_path)
+    g = ex / "work" / "genomes"
+    (g / "tree.nwk").write_text("((Chis:8.9,Atha:8.9):1.5,Aare:10.4);\n")
+    (g / "Chis.fa.fai").write_text("chr1\t77065948\t6\t60\t61\n")
+    done, resumed = "Pipeline completed at Thu Nov 19 2026\n", "=== Resumed at Fri Nov 20 2026 ===\n"
+    logs = {"1": done,                                                  # completed
+            "2": "Stopping at generation 5\n" + done,                   # stopped early
+            "3": done + resumed + "Projection ...\n",                   # resumed, not finished
+            "4": None,                                                  # no log yet
+            "5": "Projection ...\n",                                    # running or failed
+            "6": "Confidently above target (hard breach). Stopping at iteration 3.\n" + done,
+            "7": "Stopping at generation 5\n" + done + resumed + done}  # resumed and completed
+    search = ex / "work" / "search"
+    for k, log in logs.items():
+        d = search / f"insertion_rates_1e-11_deletion_rates_1e-12_solo_ratio_50_length_bias_{k}"
+        d.mkdir(parents=True)
+        if log is not None:
+            (d / "pipeline.log").write_text(log)
+    stub = tmp_path / "stubbin"
+    stub.mkdir()
+    (stub / "printe-grid").write_text(FAKE_GRID_INIT)
+    (stub / "printe-grid").chmod(0o755)
+    env = _fake_env(tmp_path, FULL="0", PYTHONPATH=str(ROOT / "src"))
+    env["PATH"] = f"{stub}:{env['PATH']}"
+    r = subprocess.run(["bash", str(ex / "steps" / "08_evolve.sh")], capture_output=True,
+                       text=True, env=env)
+    assert r.returncode == 3, r.stdout + r.stderr            # stopped by the stand-in launcher
+    kept = sorted(ln.rsplit("_", 1)[1] for ln in (search / "kept_runs.txt").read_text().split())
+    assert kept == ["1", "2", "6", "7"]
+
+
 def test_step8_first_round_has_at_least_30_runs_with_full1():
     """printe-grid next learns from at least 30 runs, so FULL=1 starts with 30 or more."""
     text = (EX / "steps" / "08_evolve.sh").read_text()
@@ -806,7 +908,7 @@ def test_step5_weights_come_from_the_species_in_the_library():
     built from, not every table that happens to be in work/ltr."""
     text = (EX / "steps" / "05_library.sh").read_text()
     assert "../ltr/*_depth0_clean_ltr.tsv" not in text
-    assert 'for tip in "${SPECIES[@]}"; do TABLES+=(../ltr/${tip}_depth0_clean_ltr.tsv); done' in text
+    assert 'for tip in "${SPECIES[@]}"; do TABLES+=("../ltr/${tip}_depth0_clean_ltr.tsv"); done' in text
     assert '--ltr-tables "${TABLES[@]}"' in text
 
 

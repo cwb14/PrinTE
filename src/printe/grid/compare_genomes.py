@@ -18,10 +18,27 @@ from .grid_utils import genome_bp
 # (its raw share of differing sites, column 7 of its *_r1_ltr.tsv tables).
 AUTO_PDIST_COLUMNS = ("p_dist", "raw_d")
 
+# Exit status when the experimental table has no LTR-RT ages: there is no age distribution
+# to compare, and printe-score scores such a run as the worst fit.
+EXIT_NO_AGES = 3
+
+# rms: equal-width bins over the reference's age range; one underflow and one overflow bin
+# are added for run ages outside that range.
+RMS_BINS = 50
+
+METRIC_LABELS = {
+    "wasserstein": "Wasserstein (normalized by the reference age range)",
+    "ks": "Kolmogorov–Smirnov",
+    "rms": "RMS (binned share of ages, bins over the reference age range)",
+}
+
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Compare reference vs experimental genomic datasets using multiple metrics."
+        description="Compare reference vs experimental genomic datasets using multiple metrics.",
+        epilog=f"Exit status: 0 compared; 1 bad input (including a reference with fewer than "
+               f"2 distinct LTR-RT ages); {EXIT_NO_AGES} the experimental table has no LTR-RT "
+               "ages (printe-score scores such a run as the worst fit).",
     )
     parser.add_argument(
         "--ref-tsv", required=True,
@@ -65,11 +82,13 @@ def parse_args():
     parser.add_argument(
         "--dist-metric",
         choices=["wasserstein", "ks", "rms"],
-        default="wasserstein",
+        default="rms",
         help=(
-            "Distance metric for p-distance distributions: "
-            "'wasserstein' (default), 'ks' (Kolmogorov–Smirnov), or "
-            "'rms' (root-mean-square difference between binned densities)."
+            "Distance between the p-distance (age) distributions, on a scale set by the "
+            "reference alone: 'rms' (default): root-mean-square difference of the share of "
+            f"ages in {RMS_BINS} equal-width bins over the reference's age range, plus one bin "
+            "below and one above it, scaled to 0-1; 'wasserstein': Wasserstein distance "
+            "divided by the reference's age range; 'ks': Kolmogorov–Smirnov statistic."
         ),
     )
     add_title_args(parser)
@@ -153,13 +172,19 @@ def read_tsv_metrics(tsv_path: str, pdist_col: "str|int" = "auto",
 
     pdist_col is 'auto', a header name, or a 1-based column number (see
     --pdist-col). Raises ValueError if any p-distance is outside [0, 1],
-    which means the wrong column was read.
+    which means the wrong column was read, or if the age column lies beyond
+    the table's columns.
     """
     sample_count = 0
     cumulative_length = 0
     p_dists: list[float] = []
 
     col_idx = _resolve_pdist_col(tsv_path, pdist_col)
+    header = _header_fields(tsv_path)
+    if header is not None and col_idx >= len(header):
+        raise _beyond_the_table(tsv_path, col_idx, len(header))
+    short_rows = 0
+    widest_short_row = 0
     with open(tsv_path) as f:
         for i, line in enumerate(f):
             line = line.strip()
@@ -172,6 +197,8 @@ def read_tsv_metrics(tsv_path: str, pdist_col: "str|int" = "auto",
             parts = line.split("\t")
             if len(parts) <= col_idx:
                 # Not enough columns; skip
+                short_rows += 1
+                widest_short_row = max(widest_short_row, len(parts))
                 continue
 
             # Sample count
@@ -199,6 +226,9 @@ def read_tsv_metrics(tsv_path: str, pdist_col: "str|int" = "auto",
                         "(LTRquest tables use p_dist)."
                     ) from None
 
+    if short_rows and not sample_count:
+        raise _beyond_the_table(tsv_path, col_idx, widest_short_row)
+
     bad = [v for v in p_dists if v < 0 or v > 1]
     if bad:
         raise ValueError(
@@ -209,6 +239,26 @@ def read_tsv_metrics(tsv_path: str, pdist_col: "str|int" = "auto",
         )
 
     return sample_count, cumulative_length, p_dists
+
+
+def _beyond_the_table(tsv_path: str, col_idx: int, n_columns: int) -> ValueError:
+    return ValueError(
+        f"{tsv_path}: the age column, column {col_idx + 1}, is beyond the table's "
+        f"{n_columns} columns. Name the age column with --pdist-col (LTRquest tables use "
+        "p_dist)."
+    )
+
+
+def check_reference_ages(ages: list[float], tsv_path: str) -> None:
+    """Refuse a reference whose ages cannot set the scale of the age-distribution distance
+    (the range from its youngest to its oldest LTR-RT): fewer than 2 distinct ages."""
+    n_distinct = len(set(ages))
+    if n_distinct < 2:
+        raise ValueError(
+            f"{tsv_path} has {n_distinct} distinct LTR-RT age(s) ({len(ages)} rows with an "
+            "age); the age-distribution distance needs at least 2 distinct ages in the "
+            "reference to set its scale."
+        )
 
 
 def fasta_genome_size(fasta_path: str) -> int:
@@ -230,101 +280,57 @@ def compute_distribution_distance(ref_pdists: list[float],
                                   exp_pdists: list[float],
                                   metric: str) -> float:
     """
-    Compute a scalar distance between two p-distance distributions.
+    Compute a scalar, dimensionless distance between two p-distance (age) distributions,
+    0 for identical samples. The scale comes from the reference alone, so every run of a
+    search is measured on the same scale: [lo, hi] is the reference's age range.
 
-    All returned distances are **dimensionless** and intended to be
-    comparable in scale to |ref - exp| / ref, i.e.:
-      - 0   → no difference
-      - ~0.1→ ~10% difference
-      - values > 1 allowed for very large differences
+      - 'rms': each sample's share of ages in RMS_BINS equal-width bins over [lo, hi],
+        plus one underflow bin (< lo) and one overflow bin (> hi), B = RMS_BINS + 2 bins:
+            d = sqrt(mean_b (p_ref[b] - p_run[b])^2) / sqrt(2 / B)
+        so d lies in [0, 1] (1 when all of each sample sits in a different single bin).
+        A run age outside [lo, hi] lands in the under- or overflow bin, whatever its value,
+        and does not change how the other ages are binned.
+      - 'wasserstein': the 1-D Wasserstein distance divided by hi - lo.
+      - 'ks': the Kolmogorov–Smirnov statistic (already 0-1).
 
-    Normalization details:
-      - 'wasserstein':
-          Compute 1D Wasserstein distance W (same units as p-distance),
-          then normalize by the combined p-distance range R:
-              R = max(all pdists) - min(all pdists)
-              d = W / R
-          If R == 0 (all values identical), return 0.
-
-      - 'ks':
-          Kolmogorov–Smirnov statistic is already dimensionless in [0,1],
-          measuring the maximum CDF difference. We return it unchanged.
-
-      - 'rms':
-          Bin both distributions over the same range with 'bins' bins,
-          using numpy.histogram(..., density=True). Let RMS_raw be the
-          root-mean-square of the bin-wise density differences.
-
-          For B bins spanning range R with uniform width and density=True,
-          the **maximum possible** RMS (RMS_max) occurs when each
-          distribution puts all its mass in a different single bin:
-              RMS_max = sqrt(2 * B) / R
-
-          We return:
-              d = RMS_raw / RMS_max
-
-          This yields a dimensionless quantity that is on a comparable
-          scale to the other distances. Due to numerical and sampling
-          effects, the returned value may slightly exceed 1 in extreme
-          cases, which is acceptable.
+    Raises ValueError for a reference with fewer than 2 distinct ages (no range to set the
+    scale) or a run without ages.
     """
-    if not ref_pdists or not exp_pdists:
-        return float("nan")
-
-    ref_arr = np.array(ref_pdists)
-    exp_arr = np.array(exp_pdists)
-
-    # Combined range of p-distances, used for normalization of
-    # Wasserstein and RMS-based metrics.
-    data_min = float(min(ref_arr.min(), exp_arr.min()))
-    data_max = float(max(ref_arr.max(), exp_arr.max()))
-    data_range = data_max - data_min
+    ref = np.asarray(ref_pdists, dtype=float)
+    run = np.asarray(exp_pdists, dtype=float)
+    n_distinct = np.unique(ref).size
+    if n_distinct < 2:
+        raise ValueError(
+            f"the reference has {n_distinct} distinct LTR-RT age(s); at least 2 are needed "
+            "to set the scale of the age-distribution distance"
+        )
+    if run.size == 0:
+        raise ValueError("the run has no LTR-RT ages to compare")
+    lo, hi = float(ref.min()), float(ref.max())
 
     if metric == "wasserstein":
-        if data_range == 0.0:
-            # All values identical -> no effective distributional difference
-            return 0.0
-        w_raw = float(wasserstein_distance(ref_arr, exp_arr))
-        # Normalize by p-distance range to obtain a dimensionless quantity.
-        return w_raw / data_range
+        return float(wasserstein_distance(ref, run)) / (hi - lo)
 
-    elif metric == "ks":
-        stat, _ = ks_2samp(ref_arr, exp_arr)
-        # KS statistic is already dimensionless in [0,1].
+    if metric == "ks":
+        stat, _ = ks_2samp(ref, run)
         return float(stat)
 
-    elif metric == "rms":
-        if data_range == 0.0:
-            # All values identical -> no distributional difference
-            return 0.0
+    if metric == "rms":
+        diff = _binned_share(ref, lo, hi) - _binned_share(run, lo, hi)
+        n_bins = diff.size
+        return math.sqrt(float(np.mean(diff ** 2))) / math.sqrt(2.0 / n_bins)
 
-        # Bin both distributions over the same range and compute the
-        # RMS of the bin-wise density differences, then normalize by
-        # the theoretical maximum RMS for the chosen binning and range.
-        bins = 50
-        hist_ref, bin_edges = np.histogram(
-            ref_arr, bins=bins, range=(data_min, data_max), density=True
-        )
-        hist_exp, _ = np.histogram(
-            exp_arr, bins=bin_edges, density=True
-        )
-        diff = hist_ref - hist_exp
-        rms_raw = float(np.sqrt(np.mean(diff ** 2)))
+    raise ValueError(f"Unknown distribution metric: {metric}")
 
-        # Theoretical maximum RMS for B bins across range R, assuming
-        # each distribution has all its mass in a different single bin
-        # and using density=True:
-        #   RMS_max = sqrt(2 * B) / R
-        B = float(bins)
-        rms_max = math.sqrt(2.0 * B) / data_range
 
-        if rms_max == 0.0:
-            return 0.0
-
-        return rms_raw / rms_max
-
-    else:
-        raise ValueError(f"Unknown distribution metric: {metric}")
+def _binned_share(ages: np.ndarray, lo: float, hi: float) -> np.ndarray:
+    """Share of ages below lo, in each of RMS_BINS equal-width bins over [lo, hi] (hi falls
+    in the last bin), and above hi."""
+    inside = ages[(ages >= lo) & (ages <= hi)]
+    counts, _ = np.histogram(inside, bins=RMS_BINS, range=(lo, hi))
+    under = np.count_nonzero(ages < lo)
+    over = np.count_nonzero(ages > hi)
+    return np.concatenate(([under], counts, [over])) / ages.size
 
 
 def plot_pdistance_distributions(ref_pdists: list[float],
@@ -352,11 +358,7 @@ def plot_pdistance_distributions(ref_pdists: list[float],
     plt.hist(ref_arr, bins=bins, density=True, alpha=0.4, label="Reference")
     plt.hist(exp_arr, bins=bins, density=True, alpha=0.4, label="Experimental")
 
-    metric_label = {
-        "wasserstein": "Wasserstein (normalized)",
-        "ks": "Kolmogorov–Smirnov",
-        "rms": "RMS (normalized binned density)"
-    }.get(metric, metric)
+    metric_label = METRIC_LABELS.get(metric, metric)
 
     plt.xlabel("p-distance")
     plt.ylabel("Density")
@@ -377,6 +379,7 @@ def main():
         ref_count, ref_cumlen, ref_pdists = read_tsv_metrics(
             args.ref_tsv, args.pdist_col, args.ignore_header
         )
+        check_reference_ages(ref_pdists, args.ref_tsv)
         exp_count, exp_cumlen, exp_pdists = read_tsv_metrics(
             args.exp_tsv, args.pdist_col, args.ignore_header
         )
@@ -386,6 +389,12 @@ def main():
         exp_gsize = fasta_genome_size(args.exp_fasta)
     except (ValueError, OSError) as e:
         sys.exit(f"compare_genomes: error: {e}")
+
+    if not exp_pdists:
+        print(f"compare_genomes: {args.exp_tsv}: no LTR-RT ages to compare (no row has an "
+              "age), so the age distributions cannot be compared; printe-score scores such "
+              "a run as the worst fit.", file=sys.stderr)
+        sys.exit(EXIT_NO_AGES)
 
     # --- Distance metrics ---
     d_count = relative_difference(ref_count, exp_count)
@@ -402,13 +411,9 @@ def main():
     alpha_values = np.array([alpha_count, alpha_len, alpha_dist, alpha_gsize],
                             dtype=float)
 
-    composite = float(np.nansum(alpha_values * component_values))
+    composite = float(np.sum(alpha_values * component_values))
 
-    metric_label = {
-        "wasserstein": "Wasserstein (normalized)",
-        "ks": "Kolmogorov–Smirnov",
-        "rms": "RMS (normalized binned density)"
-    }.get(args.dist_metric, args.dist_metric)
+    metric_label = METRIC_LABELS.get(args.dist_metric, args.dist_metric)
 
     # --- Print results ---
     print("=== Reference vs Experimental comparison ===")
@@ -422,11 +427,7 @@ def main():
     print(f"Sample count:    ref={ref_count}, exp={exp_count}")
     print(f"Cumulative length (bp):   ref={ref_cumlen}, exp={exp_cumlen}")
     print(f"Genome size (bp):         ref={ref_gsize},  exp={exp_gsize}")
-    if not math.isnan(d_dist):
-        # Note: d_dist is now a normalized, dimensionless distance.
-        print(f"{metric_label} distance (p-distance distributions): {d_dist:.6g}")
-    else:
-        print(f"{metric_label} distance: NaN (insufficient p-distance data)")
+    print(f"{metric_label} distance (p-distance distributions): {d_dist:.6g}")
     print()
 
     print("--- Per-metric distances (dimensionless) ---")
@@ -449,12 +450,9 @@ def main():
 
     # --- Plot, if requested ---
     if args.plot_pdf:
-        if math.isnan(d_dist):
-            print("Skipping PDF plot because distribution distance is NaN.")
-        else:
-            plot_pdistance_distributions(ref_pdists, exp_pdists, d_dist,
-                                         args.dist_metric, args.plot_pdf, args.title)
-            print(f"Distribution plot written to: {args.plot_pdf}")
+        plot_pdistance_distributions(ref_pdists, exp_pdists, d_dist,
+                                     args.dist_metric, args.plot_pdf, args.title)
+        print(f"Distribution plot written to: {args.plot_pdf}")
 
 
 if __name__ == "__main__":

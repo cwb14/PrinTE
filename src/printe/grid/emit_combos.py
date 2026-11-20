@@ -15,9 +15,9 @@ from .grid_utils import build_logspace_values, dir_name_from_combo
 FIELDS = ["ins", "del", "sr", "k", "dirname"]
 
 
-def int_range(start, end, step):
+def int_range(start, end, step, name="*"):
     if step <= 0:
-        raise ValueError("step must be positive")
+        raise ValueError(f"--{name}-step must be positive")
     lo, hi = (start, end) if start <= end else (end, start)
     values = list(range(lo, hi + 1, step))
     if not values:
@@ -26,10 +26,11 @@ def int_range(start, end, step):
 
 
 def build_combos(args):
-    ins = build_logspace_values(args.ins_start, args.ins_end, args.ins_count)
-    dele = build_logspace_values(args.del_start, args.del_end, args.del_count)
-    srs = int_range(args.sr_start, args.sr_end, args.sr_step)
-    ks = int_range(args.k_start, args.k_end, args.k_step)
+    """Every combination of the four parameters' values, each combination once."""
+    ins = build_logspace_values(args.ins_start, args.ins_end, args.ins_count, "ins")
+    dele = build_logspace_values(args.del_start, args.del_end, args.del_count, "del")
+    srs = int_range(args.sr_start, args.sr_end, args.sr_step, "sr")
+    ks = int_range(args.k_start, args.k_end, args.k_step, "k")
     return [
         (i, d, s, k, dir_name_from_combo(i, d, s, k))
         for i in ins
@@ -47,13 +48,15 @@ def build_parser():
     p.add_argument("--ins-end", type=float, required=True,
                    help="Insertion rate at the other end")
     p.add_argument("--ins-count", type=int, default=3,
-                   help="How many log-spaced insertion rates (default: %(default)s)")
+                   help="How many log-spaced insertion rates; 1 when start equals end "
+                        "(default: %(default)s)")
     p.add_argument("--del-start", type=float, required=True,
                    help="Deletion rate at one end of the range")
     p.add_argument("--del-end", type=float, required=True,
                    help="Deletion rate at the other end")
     p.add_argument("--del-count", type=int, default=3,
-                   help="How many log-spaced deletion rates (default: %(default)s)")
+                   help="How many log-spaced deletion rates; 1 when start equals end "
+                        "(default: %(default)s)")
     p.add_argument("--sr-start", type=int, default=90, help="Solo-LTR percent, low end")
     p.add_argument("--sr-end", type=int, default=95, help="Solo-LTR percent, high end")
     p.add_argument("--sr-step", type=int, default=5, help="Solo-LTR percent step")
@@ -65,8 +68,12 @@ def build_parser():
 
 
 def main():
-    args = build_parser().parse_args()
-    combos = build_combos(args)
+    parser = build_parser()
+    args = parser.parse_args()
+    try:
+        combos = build_combos(args)
+    except ValueError as e:
+        parser.error(str(e))
     handle = sys.stdout if args.out == "-" else open(args.out, "w", newline="")
     try:
         writer = csv.writer(handle)

@@ -5,6 +5,7 @@ command and the 'bash PrinTE.sh' invocation in the paper cannot drift apart.
 """
 
 import os
+import shutil
 import site
 import sys
 from pathlib import Path
@@ -52,4 +53,12 @@ def main():
 
         print(f"PrinTE {__version__}")
         return
-    os.execv("/bin/bash", ["bash", str(_pipeline()), *sys.argv[1:]])
+    # PrinTE.sh runs its steps as `python -m printe...`. Put this interpreter's directory
+    # first on PATH so that `python` is the one holding this package, not whichever
+    # Python happens to come first.
+    if sys.executable:
+        here = os.path.dirname(sys.executable)
+        path = os.environ.get("PATH")
+        os.environ["PATH"] = f"{here}{os.pathsep}{path}" if path else here
+    bash = shutil.which("bash") or "/bin/bash"
+    os.execv(bash, ["bash", str(_pipeline()), *sys.argv[1:]])

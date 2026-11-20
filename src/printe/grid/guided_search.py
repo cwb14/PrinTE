@@ -10,29 +10,39 @@ Subcommands:
 
 import argparse
 import csv
+import hashlib
+import io
 import json
 import math
 import pickle
 import random as stdlib_random
 import re
+import secrets
 import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
 from scipy.stats.qmc import LatinHypercube
 from sklearn.ensemble import RandomForestRegressor
 
+from ..estimate_genome_size import read_actual_trajectory
 from .grid_utils import (
+    atomic_write_text,
     build_printe_cmd,
     dir_name_from_combo,
+    final_generation,
     format_sci,
     genome_bp,
+    last_segment,
     read_combo_from_tsv,
+    run_status,
     validate_inputs,
     write_combos_tsv,
     write_local_array_script,
     write_slurm_array_script,
 )
+from .slurm_sbatch import slurm_time_minutes
 
 # ---------------------------------------------------------------------------
 # Regex patterns for parsing directory names and projection log lines
@@ -49,9 +59,19 @@ _PROJ_RE = re.compile(
     r"point=(?P<point>\d+),\s*empirical\s+95%\s+PI=\[(?P<lo>\d+)\.\.(?P<hi>\d+)\]"
 )
 
-_TERM_TOO_LARGE_RE = re.compile(r"Empirical PI lower bound .* exceeds maximum")
-_TERM_TOO_SMALL_RE = re.compile(r"Empirical PI upper bound .* is below minimum")
+# An early stop: the bound line (PrinTE.sh's projection stop) and the "Confidently ..."
+# line that every early stop prints, the hard-breach stop of project_terminal included
+_TERM_TOO_LARGE_RE = re.compile(r"Empirical PI lower bound .* exceeds maximum"
+                                r"|Confidently above target")
+_TERM_TOO_SMALL_RE = re.compile(r"Empirical PI upper bound .* is below minimum"
+                                r"|Confidently below target")
 _TERM_CONTINUING_RE = re.compile(r"Projection within bounds .* Continuing")
+# project_terminal's stop on an observed size past a bound; its Projection line holds a
+# projection clamped to the bounds, not the size the run reached
+_HARD_BREACH_MARK = "(hard breach)"
+
+# The fewest harvested runs the surrogate model is trained on
+MIN_TRAINING_ROWS = 30
 
 # Training data TSV column order
 _TSV_COLUMNS = [
@@ -71,7 +91,8 @@ def lhs_sample(
     """
     Latin Hypercube Sample over the 4D parameter space.
     ins/del are sampled in log10 space (continuous), then formatted via format_sci.
-    sr and k are sampled continuously, then snapped to the nearest valid integer step.
+    sr and k are sampled continuously; the unit interval is cut into one equal share
+    per valid step value, so every value, the two ends included, is drawn equally often.
     """
     sr_values = list(range(sr_start, sr_end + 1, sr_step))
     k_values = list(range(k_start, k_end + 1, k_step))
@@ -92,10 +113,10 @@ def lhs_sample(
         log_del = log_del_lo + row[1] * (log_del_hi - log_del_lo)
         del_val = 10 ** log_del
 
-        sr_idx = int(round(row[2] * (len(sr_values) - 1)))
+        sr_idx = min(int(row[2] * len(sr_values)), len(sr_values) - 1)
         sr_val = sr_values[sr_idx]
 
-        k_idx = int(round(row[3] * (len(k_values) - 1)))
+        k_idx = min(int(row[3] * len(k_values)), len(k_values) - 1)
         k_val = k_values[k_idx]
 
         combos.append((format_sci(ins_val), format_sci(del_val), sr_val, k_val))
@@ -127,17 +148,18 @@ def parse_last_projection(log_path: Path) -> dict | None:
     Parse the last Projection line and its termination direction from a
     pipeline.log file.
 
-    Returns a dict with keys: point, r2, pi_lo, pi_hi, direction
-    or None if the log does not exist or contains no projection lines.
+    Returns a dict with keys: point, r2, pi_lo, pi_hi, direction, hard_breach
+    or None if the log does not exist or contains no projection lines. Only the
+    log after its last '=== Resumed' banner is read, as for the run-status rule.
 
-    Direction is one of: "too_large", "too_small", "continuing".
+    Direction is one of: "too_large", "too_small", "continuing". hard_breach is
+    True when the run stopped on project_terminal's hard breach.
     """
     log_path = Path(log_path)
     if not log_path.exists():
         return None
 
-    text = log_path.read_text()
-    lines = text.splitlines()
+    lines = last_segment(log_path.read_text(errors="replace").splitlines())
 
     # Find the last projection line and its index
     last_proj = None
@@ -170,7 +192,27 @@ def parse_last_projection(log_path: Path) -> dict | None:
         "pi_lo": int(last_proj.group("lo")),
         "pi_hi": int(last_proj.group("hi")),
         "direction": direction,
+        "hard_breach": any(_HARD_BREACH_MARK in line for line in lines[last_proj_idx + 1:]),
     }
+
+
+def _size_when_stopped(run_dir: Path) -> int | None:
+    """
+    Genome size (bp) a run had reached when it stopped: the last row of its
+    genome_size_trajectory.tsv, else its last gen<N>_final.fasta; None without either.
+    """
+    trajectory = run_dir / "genome_size_trajectory.tsv"
+    if trajectory.exists():
+        try:
+            sizes = read_actual_trajectory(trajectory)
+        except ValueError:
+            sizes = {}
+        if sizes:
+            return sizes[max(sizes)]
+    final = final_generation(run_dir)
+    if final is None:
+        return None
+    return genome_bp(run_dir / f"gen{final}_final.fasta")
 
 
 def finished_sizes(tsv_path: Path) -> tuple[dict, float]:
@@ -186,16 +228,18 @@ def finished_sizes(tsv_path: Path) -> tuple[dict, float]:
     return sizes, tsv_path.stat().st_mtime
 
 
-def _final_genome_bp(fasta: Path, known: int | None, known_at: float) -> int:
+def _final_genome_bp(fasta: Path, log: Path, known: int | None, known_at: float) -> int:
     """
     Size in bp of a finished run's final genome. A size from an earlier harvest is
-    reused when the file has not changed since that table was written, so a harvest
-    does not read every finished genome again. A size equal to the file's byte count
-    was recorded as file bytes, not bp, and is measured again.
+    reused when that table was written after the run's pipeline.log last changed (so
+    after the run completed) and the file has not changed since, so a harvest does not
+    read every finished genome again. A size equal to the file's byte count was
+    recorded as file bytes, not bp, and is measured again.
     """
     if known is not None:
         st = fasta.stat()
-        if st.st_mtime <= known_at and known != st.st_size:
+        if (st.st_mtime <= known_at and known != st.st_size
+                and log.exists() and log.stat().st_mtime < known_at):
             return known
     return genome_bp(fasta)
 
@@ -217,7 +261,8 @@ def harvest_results(
     run_dir : Path
         Parent directory containing parameter subdirectories.
     ge : int
-        Total generations (used to find the terminal FASTA file).
+        Total generations: a run that completed (run-status rule, from its
+        pipeline.log) is labeled by its final genome, which must be gen<ge>.
     mngs, mxgs : int
         Min/max genome size bounds for the target range.
     current_round : int
@@ -226,14 +271,15 @@ def harvest_results(
         Final sizes from an earlier harvest and when they were written
         (see finished_sizes); a final genome unchanged since is not read again.
 
-    Returns a list of row dicts (one per parseable simulation).
-    Skips directories with no parseable output.
+    A run that stopped early, or is still running, is labeled from the last
+    projection in its pipeline.log; after a hard breach, by the size it had
+    reached. Returns a list of row dicts (one per labeled simulation), and
+    names each skipped folder with the reason on stderr.
     """
     known_sizes = known_sizes or {}
     run_dir = Path(run_dir)
-    terminal_name = f"gen{ge}_final.fasta"
     rows = []
-    skipped = 0
+    skipped = []
 
     for entry in sorted(run_dir.iterdir()):
         if not entry.is_dir():
@@ -244,12 +290,19 @@ def harvest_results(
             continue
 
         ins, del_, sr, k = params
-        terminal_file = entry / terminal_name
+        log_path = entry / "pipeline.log"
+        status = run_status(log_path)
 
-        if terminal_file.exists():
+        if status == "completed":
+            final = final_generation(entry)
+            if final != ge:
+                skipped.append((entry.name, "finished, but has no gen*_final.fasta"
+                                if final is None else
+                                f"finished at generation {final}, not at --ge {ge}"))
+                continue
             # Completed simulation: label by final genome size in bp
             genome_size = _final_genome_bp(
-                terminal_file, known_sizes.get((ins, del_, sr, k)), known_at)
+                entry / f"gen{ge}_final.fasta", log_path, known_sizes.get(params), known_at)
             if genome_size > mxgs:
                 direction = "too_large"
             elif genome_size < mngs:
@@ -270,39 +323,62 @@ def harvest_results(
                 "pi_hi": "",
                 "weight": 1.0,
             })
-        else:
-            # Not completed: try to parse projection from pipeline.log
-            log_path = entry / "pipeline.log"
-            proj = parse_last_projection(log_path)
-            if proj is None:
-                skipped += 1
+            continue
+
+        # Stopped early, or not finished: label by the last projection in pipeline.log
+        proj = parse_last_projection(log_path)
+        if proj is None:
+            skipped.append((entry.name, "stopped early, but pipeline.log has no projection line"
+                            if status == "stopped_early" else
+                            "not finished (still running, or failed) and no projection in "
+                            "pipeline.log yet"))
+            continue
+        if status == "stopped_early" and proj["direction"] == "continuing":
+            skipped.append((entry.name, "stopped early, but pipeline.log does not say whether "
+                            "it was too large or too small"))
+            continue
+        row = {
+            "round": current_round,
+            "ins": ins,
+            "del": del_,
+            "sr": sr,
+            "k": k,
+            "genome_size": proj["point"],
+            "source": "projected",
+            "direction": proj["direction"],
+            "r2": proj["r2"],
+            "pi_lo": proj["pi_lo"],
+            "pi_hi": proj["pi_hi"],
+            # Clamp to [0, 1]: negative R² means the trajectory regression
+            # was worse than predicting the mean, so the projected size is
+            # not informative — give it zero weight rather than a negative
+            # one (sklearn's tree split-finder breaks on negative weights).
+            "weight": max(0.0, proj["r2"]),
+        }
+        if proj["hard_breach"]:
+            # The size the run reached, observed: no fit quality or interval, full weight
+            size = _size_when_stopped(entry)
+            if size is None:
+                skipped.append((entry.name, "stopped on a hard breach, but neither "
+                                "genome_size_trajectory.tsv nor a gen*_final.fasta gives the "
+                                "size it reached"))
                 continue
+            row.update(genome_size=size, r2="", pi_lo="", pi_hi="", weight=1.0)
+        rows.append(row)
 
-            rows.append({
-                "round": current_round,
-                "ins": ins,
-                "del": del_,
-                "sr": sr,
-                "k": k,
-                "genome_size": proj["point"],
-                "source": "projected",
-                "direction": proj["direction"],
-                "r2": proj["r2"],
-                "pi_lo": proj["pi_lo"],
-                "pi_hi": proj["pi_hi"],
-                # Clamp to [0, 1]: negative R² means the trajectory regression
-                # was worse than predicting the mean, so the projected size is
-                # not informative — give it zero weight rather than a negative
-                # one (sklearn's tree split-finder breaks on negative weights).
-                "weight": max(0.0, proj["r2"]),
-            })
-
-    if skipped:
-        import sys
-        print(f"harvest: skipped {skipped} dir(s) with no parseable output",
-              file=sys.stderr)
-
+    _report_skipped(skipped)
     return rows
+
+
+def _report_skipped(skipped, shown=5):
+    """Say on stderr which folders harvest skipped and why, one line per reason."""
+    by_reason = {}
+    for name, why in skipped:
+        by_reason.setdefault(why, []).append(name)
+    for why, names in by_reason.items():
+        more = f" and {len(names) - shown} more" if len(names) > shown else ""
+        print(f"harvest: skipped {len(names)} folder(s), {why}: "
+              f"{', '.join(names[:shown])}{more}", file=sys.stderr)
 
 
 def write_training_data(
@@ -314,7 +390,9 @@ def write_training_data(
     Write (or append) training data rows to a TSV file.
 
     When appending, deduplicates by (ins, del, sr, k) key, keeping the
-    newer row (from the incoming rows list) over existing data.
+    newer row (from the incoming rows list) over existing data, except that
+    a run keeps the round it was first harvested in. The table is replaced
+    in one step (temporary file + rename).
     """
     path = Path(path)
 
@@ -330,15 +408,18 @@ def write_training_data(
         seen[key] = row
     for row in rows:
         key = (str(row["ins"]), str(row["del"]), str(row["sr"]), str(row["k"]))
+        if key in seen:
+            row = {**row, "round": seen[key]["round"]}
         seen[key] = row
 
     merged = list(seen.values())
 
-    with open(path, "w", newline="") as fh:
-        writer = csv.DictWriter(fh, fieldnames=_TSV_COLUMNS, delimiter="\t")
-        writer.writeheader()
-        for row in merged:
-            writer.writerow({col: row.get(col, "") for col in _TSV_COLUMNS})
+    buf = io.StringIO()
+    writer = csv.DictWriter(buf, fieldnames=_TSV_COLUMNS, delimiter="\t")
+    writer.writeheader()
+    for row in merged:
+        writer.writerow({col: row.get(col, "") for col in _TSV_COLUMNS})
+    atomic_write_text(path, buf.getvalue())
 
 
 def read_training_data(path: Path) -> list[dict]:
@@ -386,20 +467,21 @@ def read_training_data(path: Path) -> list[dict]:
 
 def train_surrogate(
     rows: list[dict],
+    n_jobs: int = 1,
 ) -> tuple[RandomForestRegressor, float]:
     """
-    Train a Random Forest surrogate on training data rows.
+    Train a Random Forest surrogate on training data rows, on n_jobs threads.
 
     Features: [log10(ins), log10(del), sr, k]
     Target:   log10(genome_size)
 
     Returns (fitted_model, oob_r2_score).
-    Raises ValueError if fewer than 30 rows are provided.
+    Raises ValueError if fewer than MIN_TRAINING_ROWS rows are provided.
     """
     n = len(rows)
-    if n < 30:
+    if n < MIN_TRAINING_ROWS:
         raise ValueError(
-            f"Need at least 30 training observations, got {n}"
+            f"Need at least {MIN_TRAINING_ROWS} training observations, got {n}"
         )
 
     X = np.array([
@@ -416,7 +498,7 @@ def train_surrogate(
         n_estimators=200,
         oob_score=True,
         random_state=0,
-        n_jobs=-1,
+        n_jobs=n_jobs,
     )
     model.fit(X, y, sample_weight=weights)
 
@@ -461,6 +543,13 @@ def score_candidates(
         results.append((combo, score, pred, unc))
 
     return results
+
+
+def round_seed(seed: int, round_num: int) -> int:
+    """Seed of one round's candidate draw, derived from the search's seed and the round
+    number, so the same state and round always draw the same candidates."""
+    digest = hashlib.blake2b(f"{seed}\x1fnext\x1f{round_num}".encode(), digest_size=8).digest()
+    return int.from_bytes(digest, "little")
 
 
 def select_candidates(
@@ -558,6 +647,7 @@ def create_search_state(
     slurm_args: dict,
     param_ranges: dict | None = None,
     stop_margin: float = 0.0,
+    seed: int | None = None,
 ) -> None:
     """
     Initialise a search_state.json file for a new guided search run.
@@ -579,6 +669,9 @@ def create_search_state(
     stop_margin : float
         Fraction by which the early-stop band passed to PrinTE is widened on
         each side of [mngs, mxgs]. Hits are still judged on [mngs, mxgs].
+    seed : int, optional
+        The search's seed: round 0's Latin hypercube, and the seed every later
+        round's candidate draw derives from (see round_seed).
     """
     state = {
         "round": 0,
@@ -588,8 +681,8 @@ def create_search_state(
         "target_midpoint": (mngs + mxgs) // 2,
         "stop_margin": stop_margin,
         "alpha": alpha,
+        "seed": seed,
         "total_sims_launched": 0,
-        "total_completions": 0,
         "printe_args": printe_args,
         "slurm_args": slurm_args,
         "rounds": [],
@@ -597,8 +690,7 @@ def create_search_state(
     if param_ranges is not None:
         state.update(param_ranges)
 
-    path = Path(path)
-    path.write_text(json.dumps(state, indent=2))
+    atomic_write_text(path, json.dumps(state, indent=2))
 
 
 def load_search_state(path) -> dict:
@@ -613,8 +705,9 @@ def update_search_state(
     samples: int,
     round_type: str,
     explore_frac: float | None,
-    completions: int,
     alpha_decay: float = 0.7,
+    seed: int | None = None,
+    combos: str | None = None,
 ) -> None:
     """
     Record one round's results and advance the search state.
@@ -634,25 +727,27 @@ def update_search_state(
         Label for the round (e.g. "exploration", "guided").
     explore_frac : float or None
         Fraction of candidates chosen randomly (None for pure exploration rounds).
-    completions : int
-        Number of simulations that completed this round.
     alpha_decay : float
         Multiplicative decay factor applied to alpha each round (default 0.7).
+    seed, combos : optional
+        The seed this round was drawn with, and the combos file its array reads.
     """
     state = load_search_state(path)
 
     round_info: dict = {"round": round_num, "samples": samples, "type": round_type}
     if explore_frac is not None:
         round_info["explore_frac"] = explore_frac
+    if seed is not None:
+        round_info["seed"] = seed
+    if combos is not None:
+        round_info["combos"] = combos
 
     state["rounds"].append(round_info)
     state["round"] = round_num + 1
     state["total_sims_launched"] += samples
-    state["total_completions"] += completions
     state["alpha"] *= alpha_decay
 
-    path = Path(path)
-    path.write_text(json.dumps(state, indent=2))
+    atomic_write_text(path, json.dumps(state, indent=2))
 
 
 # ---------------------------------------------------------------------------
@@ -772,7 +867,10 @@ def parse_args():
     # init
     init_p = sub.add_parser("init", help="Round 0: LHS exploration")
     init_p.add_argument("--samples", "-n", type=int, default=200)
-    init_p.add_argument("--seed", type=int, default=None)
+    init_p.add_argument("--seed", type=int, default=None,
+                        help="Seed of the search: round 0's Latin hypercube, and every later "
+                             "round's draw. Default: drawn at random. Saved in "
+                             "search_state.json either way, so the search can be repeated.")
     init_p.add_argument("--alpha", type=float, default=0.5)
     add_param_range_args(init_p)
     add_printe_args(init_p)
@@ -792,7 +890,10 @@ def parse_args():
     next_p.add_argument("--alpha", type=float, default=None)
     next_p.add_argument("--alpha-decay", type=float, default=0.7)
     next_p.add_argument("--candidate-pool", type=int, default=10000)
-    next_p.add_argument("--seed", type=int, default=None)
+    next_p.add_argument("--seed", type=int, default=None,
+                        help="Seed this round's candidate draw derives from, with the round "
+                             "number. Default: the seed saved by init (0 when none was "
+                             "saved).")
 
     return p.parse_args()
 
@@ -811,6 +912,26 @@ def parse_run_one_args():
 # ---------------------------------------------------------------------------
 # CLI: subcommand handlers
 # ---------------------------------------------------------------------------
+
+def _write_round_combos(slurm_dir: Path, round_num: int, combos) -> Path:
+    """
+    Write a round's combos to slurm_dir/combos_round_<N>.tsv, the file its array tasks
+    read, so a later round never rewrites a file that pending tasks still read. combos.tsv
+    beside it is a copy of the latest round's, for people and run_loop to read.
+    """
+    combos_tsv = slurm_dir / f"combos_round_{round_num}.tsv"
+    write_combos_tsv(combos_tsv, combos)
+    write_combos_tsv(slurm_dir / "combos.tsv", combos)
+    return combos_tsv
+
+
+def _validated(args, command: str) -> None:
+    """validate_inputs, reporting a bad input in one line."""
+    try:
+        validate_inputs(args)
+    except (FileNotFoundError, ValueError) as e:
+        raise SystemExit(f"printe-grid {command}: error: {e}") from None
+
 
 def _write_launch_script(scheduler, *, slurm_dir, args, combos_tsv, n_tasks, runner_script):
     """
@@ -845,9 +966,36 @@ def _write_launch_script(scheduler, *, slurm_dir, args, combos_tsv, n_tasks, run
     raise SystemExit(f"Unknown --scheduler value: {scheduler!r}")
 
 
+def _chunk_submitter(scheduler, submit_path) -> Path | None:
+    """The round's submit_chunks.sh, when its SLURM array goes in chunks."""
+    chunks = Path(submit_path).parent / "submit_chunks.sh"
+    return chunks if scheduler == "slurm" and chunks.exists() else None
+
+
+def _submit_hint(scheduler, submit_path) -> str:
+    """The command that submits or runs the round just written."""
+    chunks = _chunk_submitter(scheduler, submit_path)
+    if chunks:
+        return f"nohup bash {chunks} > {chunks.parent / 'submit_chunks.log'} 2>&1 &"
+    if scheduler == "slurm":
+        return f"sbatch {submit_path}"
+    return f"nohup bash {submit_path} > submit.log 2>&1 &"
+
+
 def _auto_submit(scheduler, submit_path):
     """Auto-launch the just-written script. Called when --slurm-submit is set."""
-    if scheduler == "slurm":
+    chunks = _chunk_submitter(scheduler, submit_path)
+    if chunks:
+        # every chunk, each submitted once the one before has left the queue when
+        # MaxSubmitJobs binds: that can take hours, so it runs in the background
+        chunk_log = chunks.parent / "submit_chunks.log"
+        with open(chunk_log, "ab") as logf:
+            proc = subprocess.Popen(["nohup", "bash", str(chunks)], stdin=subprocess.DEVNULL,
+                                    stdout=logf, stderr=subprocess.STDOUT,
+                                    start_new_session=True)
+        print(f"[SUBMIT] The array goes in chunks: running {chunks} in the background, "
+              f"PID {proc.pid} (log: {chunk_log}; stop it with: kill {proc.pid})")
+    elif scheduler == "slurm":
         print("[SUBMIT] Running sbatch...")
         res = subprocess.run(["sbatch", str(submit_path)],
                              check=False, capture_output=True, text=True)
@@ -868,7 +1016,11 @@ def _auto_submit(scheduler, submit_path):
 
 def cmd_init(args):
     """Round 0: LHS exploration."""
-    validate_inputs(args)
+    if Path("search_state.json").exists():
+        raise SystemExit("printe-grid init: error: search_state.json already exists here; run "
+                         "init in a new folder or remove that file to start a new search")
+    _validated(args, "init")
+    seed = args.seed if args.seed is not None else secrets.randbelow(2**31 - 1) + 1
 
     combos = lhs_sample(
         n=args.samples,
@@ -876,7 +1028,7 @@ def cmd_init(args):
         del_start=args.del_start, del_end=args.del_end,
         sr_start=args.sr_start, sr_end=args.sr_end, sr_step=args.sr_step,
         k_start=args.k_start, k_end=args.k_end, k_step=args.k_step,
-        seed=args.seed,
+        seed=seed,
     )
 
     # Filter existing directories
@@ -893,9 +1045,8 @@ def cmd_init(args):
 
     slurm_dir = Path(args.slurm_dir)
     Path(args.slurm_outdir).mkdir(parents=True, exist_ok=True)
-    combos_tsv = slurm_dir / "combos.tsv"
+    combos_tsv = _write_round_combos(slurm_dir, 0, combos)
 
-    write_combos_tsv(combos_tsv, combos)
     submit_path, per_threads = _write_launch_script(
         scheduler=args.scheduler, slurm_dir=slurm_dir, args=args,
         combos_tsv=combos_tsv, n_tasks=len(combos),
@@ -923,12 +1074,14 @@ def cmd_init(args):
     create_search_state(state_path, ge=args.ge, mngs=args.mngs, mxgs=args.mxgs,
                         alpha=args.alpha, printe_args=printe_args,
                         slurm_args=slurm_args_dict, param_ranges=param_ranges,
-                        stop_margin=args.stop_margin)
+                        stop_margin=args.stop_margin, seed=seed)
     update_search_state(state_path, round_num=0, samples=len(combos),
-                        round_type="exploration", explore_frac=None, completions=0,
-                        alpha_decay=1.0)  # no decay on init
+                        round_type="exploration", explore_frac=None,
+                        alpha_decay=1.0,  # no decay on init
+                        seed=seed, combos=str(combos_tsv))
 
-    print(f"Wrote combos:  {combos_tsv}")
+    print(f"Seed:          {seed}")
+    print(f"Wrote combos:  {combos_tsv} (and {slurm_dir / 'combos.tsv'})")
     if args.scheduler == "slurm":
         print(f"Wrote sbatch:  {submit_path}")
     else:
@@ -937,9 +1090,9 @@ def cmd_init(args):
     print(f"Wrote state:   {state_path}")
     print(f"Array size:    {len(combos)} tasks")
     if args.scheduler == "slurm":
-        print(f"\nTo submit:  sbatch {submit_path}")
+        print(f"\nTo submit:  {_submit_hint(args.scheduler, submit_path)}")
     else:
-        print(f"\nTo run:  nohup bash {submit_path} > submit.log 2>&1 &")
+        print(f"\nTo run:  {_submit_hint(args.scheduler, submit_path)}")
 
     if args.slurm_submit:
         _auto_submit(args.scheduler, submit_path)
@@ -954,6 +1107,7 @@ def cmd_harvest(args):
     mngs = args.mngs
     mxgs = args.mxgs
     current_round = 0
+    state = None
 
     if state_path.exists():
         state = load_search_state(state_path)
@@ -974,6 +1128,8 @@ def cmd_harvest(args):
 
     tsv_path = Path("training_data.tsv")
     known_sizes, known_at = finished_sizes(tsv_path)
+    if state is not None and ge != state["ge"]:
+        known_sizes, known_at = {}, 0.0  # the table's sizes belong to the search's own --ge
     rows = harvest_results(run_dir, ge, mngs, mxgs, current_round, known_sizes, known_at)
 
     completed = sum(1 for r in rows if r["source"] == "completed")
@@ -990,12 +1146,13 @@ def cmd_harvest(args):
     print(f"  Total training data: {len(all_rows)} rows")
     print(f"  Written to: {tsv_path}")
 
-    directions = {r["direction"] for r in all_rows}
-    if len(directions) == 1 and "hit" not in directions:
-        d = directions.pop()
-        print(f"\nWARNING: All {len(all_rows)} observations are {d}. The viable region may be "
-              f"outside your parameter bounds. Consider shifting --ins-start/--ins-end "
-              f"or --del-start/--del-end.")
+    # Runs still going ("continuing") say nothing yet about where the viable region lies
+    outcomes = [r["direction"] for r in all_rows
+                if r["direction"] in ("too_large", "too_small", "hit")]
+    if outcomes and len(set(outcomes)) == 1 and outcomes[0] != "hit":
+        print(f"\nWARNING: All {len(outcomes)} runs with an outcome are {outcomes[0]}. The "
+              f"viable region may be outside your parameter bounds. Consider shifting "
+              f"--ins-start/--ins-end or --del-start/--del-end.")
 
 
 def _launch_namespace(state: dict) -> argparse.Namespace:
@@ -1017,18 +1174,33 @@ def cmd_next(args):
 
     state = load_search_state(state_path)
     rows = read_training_data(tsv_path)
+    if len(rows) < MIN_TRAINING_ROWS:
+        raise SystemExit(f"printe-grid next: error: {tsv_path} holds {len(rows)} harvested runs; "
+                         f"the surrogate model needs at least {MIN_TRAINING_ROWS}. Run printe-grid "
+                         "harvest again once more runs have finished.")
+    sa = state.get("slurm_args", {})
+    scheduler = sa.get("scheduler", "slurm")  # state files predating --scheduler default to slurm
+    if scheduler == "slurm":
+        try:
+            slurm_time_minutes(sa.get("slurm_time") or "24:00:00")
+        except ValueError as e:
+            raise SystemExit(f"printe-grid next: error: {state_path}: {e}") from None
 
     alpha = args.alpha if args.alpha is not None else state["alpha"]
     target_midpoint = state["target_midpoint"]
 
     print(f"Training surrogate on {len(rows)} observations...")
-    model, oob_r2 = train_surrogate(rows)
+    # the search's --threads is its thread budget, here as for the simulations
+    threads = int(state.get("printe_args", {}).get("threads") or 1)
+    model, oob_r2 = train_surrogate(rows, n_jobs=threads)
     importances = model.feature_importances_
 
     if oob_r2 < 0.3:
         print(f"\nWARNING: Model OOB R2 = {oob_r2:.3f} (low). Consider increasing --explore-frac.")
 
     existing_keys = {(r["ins"], r["del"], r["sr"], r["k"]) for r in rows}
+    round_num = state["round"]
+    seed = args.seed if args.seed is not None else (state.get("seed") or 0)
 
     selected = select_candidates(
         model=model, target_midpoint=target_midpoint, alpha=alpha,
@@ -1041,7 +1213,7 @@ def cmd_next(args):
         sr_step=state.get("sr_step", 5),
         k_start=state.get("k_start", 0), k_end=state.get("k_end", 10),
         k_step=state.get("k_step", 1),
-        seed=args.seed,
+        seed=round_seed(seed, round_num),
     )
 
     if not selected:
@@ -1061,15 +1233,11 @@ def cmd_next(args):
     print(f"  Alpha: {alpha:.3f}")
     print(f"  Candidates selected: {n_guided} guided + {n_explore} random = {len(selected)}")
 
-    sa = state.get("slurm_args", {})
     pa = state.get("printe_args", {})
-    scheduler = sa.get("scheduler", "slurm")  # state files predating --scheduler default to slurm
 
     slurm_dir = Path(sa.get("slurm_dir", "slurm_grid"))
     Path(sa.get("slurm_outdir", "slurm_logs")).mkdir(parents=True, exist_ok=True)
-    combos_tsv = slurm_dir / "combos.tsv"
-
-    write_combos_tsv(combos_tsv, selected)
+    combos_tsv = _write_round_combos(slurm_dir, round_num, selected)
 
     slurm_ns = _launch_namespace(state)
     submit_path, per_threads = _write_launch_script(
@@ -1079,16 +1247,15 @@ def cmd_next(args):
     )
 
     # Save model
-    round_num = state["round"]
     model_path = Path(f"model_round_{round_num}.pkl")
     with model_path.open("wb") as f:
         pickle.dump(model, f)
 
     update_search_state(state_path, round_num=round_num, samples=len(selected),
                         round_type="guided", explore_frac=args.explore_frac,
-                        completions=0, alpha_decay=args.alpha_decay)
+                        alpha_decay=args.alpha_decay, seed=seed, combos=str(combos_tsv))
 
-    print(f"\n  Wrote combos: {combos_tsv}")
+    print(f"\n  Wrote combos: {combos_tsv} (and {slurm_dir / 'combos.tsv'})")
     if scheduler == "slurm":
         print(f"  Wrote sbatch: {submit_path}")
     else:
@@ -1097,9 +1264,9 @@ def cmd_next(args):
               f"({pa.get('threads')} total / {len(selected)} tasks)")
     print(f"  Saved model:  {model_path}")
     if scheduler == "slurm":
-        print(f"\n  To submit:  sbatch {submit_path}")
+        print(f"\n  To submit:  {_submit_hint(scheduler, submit_path)}")
     else:
-        print(f"\n  To run:  nohup bash {submit_path} > submit.log 2>&1 &")
+        print(f"\n  To run:  {_submit_hint(scheduler, submit_path)}")
 
 
 # ---------------------------------------------------------------------------
@@ -1108,7 +1275,7 @@ def cmd_next(args):
 
 def run_one_combo(args):
     """Internal: run a single combo from a SLURM array task."""
-    validate_inputs(args)
+    _validated(args, "--run-one")
     combo = read_combo_from_tsv(Path(args.combo_file), args.combo_index)
     ir, dr, sr, lb = combo
     dname = dir_name_from_combo(ir, dr, sr, lb)
@@ -1131,7 +1298,6 @@ def run_one_combo(args):
 
 def main():
     """Entry point: dispatch to subcommand or --run-one mode."""
-    import sys
     if "--run-one" in sys.argv:
         args = parse_run_one_args()
         run_one_combo(args)
@@ -1146,7 +1312,7 @@ def main():
     elif args.command == "next":
         cmd_next(args)
     else:
-        raise SystemExit("Usage: guided_search.py {init|harvest|next}. Use --help for details.")
+        raise SystemExit("Usage: printe-grid {init|harvest|next}. Use --help for details.")
 
 
 if __name__ == "__main__":

@@ -1,4 +1,3 @@
-# Once the paper is out: add its DOI, volume, and page numbers under preferred-citation.
 # Zenodo builds the archive record from the fields above preferred-citation and ignores it.
 cff-version: 1.2.0
 message: If you use PrinTE in your research, please cite the PrinTE paper and the software version you used.
@@ -33,7 +32,6 @@ authors:
 repository-code: https://github.com/cwb14/PrinTE
 license: GPL-3.0-or-later
 version: 1.0.4
-date-released: 2026-11-18
 keywords:
   - transposable elements
   - genome evolution
@@ -41,7 +39,7 @@ keywords:
   - LTR retrotransposon
 preferred-citation:
   type: article
-  title: "PrinTE: A Forward Simulation Framework for Studying the Role of Transposable Elements in Genome Expansion and Contraction"
+  title: "PrinTE: a forward simulation framework for studying the role of transposable elements in genome expansion and contraction"
   authors:
     - family-names: Benson
       given-names: Christopher W.
@@ -59,4 +57,7 @@ preferred-citation:
       given-names: Shujun
       orcid: "https://orcid.org/0000-0001-5938-7180"
   journal: Nature Communications
+  volume: 17
+  start: 11126
   year: 2026
+  doi: 10.1038/s41467-026-78884-0

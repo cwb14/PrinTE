@@ -55,6 +55,10 @@ def test_genome_bp_ignores_stale_fai(tmp_path):
     assert genome_bp(fa) == 220
 
 
+def _finished(d):
+    (d / "pipeline.log").write_text("Pipeline started at Tue\nPipeline completed at Tue\n")
+
+
 def test_harvest_labels_out_of_band_finished_run(tmp_path):
     for name, n in [
         ("insertion_rates_1e-9_deletion_rates_1e-9_solo_ratio_50_length_bias_1", 1000),
@@ -63,6 +67,7 @@ def test_harvest_labels_out_of_band_finished_run(tmp_path):
         d = tmp_path / name
         d.mkdir()
         _write_fasta(d / "gen100_final.fasta", [n])
+        _finished(d)
     rows = harvest_results(tmp_path, ge=100, mngs=900, mxgs=1100, current_round=0)
     assert {r["direction"] for r in rows} == {"hit", "too_large"}
     assert {r["genome_size"] for r in rows} == {1000, 2000}
@@ -73,6 +78,7 @@ def test_harvest_labels_too_small_finished_run(tmp_path):
     d = tmp_path / "insertion_rates_1e-9_deletion_rates_1e-9_solo_ratio_50_length_bias_1"
     d.mkdir()
     _write_fasta(d / "gen100_final.fasta", [500])
+    _finished(d)
     rows = harvest_results(tmp_path, ge=100, mngs=900, mxgs=1100, current_round=0)
     assert [r["direction"] for r in rows] == ["too_small"]
 
@@ -98,6 +104,7 @@ def test_harvest_summary_counts_hits_by_band(tmp_path, monkeypatch, capsys):
         d = runs / name
         d.mkdir()
         _write_fasta(d / "gen100_final.fasta", [n])
+        _finished(d)
     work = tmp_path / "work"
     work.mkdir()
     monkeypatch.chdir(work)

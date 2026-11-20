@@ -4,7 +4,7 @@
 set -euo pipefail
 source "$(dirname "$0")/../config.sh"
 outputs=(ltr/ages.png)
-for tip in "${SPECIES[@]}"; do outputs+=(ltr/${tip}_depth0_clean_ltr.tsv ltr/${tip}_depth0_clean_ltr.fa); done
+for tip in "${SPECIES[@]}"; do outputs+=("ltr/${tip}_depth0_clean_ltr.tsv" "ltr/${tip}_depth0_clean_ltr.fa"); done
 start_step 03 "find LTR-RTs in each genome" "${outputs[@]}"
 mkdir -p ltr && cd ltr
 
@@ -35,6 +35,6 @@ for tip in "${SPECIES[@]}"; do
 done >> ltr_summary.tsv
 cat ltr_summary.tsv
 
-tables=(); for tip in "${SPECIES[@]}"; do tables+=(${tip}_depth0_clean_ltr.tsv); done
+tables=(); for tip in "${SPECIES[@]}"; do tables+=("${tip}_depth0_clean_ltr.tsv"); done
 $PRINTE python "$EXAMPLE_DIR/plots.py" ages --ltr-tables "${tables[@]}" --target $TARGET -o ages.png
 end_step

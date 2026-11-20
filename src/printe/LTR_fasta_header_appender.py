@@ -20,7 +20,8 @@ def main():
     )
     args = parser.parse_args()
 
-    # Read domains data into a dictionary using original headers as keys
+    # Read domains data into a dictionary keyed by qseqid, the sequence id (the header's
+    # first word) that seq_divergence reports
     domains_data = {}
     with open(args.domains) as domains_file:
         header = domains_file.readline().strip().split('\t')
@@ -43,13 +44,13 @@ def main():
 
     # Process each FASTA record to correct headers and ensure unique names
     corrected_records = []
-    original_headers = []
+    original_ids = []
     class_parts = []  # track class_part for each record
     name_counts = {}
 
     for record in SeqIO.parse(args.fasta, 'fasta'):
         original_header = record.description
-        original_headers.append(original_header)
+        original_ids.append(record.id)  # the header's first word
 
         # Split the header into name, class, and superfamily parts
         parts = original_header.split('#', 1)
@@ -86,18 +87,18 @@ def main():
 
     # Prepare final records list based on the -exclude_no_hits flag
     final_records = []
-    for original_header, record, class_part in zip(original_headers, corrected_records, class_parts):
+    for original_id, record, class_part in zip(original_ids, corrected_records, class_parts):
 
         # Only exclude if:
         #   - -exclude_no_hits is set
         #   - this is an LTR element
-        #   - and the original header has no domain hit
-        if args.exclude_no_hits and class_part == 'LTR' and original_header not in domains_data:
+        #   - and the original sequence id has no domain hit
+        if args.exclude_no_hits and class_part == 'LTR' and original_id not in domains_data:
             continue
 
         # Append LTR information if available (for any class where there *is* a hit)
-        if original_header in domains_data:
-            data = domains_data[original_header]
+        if original_id in domains_data:
+            data = domains_data[original_id]
             if args.div_type == 'none':
                 new_desc = f"{record.description}~LTRlen:{data['tot_len']}"
             else:

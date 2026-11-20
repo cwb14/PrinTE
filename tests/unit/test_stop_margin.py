@@ -87,6 +87,10 @@ def _fasta(path, n):
     path.write_text(">c\n" + "A" * n + "\n")
 
 
+def _finished(d):
+    (d / "pipeline.log").write_text("Pipeline started at Tue\nPipeline completed at Tue\n")
+
+
 def test_harvest_band_unchanged_by_margin(tmp_path):
     for name, n in [
         ("insertion_rates_1e-9_deletion_rates_1e-9_solo_ratio_50_length_bias_1", 1000),
@@ -95,6 +99,7 @@ def test_harvest_band_unchanged_by_margin(tmp_path):
         d = tmp_path / name
         d.mkdir()
         _fasta(d / "gen100_final.fasta", n)
+        _finished(d)
     rows = harvest_results(tmp_path, ge=100, mngs=900, mxgs=1100, current_round=0)
     by_size = {r["genome_size"]: r["direction"] for r in rows}
     assert by_size == {1000: "hit", 1150: "too_large"}
@@ -124,6 +129,7 @@ def _run(name, n, tmp_path):
     d = tmp_path / name
     d.mkdir()
     _fasta(d / "gen100_final.fasta", n)
+    _finished(d)
     return d / "gen100_final.fasta"
 
 
@@ -143,7 +149,7 @@ def test_harvest_reuses_sizes_of_unchanged_finished_runs(tmp_path, monkeypatch):
         json.dumps({"round": 1, "ge": 100, "mngs": 900, "mxgs": 1100}))
     a = _run("insertion_rates_1e-9_deletion_rates_1e-9_solo_ratio_50_length_bias_1", 1000, tmp_path)
     _run("insertion_rates_2e-9_deletion_rates_1e-9_solo_ratio_50_length_bias_1", 1150, tmp_path)
-    for f in tmp_path.glob("insertion_rates_*/gen100_final.fasta"):
+    for f in tmp_path.glob("insertion_rates_*/*"):
         os.utime(f, (1000, 1000))                  # finished long before any harvest
     assert _harvest(tmp_path) == {"1e-9": (1000, "hit"), "2e-9": (1150, "too_large")}
 

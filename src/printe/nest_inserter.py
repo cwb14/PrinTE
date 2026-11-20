@@ -1,76 +1,127 @@
 #!/usr/bin/env python3
-"""
-Insert TEs into a genome that already contains genes and TEs.
+"""Insert TEs into a genome that already contains genes and TEs (one PrinTE step).
 
-Example usage:
-  python -m printe.nest_inserter \
-      --genome genome.fasta \
-      --TE new_TEs.fasta \
-      --rate 1e-8 \
-      --generations 10 \
-      --bed existing_features.bed \
-      --output my_output \
-      --seed 42 \
-      --fix_in 1e-6 \
-      -b 1e-2 \
-      -bf burn_in.txt \
-      --TE_ratio TE_ratio.txt \
-      --disable_genes
+One step:
+  1. Count. Rate mode: lambda = --rate x intact TEs of copy-and-paste families x
+     --generations (intact as printe.te_classify defines it); fixed mode (--fix_in):
+     lambda = --fix_in x genome size x --generations. The count is Poisson(lambda).
+  2. Families and donors. Rate mode: families in proportion to the intact TEs of each
+     family in the genome (its current composition); fixed mode: the --TE_ratio weights of
+     the copy-and-paste families that have a member in --TE. The donor is a record of --TE
+     drawn uniformly within the family: --TE holds one record per intact copy (names may
+     repeat), so an element with more copies is drawn more often and the new copy inherits
+     the drawn copy's own sequence. A family with no record falls back to the
+     copy-and-paste records of --TE, and with none of those the event is dropped and counted
+     as unplaced.
+     Births (rate mode): Poisson(--birth_rate x N0 x --generations) more, N0 from
+     --birth_count (or the first line of a -bf file), families from the --TE_ratio
+     weights, donors drawn the same way from the records of --birth_lib.
+     Cut-and-paste debt (--debt_in, else ./cutpaste_debt.tsv when present): each element
+     an earlier step excised is re-inserted --cutpaste_reinsertion times on average, from
+     its own family; debt no member of the family can pay is logged and dropped.
+  3. Chromosomes. Each event goes to a chromosome in proportion to its insertion weight:
+     the number of insertion points, those within --euch_het_buffer bp of a gene counting
+     --euch_het_bias times (rate mode), those strictly inside a gene not at all
+     (--disable_genes, fixed mode).
+  4. Placement, chromosome by chromosome in event order: a point drawn from the same
+     weights in the coordinates of the moment (the gene windows move and split as
+     insertions shift and cut the genes), the family's TSD duplicated after the TE, a random
+     strand. A TE landing strictly inside a feature splits it: both pieces are named
+     <feature>;CUT_BY:<header> and keep its TSD and strand; the TE is named
+     <header>;NESTED_IN:<feature>.
+
+Element IDs (BED column 7, e<G>.<K>, te_classify): every input row keeps its ID, and both
+pieces of a feature split by an insertion keep it. Every TE inserted in the step (a
+transposition, a birth or a debt repayment) gets e<g>.<k>: g = --generation (the step's end
+generation, >= 1; generation 0 is the genome before the first step), k = its insertion order
+on its chromosome, from 0 with no gap. An input BED that already holds an element of
+generation g is refused. A BED without element IDs (six columns, or a bare new_TE column from
+an earlier PrinTE) gets them from te_classify, as TE_exciser does; bare new_TE flags are
+dropped with a warning (the driver's legacy mutation pass consumes them first).
+
+Random streams (printe.rng, from --seed): insert.count, insert.family (families and
+donors), insert.births, insert.debt, insert.assign (event order and chromosomes) and one
+insert.place stream per chromosome. The births' count is drawn on insert.births and their
+families and donors on insert.births with the key 'family'. Chromosomes are drawn over in
+sorted name order.
+Output: FASTA in input order (one line per sequence); BED sorted by chromosome and start
+(0-based, half-open) with exactly 7 columns, the 7th the element ID; per-insertion log lines
+in sorted chromosome order, ending in " (born)" for born TEs. The same --seed gives the same
+output for any -m and any FASTA record order.
+
+Example:
+  python -m printe.nest_inserter --genome genome.fasta --TE lib.fa --bed genome.bed \\
+      --output gen100_nest --rate 1e-8 --generations 100 --generation 100 --seed 42 \\
+      --TE_ratio ratios.tsv \\
+      -b 1e-8 --birth_count 2000 --birth_lib lib_clean.fa --debt_in gen0_cutpaste_debt.tsv
 """
 
 import argparse
-import bisect
 import multiprocessing
 import os
-import random
 import re
 import sys
-
-import numpy as np  # New import for Poisson simulation
+from collections import Counter
 
 from . import cutpaste_common as _cc
+from . import rng as _rng
+from . import te_classify as tc
 
-# Resolved relative to the working directory: the exciser writes this file and
-# the next generation's inserter consumes it. PrinTE.sh always invokes both
-# from the run directory, so the relative path is the cross-step contract.
-_DEBT_FILE = "cutpaste_debt.tsv"
+# Read when --debt_in is not given (standalone use); never deleted.
+DEFAULT_DEBT = "cutpaste_debt.tsv"
 
-# Read-only TE library shared with worker processes via fork copy-on-write.
-# Set in main() before the Pool is created; workers READ these (never mutate),
-# so on Linux (fork) no private per-worker copy is pickled/made.
-_TE_BY_CATEGORY = None
-_TE_ALL_LIST = None
 
-# Pre-computed translation table for reverse complement (C-speed)
-_RC_TABLE = bytes.maketrans(b'ACGTacgtNn', b'TGCAtgcaNn')
-
-def parse_args():
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(
-        description="Randomly insert TE sequences into a genome, possibly nesting inside existing TEs. Output updated BED and FASTA."
-    )
+        allow_abbrev=False,
+        description="Insert TE sequences at random positions of a genome, nesting them in "
+                    "existing features; writes the updated FASTA and BED (0-based, half-open).")
     parser.add_argument("--genome", required=True, help="Input genome FASTA file.")
-    parser.add_argument("--TE", required=True, help="FASTA file of TEs to insert.")
+    parser.add_argument("--TE", required=True,
+                        help="FASTA of the TEs that can transpose (may be empty).")
     parser.add_argument("--rate", type=float, default=1e-8,
                         help="Rate of TE insertions per intact TE per generation. Default=1e-8")
     parser.add_argument("--generations", type=int, default=1,
                         help="Number of generations to simulate. Default=1")
+    parser.add_argument("--generation", default=None,
+                        help="Required: the step's end generation, a whole number >= 1 (0 is "
+                             "the genome before the first step). The TEs inserted in this step "
+                             "get element IDs e<generation>.<k>.")
     parser.add_argument("--bed", required=True,
-                        help="Existing BED file with TE/gene coordinates.")
+                        help="PrinTE BED of the genome (7 columns with element IDs; a BED "
+                             "without them gets them from te_classify).")
     parser.add_argument("--output", required=True, help="Output prefix (for .bed and .fasta).")
     parser.add_argument("--seed", type=int, default=None,
-                        help="Random seed for reproducibility.")
+                        help="Step seed for the random streams (drawn and printed when not given).")
     parser.add_argument("--fix_in", type=float, default=None,
-                        help="Fixed rate of TE insertions per base per generation (overrides rate and birth_rate, if provided).")
+                        help="Fixed rate of TE insertions per base per generation "
+                             "(overrides --rate and --birth_rate, if provided).")
     parser.add_argument("-b", "--birth_rate", type=float, default=0.0,
-                        help="Birth rate of new TEs. Supports scientific (e.g. 1e-2) and numeric (e.g. 10) formats. Default=0.0")
+                        help="Birth rate of new TEs per TE of the starting genome per generation "
+                             "(rate mode). Supports scientific (e.g. 1e-2) and numeric (e.g. 10) "
+                             "formats. Default=0.0")
+    parser.add_argument("--birth_count", type=int, default=None,
+                        help="N0, the number of TEs in the starting genome that --birth_rate "
+                             "scales (python -m printe.te_classify survey: the 'te' line).")
     parser.add_argument("-bf", "--birth_file",
-                        help="File with burn-in genome statistics. Must contain a line like: '... 49 TEs ...'")
+                        help="Older way to give N0: a file whose first line reads like "
+                             "'... 49 TEs ...' (burnin.stat). --birth_count takes precedence.")
+    parser.add_argument("--birth_lib", default=None,
+                        help="FASTA the born TEs are copied from: the original clean library "
+                             "(default: --TE).")
     parser.add_argument("--TE_ratio", dest="TE_ratio_file",
-                        help="File with TE category ratios. Format: <te_class> <te_superfamily> <non-normalized ratio> per line.")
+                        help="File with TE category ratios. Format: <te_class> <te_superfamily> "
+                             "<non-normalized ratio> per line ('#' lines are comments).")
+    parser.add_argument("--debt_in", default=None,
+                        help="Cut-and-paste debt the previous step left "
+                             f"(gen<N>_cutpaste_debt.tsv); read, never deleted. Without it, "
+                             f"./{DEFAULT_DEBT} is read when present.")
     parser.add_argument("--euch_het_buffer", type=int, default=None,
-                        help="Buffer (in bp) around gene features to be considered euchromatin. Only interpreted in rate mode.")
+                        help="Buffer (in bp) around gene features to be considered euchromatin. "
+                             "Only interpreted in rate mode.")
     parser.add_argument("--euch_het_bias", type=float, default=None,
-                        help="Bias factor to increase probability of TE insertion in euchromatin. Only interpreted in rate mode.")
+                        help="Bias factor to increase probability of TE insertion in euchromatin. "
+                             "Only interpreted in rate mode.")
     parser.add_argument("-m", "--max_processes", type=int, default=1,
                         help="Number of chromosomes to process simultaneously. Default=1")
     parser.add_argument("--disable_genes", action="store_true",
@@ -81,907 +132,571 @@ def parse_args():
                              "excision-reinsertion); <1.0 models failed re-insertion "
                              "(net loss); >1.0 models replication/repair-coupled "
                              "amplification (net gain). Default=1.0")
-    args = parser.parse_args()
-    if args.cutpaste_reinsertion < 0:
-        parser.error("--cutpaste_reinsertion must be >= 0.")
+    args = parser.parse_args(argv)
+    for name in ("rate", "fix_in", "birth_rate", "birth_count", "euch_het_buffer",
+                 "euch_het_bias", "cutpaste_reinsertion", "generations"):
+        v = getattr(args, name)
+        if v is not None and v < 0:
+            parser.error(f"--{name} must be >= 0.")
+    if args.max_processes < 1:
+        parser.error("--max_processes must be >= 1.")
+    if args.generation is None:
+        sys.exit("Error: --generation is required: the step's end generation, a whole number "
+                 ">= 1 (the new TEs' element IDs are e<generation>.<k>).")
+    if not re.fullmatch(r"[0-9]+", args.generation) or int(args.generation) < 1:
+        sys.exit(f"Error: --generation must be a whole number >= 1 (generation 0 is the genome "
+                 f"before the first step), got {args.generation!r}.")
+    args.generation = int(args.generation)
     return args
 
-def read_fasta(fasta_path):
-    sequences = {}
-    current_header = None
-    current_seq = []
 
-    with open(fasta_path) as f:
-        for line in f:
-            line = line.strip()
-            if not line:
-                continue
+# --------------------------------------------------------------------------------------
+# Inputs
+# --------------------------------------------------------------------------------------
+
+def _fasta_records(path, what):
+    """Yield (name, sequence) in file order, one record at a time; name = the header up to
+    the first whitespace. Exits with a one-line error when the file cannot be read."""
+    try:
+        fh = open(path)
+    except OSError as e:
+        sys.exit(f"Error: cannot read {what} {path}: {e.strerror or e}")
+    name, chunks = None, []
+    with fh:
+        for line in fh:
             if line.startswith(">"):
-                if current_header is not None:
-                    sequences[current_header] = "".join(current_seq)
-                current_header = line[1:].strip()
-                current_seq = []
+                if name is not None:
+                    yield name, "".join(chunks)
+                words = line[1:].split()
+                name, chunks = (words[0] if words else ""), []
+            elif name is not None:
+                chunks.append(line.strip())
+    if name is not None:
+        yield name, "".join(chunks)
+
+
+def read_genome(path):
+    """[(name, bytearray)] in file order. Exits on a duplicate or empty name."""
+    out, seen = [], set()
+    for name, seq in _fasta_records(path, "--genome"):
+        if not name or name in seen:
+            sys.exit(f"Error: {path}: sequence name {name!r} is empty or appears twice.")
+        seen.add(name)
+        out.append((name, bytearray(seq.encode("ascii"))))
+    if not out:
+        sys.exit(f"Error: {path}: no sequences.")
+    return out
+
+
+def read_library(path, what="--TE"):
+    """[(name, uppercase sequence)], every record in file order (names = header up to the
+    first whitespace; several records may share a name, one per copy). Records whose name
+    contains ';' (the BED tag separator) or that have no sequence cannot be inserted:
+    skipped with a warning."""
+    out, skipped = [], Counter()
+    for name, seq in _fasta_records(path, what):
+        if not name or ";" in name:
+            skipped["a name that is empty or contains ';'"] += 1
+        elif not seq:
+            skipped["no sequence"] += 1
+        else:
+            out.append((name, seq.upper()))
+    for why, n in sorted(skipped.items()):
+        print(f"warning: {path}: skipped {n} record(s) with {why}", file=sys.stderr)
+    return out
+
+
+def read_features(path, lengths):
+    """Features of a PrinTE BED (te_classify.read_bed, strict), checked against the genome."""
+    try:
+        feats = tc.read_bed(path)
+    except (OSError, tc.BedFormatError) as e:
+        sys.exit(f"Error: {e}")
+    for f in feats:
+        if f.chrom not in lengths:
+            sys.exit(f"Error: {path}:{f.lineno}: chromosome {f.chrom!r} is not in the genome FASTA.")
+        if f.end > lengths[f.chrom]:
+            sys.exit(f"Error: {path}:{f.lineno}: {f.chrom}:{f.start}-{f.end} runs past the "
+                     f"chromosome end ({lengths[f.chrom]} bp).")
+    return feats
+
+
+def birth_count_from_file(path):
+    """N0 from the first line of a -bf file ('... 49 TEs ...')."""
+    try:
+        with open(path) as fh:
+            line = fh.readline().strip()
+    except OSError as e:
+        sys.exit(f"Error reading birth_file: {e}")
+    m = re.search(r"(\d+)\s+TEs", line)
+    if not m:
+        sys.exit(f"Error: could not read the number of TEs from the first line of {path}.")
+    return int(m.group(1))
+
+
+def family_of(name):
+    return tc.parse_name(name).family or ("unknown", "unknown")
+
+
+def fam_str(fam):
+    return f"{fam[0]}/{fam[1]}"
+
+
+# --------------------------------------------------------------------------------------
+# Insertion weights along a chromosome
+# --------------------------------------------------------------------------------------
+# Insertion points of a sequence of length L are 0..L (point p goes before base p). Every
+# point weighs 1, except points inside "windows" [a, c) that all weigh `weight`:
+#   rate mode, chromatin bias:  points within buffer bp of a gene, weight = bias
+#   fixed mode, --disable_genes: points strictly inside a gene, weight = 0
+
+def merge(intervals):
+    out = []
+    for a, c in sorted(intervals):
+        if out and a <= out[-1][1]:
+            if c > out[-1][1]:
+                out[-1][1] = c
+        else:
+            out.append([a, c])
+    return out
+
+
+def windows(genes, length, mode, buffer):
+    """Sorted, disjoint windows of insertion points for the gene intervals [(start, end)]."""
+    if mode == "bias":
+        return merge((max(0, s - buffer), min(length + 1, e + buffer + 1)) for s, e in genes)
+    if mode == "nogene":
+        return merge((s + 1, e) for s, e in genes if e - s > 1)
+    return []
+
+
+def total_weight(length, wins, weight):
+    return (length + 1) + (weight - 1) * sum(c - a for a, c in wins)
+
+
+def draw_point(length, wins, weight, u):
+    """The insertion point (0..length) at quantile u (uniform in [0, 1)) of the weights."""
+    r = u * total_weight(length, wins, weight)
+    extra, prev = 0.0, 0          # extra = (weight - 1) x window points so far
+    for a, c in wins:
+        start = a + extra
+        if r < start:
+            return max(prev, min(int(r - extra), a - 1))
+        span = weight * (c - a)
+        if r < start + span:
+            return max(a, min(a + int((r - start) / weight), c - 1))
+        extra += (weight - 1) * (c - a)
+        prev = c
+    return max(prev, min(int(r - extra), length))
+
+
+def shift_genes(genes, p, shift):
+    """Gene intervals after inserting `shift` bp at point p (a gene containing p splits)."""
+    out = []
+    for s, e in genes:
+        if e <= p:
+            out.append((s, e))
+        elif s >= p:
+            out.append((s + shift, e + shift))
+        else:
+            out += [(s, p), (p + shift, e + shift)]
+    return out
+
+
+# --------------------------------------------------------------------------------------
+# One chromosome
+# --------------------------------------------------------------------------------------
+
+def insert_chromosome(chrom, seq, feats, events, rand, density=("uniform", 1.0, 0), generation=0):
+    """Apply one chromosome's insertion events in order.
+
+    seq: bytearray, edited in place. feats: [start, end, name, tsd, strand, eid] lists.
+    events: [(header, sequence, record)] in order, record = (library, index) with library
+    'TE' or 'birth' (born TEs, logged with "(born)"); the k-th event's TE gets element ID
+    e<generation>.<k>.
+    density: (mode, weight, buffer) with mode 'uniform', 'bias' or 'nogene'.
+    rand: the chromosome's insert.place stream. Returns (features sorted by start,
+    log lines, nested count, non-nested count)."""
+    mode, weight, buffer = density
+    genes = sorted((f[0], f[1]) for f in feats if tc.parse_name(f[2]).is_gene) \
+        if mode != "uniform" else []
+    lines, nested, non_nested = [], 0, 0
+    oriented = {}
+    for k, (header, te_seq, record) in enumerate(events):
+        length = len(seq)
+        wins = windows(genes, length, mode, buffer)
+        p = draw_point(length, wins, weight, rand.random())
+        t = _cc.tsd_length(family_of(header), rand)
+        strand = "+" if rand.random() < 0.5 else "-"
+        key = (record, strand)
+        if key not in oriented:
+            s = te_seq if strand == "+" else _cc.reverse_complement(te_seq)
+            oriented[key] = s.encode("ascii")
+        te = oriented[key]
+        if t > p:
+            lines.append(f"Warning: TSD length {t} is greater than insertion position {p} on "
+                         f"{chrom}. Reducing.")
+            t = p
+        tsd = bytes(seq[p - t:p])
+        tsd_text = tsd.decode("ascii") if t else "NA"
+        seq[p:p] = te + tsd
+        shift = len(te) + t
+        hosts, out = [], []
+        for f in feats:
+            if f[1] <= p:
+                out.append(f)
+            elif f[0] >= p:
+                f[0] += shift
+                f[1] += shift
+                out.append(f)
             else:
-                current_seq.append(line)
-        if current_header is not None:
-            sequences[current_header] = "".join(current_seq)
-    return sequences
-
-def convert_genome_to_dict_of_lists(genome_dict):
-    """Convert genome sequences to bytearrays for memory-efficient editing.
-
-    Using bytearray instead of list-of-single-char-strings reduces memory
-    ~50x (1 byte/base vs ~50 bytes/Python-str-object) and speeds up slice
-    insertions ~8x (shifting bytes vs 8-byte pointers).
-    """
-    out = {}
-    for chrom, seq in genome_dict.items():
-        out[chrom] = bytearray(seq.encode('ascii'))
-    return out
-
-def convert_genome_back_to_fasta(genome_dict_of_lists):
-    out = {}
-    for chrom, seq_ba in genome_dict_of_lists.items():
-        out[chrom] = seq_ba.decode('ascii')
-    return out
-
-def extract_te_info(header):
-    match = re.match(r"[^#]+#([^/]+)/([^/~;]+)", header)
-    if match:
-        te_class = match.group(1).strip()
-        te_superfamily = match.group(2).strip()
-        return te_class, te_superfamily
-    else:
-        return "unknown", "unknown"
-
-def build_te_index(te_raw):
-    """Pre-build a {(class, superfamily): [(header, seq), ...]} lookup dict.
-
-    Eliminates the O(num_TEs) regex scan that previously ran on every
-    insertion call in pick_random_TE_by_category.
-    """
-    te_by_category = {}
-    te_all_list = list(te_raw.items())
-    for header, seq in te_all_list:
-        key = extract_te_info(header)
-        te_by_category.setdefault(key, []).append((header, seq))
-    return te_by_category, te_all_list
-
-def get_tsd_length(te_class, te_superfamily):
-    """
-    Determine the TSD length based on TE class and superfamily.
-    Case-insensitive. Variable TSDs are sampled within ranges.
-    """
-    # Normalize for case-insensitive matching
-    c = (te_class or "").strip().lower()
-    s = (te_superfamily or "").strip().lower()
-
-    # Helper lambdas for shared behaviors
-    def _const5():
-        return 5
-    def _l1_rng():
-        return random.randint(5, 20)   # LINE/L1
-    def _cacta_rng():
-        return random.randint(2, 4)    # CACTA
-    def _hat_rng():
-        return random.randint(5, 8)    # hAT
-    def _mule_rng():
-        return random.randint(8, 9)    # MULE / MuDR
-    def _tourist_rng():
-        return random.randint(2, 10)   # Tourist / Stowaway
-    def _unk_tir_rng():
-        return random.randint(2, 10)   # Unknown TIR (explicit alias)
-
-    tsd_mapping = {
-        # Fixed TSDs (original)
-        ('ltr', 'copia'):   _const5,
-        ('ltr', 'gypsy'):   _const5,
-        ('ltr', 'solo'):    _const5,
-        ('ltr', 'ty3'):     _const5,
-        ('ltr', 'unknown'): _const5,
-        ('ltr', 'crm'):     _const5,
-        ('ltr', 'trim'):    _const5,     # NEW alias
-
-        ('dna', 'harbinger'): lambda: 3,
-        ('dna', 'mariner'):   lambda: 2,
-
-        ('dnaauto', 'helitron'): lambda: 0,
-        ('dna',     'helitron'): lambda: 0,
-        ('dnanona', 'helitron'): lambda: 0,
-
-        # Variable TSDs (original)
-        ('mite', 'stow'):     _tourist_rng,  # Stowaway 2–10
-        ('mite', 'tourist'):  _tourist_rng,
-        ('sine', 'trna'):     _l1_rng,
-        ('sine', 'unknown'):  _l1_rng,
-        ('line', 'l1'):       _l1_rng,
-        ('line', 'unknown'):  _l1_rng,
-        ('line', 'rte'):      _l1_rng,      # LINE/RTE
-
-        ('dnaauto', 'cacta'): _cacta_rng,
-        ('dna',     'cacta'): _cacta_rng,
-        ('dnanona', 'cacta'): _cacta_rng,
-
-        ('dna',     'hat'):   _hat_rng,
-        ('dnanona', 'hat'):   _hat_rng,
-        ('dnaauto', 'hat'):   _hat_rng,
-
-        ('dnaauto', 'mudr'):  _mule_rng,
-        ('dnanona', 'mule'):  _mule_rng,
-        ('dna',     'mudr'):  _mule_rng,
-        ('dnaauto', 'mule'):  _mule_rng,
-
-        # DTA uses same as hAT
-        ('dna',  'dta'): _hat_rng,
-        ('mite', 'dta'): _hat_rng,
-
-        # DTC uses same as CACTA
-        ('dna',  'dtc'): _cacta_rng,
-        ('mite', 'dtc'): _cacta_rng,
-
-        # DTH uses same as Tourist
-        ('dna',  'dth'): _tourist_rng,
-        ('mite', 'dth'): _tourist_rng,
-
-        # DTM uses same as MULE
-        ('dna',  'dtm'): _mule_rng,
-        ('mite', 'dtm'): _mule_rng,
-
-        # DTT uses same as Stowaway
-        ('dna',  'dtt'): _tourist_rng,
-        ('mite', 'dtt'): _tourist_rng,
-
-        # DNAauto
-        ('dnaauto', 'cactg'): _cacta_rng,   # CACTG  CACTA
-        ('dnaauto', 'mle'):   _tourist_rng, # MLE  Stowaway
-        ('dnaauto', 'pile'):  _unk_tir_rng, # unknown TIR (2–10)
-        ('dnaauto', 'pole'):  _unk_tir_rng, # unknown TIR (2–10)
-
-        # DNAnona
-        ('dnanona', 'cactg'):   _cacta_rng,   # CACTG  CACTA
-        ('dnanona', 'mle'):     _tourist_rng, # MLE  Stowaway
-        ('dnanona', 'muletir'): _mule_rng,    # MULEtir  MULE
-        ('dnanona', 'pile'):    _unk_tir_rng, # unknown TIR (2–10)
-        ('dnanona', 'pole'):    _unk_tir_rng, # unknown TIR (2–10)
-        ('dnanona', 'tourist'): _tourist_rng, # Tourist  Stowaway behavior
-        ('dnanona', 'unknown'): _unk_tir_rng, # unknown TIR (2–10)
-        ('dna', 'mutator'):     _mule_rng,     # Mutator/MuDR behaves like MULE (8–9)
-        ('dna', 'tc1_mariner'): _tourist_rng,  # Tc1/Mariner behaves like Tourist/Stowaway (2–10)
-        ('dna', 'unknown'):     _unk_tir_rng   # Unknown DNA → 2–10 bp (if desired, instead of default 5)
-
-    }
-
-    func = tsd_mapping.get((c, s))
-    if func:
-        return func()
-    else:
-        # Keep a helpful warning with the original casing
-        print(f"Warning: TSD length not defined for TE class '{te_class}' and superfamily '{te_superfamily}'. Using default of 5.")
-        return 5
-
-def parse_bed(bed_path):
-    features = []
-    with open(bed_path) as f:
-        for line in f:
-            line = line.strip()
-            if not line or line.startswith('#'):
-                continue
-            parts = line.split('\t')
-            if len(parts) < 6:
-                continue
-            chrom, start, end, name, tsd, strand = parts[:6]
-            start = int(start)
-            end = int(end)
-            features.append({
-                'chrom': chrom,
-                'start': start,
-                'end': end,
-                'name': name,
-                'strand': strand,
-                'tsd': tsd
-            })
-    return features
-
-def write_bed(features, out_bed):
-    with open(out_bed, 'w') as f:
-        for feat in features:
-            # if this feature was just inserted, append a 7th column "new_TE"
-            new_tag = '\tnew_TE' if feat.get('new', False) else ''
-            f.write(
-                f"{feat['chrom']}\t"
-                f"{feat['start']}\t"
-                f"{feat['end']}\t"
-                f"{feat['name']}\t"
-                f"{feat['tsd']}\t"
-                f"{feat['strand']}"
-                f"{new_tag}\n"
-            )
-
-def _write_fasta_record(fout, chrom, seq_list):
-    """Write one FASTA record to a binary file object, no str-decode copy.
-
-    `seq_list` is a bytearray/bytes written directly, so the bytes produced are
-    identical to '>{chrom}\\n{seq}\\n' written in text mode on POSIX. The header
-    is utf-8 encoded to match the original text-mode behavior on Linux (a
-    default-locale text file), so non-ASCII contig names don't crash.
-    """
-    fout.write(b">")
-    fout.write(chrom.encode("utf-8"))
-    fout.write(b"\n")
-    fout.write(seq_list)
-    fout.write(b"\n")
+                name = f"{f[2]};CUT_BY:{header}"
+                out.append([f[0], p, name, f[3], f[4], f[5]])
+                out.append([p + shift, f[1] + shift, name, f[3], f[4], f[5]])
+                hosts.append(f[2])
+        name = header + "".join(f";NESTED_IN:{h}" for h in hosts)
+        out.append([p, p + len(te), name, tsd_text, strand, f"e{generation}.{k}"])
+        feats = out
+        if genes:
+            genes = shift_genes(genes, p, shift)
+        lines.append(f"Insertion on {chrom}: Inserted TE '{header}' at position {p}, "
+                     f"strand={strand}, TSD={tsd_text}" + (" (born)" if record[0] == "birth" else ""))
+        if hosts:
+            lines.append(f"  => Nested inside an existing feature. TE name now: {name}")
+            nested += 1
+        else:
+            non_nested += 1
+    feats.sort(key=lambda f: (f[0], f[1]))
+    return feats, lines, nested, non_nested
 
 
-def pick_random_TE(te_all_list):
-    return random.choice(te_all_list)
+def _run_task(task):
+    chrom, seq, feats, events, step_seed, density, generation = task
+    rand = _rng.py_rng(step_seed, _rng.INSERT_PLACE, chrom)
+    feats, lines, nested, non_nested = insert_chromosome(chrom, seq, feats, events, rand, density,
+                                                         generation)
+    return chrom, seq, feats, lines, nested, non_nested
 
-def pick_random_TE_by_category(te_by_category, te_all_list, te_class, te_superfamily):
-    matching = te_by_category.get((te_class, te_superfamily))
-    if not matching:
-        print(f"Warning: No TE found in TE library for category {te_class}/{te_superfamily}. Picking random from all TEs.")
-        return random.choice(te_all_list)
-    return random.choice(matching)
 
-def reverse_complement(seq):
-    return seq.encode('ascii')[::-1].translate(_RC_TABLE).decode('ascii')
+# --------------------------------------------------------------------------------------
+# Events
+# --------------------------------------------------------------------------------------
 
-def partial_name_match(name1, name2):
-    if ';' not in name1 or ';' not in name2:
-        return False
-    parts1 = name1.split(';')
-    parts2 = name2.split(';')
-    if len(parts1) <= len(parts2) and parts1 == parts2[:len(parts1)]:
-        return True
-    elif len(parts2) < len(parts1) and parts2 == parts1[:len(parts2)]:
-        return True
-    return False
+def pools_by_family(lib):
+    """{family: [indices of its records in library order]}."""
+    pools = {}
+    for i, (name, _seq) in enumerate(lib):
+        pools.setdefault(family_of(name), []).append(i)
+    return pools
 
-def get_intact_te_stats(features):
-    """Return (intact_count, distribution_dict) in a single pass.
 
-    Replaces the former count_intact_TE_count + get_intact_TE_distribution
-    pair, which duplicated the same expensive logic.
-    """
-    n = len(features)
-    intact_flags = [True] * n
-    for i, feat in enumerate(features):
-        feature_id = feat['name'].split(';')[0]
-#       if 'gene' in feature_id.lower():
-        if 'gene' in feature_id.lower() or "_FRAG" in feature_id:
-            intact_flags[i] = False
-    for i, feat in enumerate(features):
-        feature_id = feat['name'].split(';')[0]
-        if "_SOLO" in feature_id:
-            intact_flags[i] = False
-    for i, feat in enumerate(features):
-        if intact_flags[i]:
-            parts = feat['name'].split(';')
-            if len(parts) > 1:
-                if 'CUT_BY' in parts[1]:
-                    intact_flags[i] = False
-    for i, feat in enumerate(features):
-        if not intact_flags[i]:
-            continue
-        parts = feat['name'].split(';')
-        if len(parts) <= 1:
-            continue
-        window_start = max(0, i - 100)
-        window_end = min(n, i + 101)
-        for j in range(window_start, window_end):
-            if j == i:
-                continue
-            other = features[j]
-            if (feat['tsd'] == other['tsd'] and
-                feat['strand'] == other['strand'] and
-                partial_name_match(feat['name'], other['name'])):
-                intact_flags[i] = False
-                break
-    count = 0
-    distribution = {}
-    for i, feat in enumerate(features):
-        if intact_flags[i]:
-            count += 1
-            feature_id = feat['name'].split(';')[0]
-            te_class, te_superfamily = extract_te_info(feature_id)
-            key = (te_class, te_superfamily)
-            distribution[key] = distribution.get(key, 0) + 1
-    return count, distribution
+def ratio_weights(rows, pools, what, exclude=frozenset()):
+    """{family: intact weight} of the ratio rows (later rows replace earlier ones) whose
+    family has a member in pools, minus `exclude`. Prints one warning line naming the
+    families with a positive weight and no member."""
+    weights = {}
+    for r in rows:
+        if r.family not in exclude:
+            weights[r.family] = r.intact
+    missing = sorted(f for f, w in weights.items() if w > 0 and f not in pools)
+    if missing:
+        print(f"warning: --TE_ratio families with no member in the {what} (weights renormalized "
+              f"over the others): {', '.join(fam_str(f) for f in missing)}", file=sys.stderr)
+    return {f: w for f, w in sorted(weights.items()) if f in pools and w > 0}
 
-# --- New helper functions for euchromatin/heterochromatin intervals ---
-def merge_intervals(intervals):
-    """Merge overlapping intervals. Each interval is a tuple (start, end)."""
-    if not intervals:
+
+def draw_families(rand, weights, n):
+    fams = list(weights)
+    if not fams or n == 0:
+        return [None] * n
+    return rand.choices(fams, weights=[weights[f] for f in fams], k=n)
+
+
+def allocate_families(rand, counts, n):
+    """n families in proportion to counts: rounded shares, the remainder drawn at random."""
+    fams = sorted(counts)
+    total = sum(counts.values())
+    if n == 0 or total == 0:
         return []
-    intervals.sort(key=lambda x: x[0])
-    merged = [intervals[0]]
-    for current in intervals[1:]:
-        last = merged[-1]
-        if current[0] <= last[1]:
-            merged[-1] = (last[0], max(last[1], current[1]))
-        else:
-            merged.append(current)
-    return merged
+    out = []
+    for f in fams:
+        out += [f] * round(n * counts[f] / total)
+    diff = n - len(out)
+    if diff > 0:
+        out += rand.choices(fams, weights=[counts[f] for f in fams], k=diff)
+    for _ in range(-diff):
+        out.pop(rand.randrange(len(out)))
+    return out
 
-def compute_bias_intervals(genome, features, buffer_size, bias_factor):
-    """
-    For each chromosome, compute euchromatin intervals based on gene features with a buffer,
-    merge overlapping intervals, then compute heterochromatin as the complement.
-    Return a dict mapping chrom -> list of tuples (start, end, effective_weight),
-    where effective_weight = length * (bias_factor for euchromatin, 1 for heterochromatin).
-    """
-    intervals = {}
-    for chrom in genome:
-        chrom_length = len(genome[chrom])
-        euch_intervals = []
-        # Pick gene features (using the same logic as intact TE count: feature id contains "gene")
-        for feat in features:
-            if feat['chrom'] != chrom:
-                continue
-            feature_id = feat['name'].split(';')[0]
-            if "gene" in feature_id.lower():
-                start = max(0, feat['start'] - buffer_size)
-                end = min(chrom_length, feat['end'] + buffer_size)
-                euch_intervals.append((start, end))
-        euch_intervals = merge_intervals(euch_intervals)
-        # Build heterochromatin intervals as the complement of euch_intervals.
-        hetero_intervals = []
-        prev_end = 0
-        for (start, end) in euch_intervals:
-            if start > prev_end:
-                hetero_intervals.append((prev_end, start))
-            prev_end = end
-        if prev_end < chrom_length:
-            hetero_intervals.append((prev_end, chrom_length))
-        # Now combine intervals with effective weight.
-        combined = []
-        for (start, end) in euch_intervals:
-            length = end - start
-            if length > 0:
-                combined.append((start, end, length * bias_factor))
-        for (start, end) in hetero_intervals:
-            length = end - start
-            if length > 0:
-                combined.append((start, end, length))
-        # If there are no intervals at all (e.g. no genes), use full chromosome uniformly.
-        if not combined:
-            combined.append((0, chrom_length, chrom_length))
-        intervals[chrom] = combined
-    return intervals
 
-def choose_weighted_position(chrom_length, intervals):
-    """
-    Given a list of intervals (start, end, weight), choose a position randomly weighted by weight.
-    """
-    total = sum(weight for (_, _, weight) in intervals)
-    r = random.uniform(0, total)
-    cumulative = 0
-    for (start, end, weight) in intervals:
-        cumulative += weight
-        if r <= cumulative:
-            # Choose a uniform position within this interval.
-            return random.randint(start, end)
-    # Fallback (should not happen)
-    return random.randint(0, chrom_length)
-
-def build_gene_index(features):
-    """Build sorted gene intervals with max-end augmentation for bisect lookup.
-
-    Returns (gene_intervals, gene_starts, max_ends) where max_ends[i] is the
-    maximum end coordinate among gene_intervals[0..i].  This allows
-    is_in_gene to terminate early even when genes overlap.
-    """
-    gene_intervals = []
-    for feat in features:
-        feature_id = feat['name'].split(';')[0]
-        if "gene" in feature_id.lower():
-            gene_intervals.append((feat['start'], feat['end']))
-    gene_intervals.sort()
-    gene_starts = [iv[0] for iv in gene_intervals]
-    # Augment with running max of end positions for early termination
-    max_ends = []
-    running_max = 0
-    for _start, end in gene_intervals:
-        running_max = max(running_max, end)
-        max_ends.append(running_max)
-    return gene_intervals, gene_starts, max_ends
-
-def is_in_gene(position, gene_intervals, gene_starts, max_ends):
-    """Check if position falls within any gene region using binary search.
-
-    Uses bisect on sorted gene starts, then walks backwards with max-end
-    augmentation for correct early termination even with overlapping genes.
-    O(log G) typical vs O(F) for the old linear scan over all features.
-    """
-    if not gene_intervals:
-        return False
-    idx = bisect.bisect_right(gene_starts, position)
-    # Walk backwards: any gene starting at or before position might contain it
-    for i in range(idx - 1, -1, -1):
-        if gene_intervals[i][0] <= position < gene_intervals[i][1]:
-            return True
-        # If the max end up to this index doesn't reach position,
-        # no earlier interval can contain position either
-        if max_ends[i] <= position:
-            break
-    return False
-
-# --- End of new helper functions ---
-
-def process_chromosome(args_tuple):
-    """
-    Process all insertion events for one chromosome.
-    This function is designed to be run in parallel for each chromosome.
-    It applies insertion events sequentially on the chromosome's sequence and features.
-    """
-    (chrom, seq_list, features, events,
-     bias_intervals, global_seed, disable_genes) = args_tuple
-    # TE library is shared read-only via module globals (fork COW), not passed
-    # per task -- avoids pickling a private copy into every worker.
-    te_by_category = _TE_BY_CATEGORY
-    te_all_list = _TE_ALL_LIST
-    # Compute a deterministic seed using the global seed and the chromosome name.
-    chrom_seed = (global_seed if global_seed is not None else 0) + sum(ord(c) for c in chrom)
-    random.seed(chrom_seed)
-    nested_count = 0
-    non_nested_count = 0
-    chrom_length = len(seq_list)
-    te_seq_cache = {}  # Cache encoded TE bytearrays to avoid re-encoding
-    # Process each insertion event assigned to this chromosome.
-    for event in events:
-        te_class_target, te_superfamily_target = event
-        if chrom_length == 0:
-            continue
-        # Choose insertion position: if bias is active and intervals exist, pick weighted by euchromatin bias.
-        # If disable_genes is active, re-sample if the candidate falls within a gene.
-        if bias_intervals:
-            candidate = choose_weighted_position(chrom_length, bias_intervals)
-        else:
-            candidate = random.randint(0, chrom_length)
-        if disable_genes:
-            gene_intervals, gene_starts, max_ends = build_gene_index(features)
-            attempt = 0
-            max_attempts = 1000
-            while is_in_gene(candidate, gene_intervals, gene_starts, max_ends) and attempt < max_attempts:
-                if bias_intervals:
-                    candidate = choose_weighted_position(chrom_length, bias_intervals)
-                else:
-                    candidate = random.randint(0, chrom_length)
-                attempt += 1
-            # If a gene-free position was not found after many attempts, proceed with the candidate.
-        insertion_pos = candidate
-
-        te_header, te_seq = pick_random_TE_by_category(
-            te_by_category, te_all_list, te_class_target, te_superfamily_target)
-        te_class, te_superfamily = extract_te_info(te_header)
-        tsd_length = get_tsd_length(te_class, te_superfamily)
-        strand = "+" if random.random() < 0.5 else "-"
-        # Get TE sequence as bytearray, using cache to avoid re-encoding
-        if strand == "-":
-            cache_key = (te_header, '-')
-            if cache_key not in te_seq_cache:
-                te_seq_cache[cache_key] = bytearray(reverse_complement(te_seq).encode('ascii'))
-            te_seq_bytes = te_seq_cache[cache_key]
-        else:
-            cache_key = (te_header, '+')
-            if cache_key not in te_seq_cache:
-                te_seq_cache[cache_key] = bytearray(te_seq.encode('ascii'))
-            te_seq_bytes = te_seq_cache[cache_key]
-        if tsd_length > insertion_pos:
-            print(f"Warning: TSD length {tsd_length} is greater than insertion position {insertion_pos} on {chrom}. Reducing.")
-            tsd_length = insertion_pos
-        tsd_seq_bytes = bytearray()
-        if tsd_length > 0:
-            tsd_seq_bytes = seq_list[insertion_pos - tsd_length:insertion_pos]
-        tsd_string = tsd_seq_bytes.decode('ascii') if tsd_length > 0 else "NA"
-        # Insert TE sequence into the chromosome sequence.
-        seq_list[insertion_pos:insertion_pos] = te_seq_bytes
-        # If TSD exists, duplicate it after the inserted TE.
-        if tsd_length > 0:
-            seq_list[insertion_pos + len(te_seq_bytes):insertion_pos + len(te_seq_bytes)] = tsd_seq_bytes
-        shift_amount = len(te_seq_bytes) + tsd_length
-
-        te_start = insertion_pos
-        te_end   = insertion_pos + len(te_seq_bytes)
-        new_te_name = te_header
-        new_te_feature = {
-            'chrom': chrom,
-            'start': te_start,
-            'end':   te_end,
-            'name':  new_te_name,
-            'strand': strand,
-            'tsd':   tsd_string if tsd_length > 0 else 'NA',
-        }
-
-        new_te_feature['new'] = True
-
-        updated_features = []
-        nesting_happened = False
-        for feat in features:
-            if feat['end'] <= insertion_pos:
-                updated_features.append(feat)
-            elif feat['start'] >= insertion_pos:
-                feat['start'] += shift_amount
-                feat['end']   += shift_amount
-                updated_features.append(feat)
-            else:
-                # Feature spans the insertion point; split it.
-                cut_feat_end = insertion_pos
-                left_piece = {
-                    'chrom': chrom,
-                    'start': feat['start'],
-                    'end':   cut_feat_end,
-                    'name':  feat['name'] + f";CUT_BY:{new_te_name}",
-                    'strand': feat['strand'],
-                    'tsd':  feat['tsd'],
-                }
-                right_length = feat['end'] - cut_feat_end
-                right_piece_start = insertion_pos + shift_amount
-                right_piece_end   = right_piece_start + right_length
-                if right_length > 0:
-                    right_piece = {
-                        'chrom': chrom,
-                        'start': right_piece_start,
-                        'end':   right_piece_end,
-                        'name':  feat['name'] + f";CUT_BY:{new_te_name}",
-                        'strand': feat['strand'],
-                        'tsd':  feat['tsd'],
-                    }
-                    updated_features.append(left_piece)
-                    updated_features.append(right_piece)
-                else:
-                    updated_features.append(left_piece)
-                new_te_feature['name'] += f";NESTED_IN:{feat['name']}"
-                nesting_happened = True
-        features = updated_features
-        features.append(new_te_feature)
-
-        print(f"Insertion on {chrom}: Inserted TE '{te_header}' at position {insertion_pos}, strand={strand}, TSD={tsd_string}")
-        if nesting_happened:
-            print(f"  => Nested inside an existing feature. TE name now: {new_te_feature['name']}")
-            nested_count += 1
-        else:
-            non_nested_count += 1
-        chrom_length = len(seq_list)  # update chromosome length after insertion
-
-    # Return the updated sequence, features, and counts for this chromosome.
-    return (chrom, seq_list, features, nested_count, non_nested_count)
-
-def main():
-    args = parse_args()
-
-    # In fix_in mode, simply ignore the euchromatin/heterochromatin bias parameters if provided.
-    if args.fix_in is not None:
-        if args.euch_het_buffer is not None or args.euch_het_bias is not None:
-            print("Warning: --euch_het_buffer and --euch_het_bias are ignored in fix_in mode.")
-
-    if args.seed is not None:
-        random.seed(args.seed)
-        np.random.seed(args.seed)  # Ensure numpy randomness is reproducible
+def main(argv=None):
+    args = parse_args(argv)
+    if args.fix_in is not None and args.euch_het_bias not in (None, 1.0):
+        print("Note: --euch_het_buffer and --euch_het_bias apply in rate mode only; ignored with --fix_in.")
+    step_seed = args.seed
+    if step_seed is None:
+        step_seed = int.from_bytes(os.urandom(4), "little")
+        print(f"No --seed given; using seed {step_seed}.")
 
     print("Reading genome FASTA ...")
-    genome_raw = read_fasta(args.genome)
-    genome_size = sum(len(seq) for seq in genome_raw.values())
+    genome = read_genome(args.genome)
+    lengths = {name: len(seq) for name, seq in genome}
+    genome_size = sum(lengths.values())
     print(f"Genome size: {genome_size} bases")
 
-    print("Converting genome to editable bytearrays ...")
-    genome = convert_genome_to_dict_of_lists(genome_raw)
-    del genome_raw  # original strings no longer needed; lengths read from `genome`
-
     print("Reading TE FASTA ...")
-    te_raw = read_fasta(args.TE)
-
-    print("Building TE category index ...")
-    te_by_category, te_all_list = build_te_index(te_raw)
-    # Expose the read-only TE library to worker processes via fork copy-on-write.
-    global _TE_BY_CATEGORY, _TE_ALL_LIST
-    _TE_BY_CATEGORY = te_by_category
-    _TE_ALL_LIST = te_all_list
+    lib = read_library(args.TE)
+    pools = pools_by_family(lib)
+    print(f"TE library: {len(lib)} record(s) in {len(pools)} famil{'y' if len(pools) == 1 else 'ies'}")
 
     print("Reading BED file ...")
-    features_all = parse_bed(args.bed)
-    features_original = features_all[:]  # keep a copy
+    feats = read_features(args.bed, lengths)
 
-    intact_TE_count, intact_distribution = get_intact_te_stats(features_original)
+    rows = []
+    if args.TE_ratio_file:
+        try:
+            rows = _cc.read_ratios(args.TE_ratio_file)
+        except (OSError, _cc.RatiosError) as e:
+            sys.exit(f"Error reading TE_ratio_file: {e}")
+    cutpaste = frozenset(r.family for r in rows if r.cutpaste)
 
-    cutpaste_set = _cc.load_cutpaste_set(args.TE_ratio_file)
-    if cutpaste_set:
-        _excluded = 0
-        for key in list(intact_distribution):
-            if key in cutpaste_set:
-                intact_TE_count -= intact_distribution[key]
-                del intact_distribution[key]
-                _excluded += 1
-        print(f"Cut-and-paste: excluded {_excluded} family(ies) present in "
-              f"the genome from replicative insertion "
-              f"({len(cutpaste_set)} flagged in ratios).")
-        if args.fix_in is None and intact_TE_count <= 0:
-            print("Warning: all intact TEs in the genome belong to "
-                  "cut-and-paste families; replicative insertion rate is 0 "
-                  "this generation (relocation debt, if any, still applies).")
-
-    print(f"Total number of intact TEs from BED: {intact_TE_count}")
-
+    legacy = bool(feats) and feats[0].eid is None
+    flags = sum(1 for f in feats if f.eid is None and f.extra[:1] == ("new_TE",))
+    survey = tc.survey(feats)          # on a BED without element IDs, also assigns them
+    if legacy:
+        print("BED without element IDs: element IDs assigned from names.")
+    if flags:
+        print(f"warning: {args.bed}: dropped {flags} bare new_TE flag(s) of an earlier PrinTE; "
+              f"the driver's legacy mutation pass should consume them before this step.",
+              file=sys.stderr)
+    for f in feats:
+        if int(f.eid[1:].partition(".")[0]) == args.generation:
+            sys.exit(f"Error: {args.bed}: element {f.eid} ({f.chrom}:{f.start}-{f.end}) already has "
+                     f"generation {args.generation}; this step (--generation {args.generation}) "
+                     f"would give its new TEs the same element IDs.")
+    intact = dict(survey.intact_by_family)
+    excluded = sorted(f for f in intact if f in cutpaste)
+    if cutpaste:
+        print(f"Cut-and-paste: excluded {len(excluded)} family(ies) present in the genome from "
+              f"replicative insertion ({len(cutpaste)} flagged in ratios).")
+    replicative = {f: n for f, n in intact.items() if f not in cutpaste}
+    intact_count = sum(replicative.values())
+    if args.fix_in is None and intact and intact_count == 0:
+        print("Warning: all intact TEs in the genome belong to cut-and-paste families; "
+              "replicative insertion rate is 0 this generation (relocation debt, if any, "
+              "still applies).")
+    print(f"Total number of intact TEs from BED: {intact_count}")
     print("Distribution of intact TEs by (te_class, te_superfamily):")
-    for key, count in intact_distribution.items():
-        print(f"  {key[0]}/{key[1]}: {count}")
+    for fam, n in sorted(replicative.items()):
+        print(f"  {fam_str(fam)}: {n}")
 
-    # --- Calculate total TE insertions using a Poisson distribution ---
+    # 1. count
     if args.fix_in is not None:
-        lambda_value = args.fix_in * genome_size * args.generations
-        total_insertions = np.random.poisson(lambda_value)
+        lam = args.fix_in * genome_size * args.generations
         print(f"Using fixed insertion rate: {args.fix_in} per base per generation")
-        print(f"Lambda (expected insertions): {lambda_value}")
-        print(f"Simulated total TE insertions to perform: {total_insertions}")
     else:
-        lambda_value = args.rate * intact_TE_count * args.generations
-        total_insertions = np.random.poisson(lambda_value)
+        lam = args.rate * intact_count * args.generations
         print(f"Rate (per intact TE per generation): {args.rate}")
         print(f"Generations: {args.generations}")
-        print(f"Lambda (expected insertions): {lambda_value}")
-        print(f"Simulated total TE insertions to perform: {total_insertions}")
+    n_ins = int(_rng.np_rng(step_seed, _rng.INSERT_COUNT).poisson(lam))
+    print(f"Lambda (expected insertions): {lam}")
+    print(f"Simulated total TE insertions to perform: {n_ins}")
 
-    # Build insertion events.
+    # 2. families and donors: events are (header, source library)
+    fam_rand = _rng.py_rng(step_seed, _rng.INSERT_FAMILY)
     if args.fix_in is not None:
         if not args.TE_ratio_file:
-            print("Error: --TE_ratio file must be provided if --fix_in is used.")
-            sys.exit(1)
-        te_ratio = {}
-        try:
-            with open(args.TE_ratio_file) as f:
-                for line in f:
-                    line = line.strip()
-                    if not line:
-                        continue
-                    parts = line.split()
-                    if len(parts) < 3:
-                        continue
-                    te_class, te_superfamily, weight_str = parts[:3]
-                    try:
-                        weight = float(weight_str)
-                    except ValueError:
-                        # Keep the old fallback so behaviour is unchanged, but say so:
-                        # a silently zero-weighted row disables that TE family for the
-                        # whole run, which is easy to miss in a long log.
-                        print(
-                            f"warning: unparseable weight {weight_str!r} for "
-                            f"{te_class}/{te_superfamily}; treating as 0",
-                            file=sys.stderr,
-                        )
-                        weight = 0.0
-                    te_ratio[(te_class, te_superfamily)] = weight
-        except Exception as e:
-            print(f"Error reading TE_ratio_file: {e}")
-            sys.exit(1)
-        if not te_ratio:
-            print("Error: No TE ratio information loaded from TE_ratio_file.")
-            sys.exit(1)
-        for _k in list(te_ratio):
-            if _k in cutpaste_set:
-                del te_ratio[_k]
-        if not te_ratio:
-            print("Error: all TE ratio families are cut-and-paste; "
-                  "no replicative families to insert in fix_in mode.")
-            sys.exit(1)
-        total_weight = sum(te_ratio.values())
-        for k in te_ratio:
-            te_ratio[k] /= total_weight
-        insertion_events = []
-        for _ in range(total_insertions):
-            chosen_cat = random.choices(list(te_ratio.keys()), weights=list(te_ratio.values()), k=1)[0]
-            insertion_events.append(chosen_cat)
+            sys.exit("Error: --TE_ratio file must be provided if --fix_in is used.")
+        if not rows:
+            sys.exit("Error: No TE ratio information loaded from TE_ratio_file.")
+        if not any(r.family not in cutpaste for r in rows):
+            sys.exit("Error: all TE ratio families are cut-and-paste; "
+                     "no replicative families to insert in fix_in mode.")
+        families = draw_families(fam_rand, ratio_weights(rows, pools, "TE library", cutpaste), n_ins)
     else:
-        insertion_events = []
-        intact_total = sum(intact_distribution.values())
-        for cat, count in intact_distribution.items():
-            insertion_count = round(total_insertions * (count / intact_total))
-            for _ in range(insertion_count):
-                insertion_events.append(cat)
-        diff = total_insertions - len(insertion_events)
-        if diff > 0:
-            categories = list(intact_distribution.keys())
-            weights = [intact_distribution[cat] for cat in categories]
-            for _ in range(diff):
-                chosen_cat = random.choices(categories, weights=weights)[0]
-                insertion_events.append(chosen_cat)
-        elif diff < 0:
-            for _ in range(-diff):
-                removal_index = random.randrange(len(insertion_events))
-                insertion_events.pop(removal_index)
+        families = allocate_families(fam_rand, replicative, n_ins)
+    fallback = [i for i, (name, _seq) in enumerate(lib) if family_of(name) not in cutpaste]
+    events, unplaced, fell_back = [], 0, Counter()
+    for fam in families:
+        pool = pools.get(fam) if fam is not None else None
+        if not pool:
+            if not fallback:
+                unplaced += 1
+                continue
+            pool = fallback
+            fell_back[fam_str(fam) if fam else "a family with no member"] += 1
+        events.append(("TE", fam_rand.choice(pool)))
+    for what, n in sorted(fell_back.items()):
+        print(f"Note: {n} insertion(s) of {what} have no donor of their family in the TE "
+              f"library; drawn uniformly from its copy-and-paste records instead.")
 
-    # --- New TE Birth functionality ---
-    if args.fix_in is None and args.birth_rate and args.birth_file and args.TE_ratio_file:
-        try:
-            with open(args.birth_file) as bf:
-                line = bf.readline().strip()
-            m = re.search(r'(\d+)\s+TEs', line)
-            if m:
-                number_initial_tes = int(m.group(1))
+    # births (rate mode)
+    birth_lib = lib
+    if args.fix_in is None and args.birth_rate > 0:
+        n0 = args.birth_count
+        if n0 is None and args.birth_file:
+            n0 = birth_count_from_file(args.birth_file)
+            print(f"warning: N0 = {n0} TEs from the first line of {args.birth_file} (every TE of "
+                  f"the burn-in, fragments included); pass --birth_count N0 instead.", file=sys.stderr)
+        elif n0 is not None and args.birth_file:
+            print(f"Note: --birth_count {n0} given; {args.birth_file} is not read.")
+        if n0 is None:
+            print("Note: no --birth_count (or -bf) given, so no TEs are born.")
+        elif not rows:
+            print("Note: births need --TE_ratio weights; no TEs are born.")
+        else:
+            if args.birth_lib:
+                birth_lib = read_library(args.birth_lib, "--birth_lib")
             else:
-                print("Error: Could not extract number of initial TEs from birth_file.")
-                sys.exit(1)
-        except Exception as e:
-            print(f"Error reading birth_file: {e}")
-            sys.exit(1)
-        number_of_born_tes = int(round(args.generations * args.birth_rate * number_initial_tes))
-        print(f"Number of born TEs to insert (from birth_rate and birth_file): {number_of_born_tes}")
+                print("Note: no --birth_lib given; born TEs are copied from --TE.")
+            birth_pools = pools_by_family(birth_lib)
+            lam_b = args.birth_rate * n0 * args.generations
+            n_born = int(_rng.np_rng(step_seed, _rng.INSERT_BIRTHS).poisson(lam_b))
+            # the families and donors of the births draw on the key 'family' of the same
+            # purpose: a stream of their own, apart from the count
+            b_rand = _rng.py_rng(step_seed, _rng.INSERT_BIRTHS, "family")
+            print(f"Number of born TEs to insert: {n_born} (lambda {lam_b:.6g} = birth_rate "
+                  f"{args.birth_rate} x N0 {n0} x generations {args.generations})")
+            weights = ratio_weights(rows, birth_pools, "birth library")
+            if n_born and not weights:
+                print("Note: no --TE_ratio family has a member in the birth library; born TEs "
+                      "are drawn uniformly from it.")
+            for fam in draw_families(b_rand, weights, n_born):
+                pool = birth_pools.get(fam) if fam is not None else list(range(len(birth_lib)))
+                if not pool:
+                    unplaced += 1
+                    continue
+                events.append(("birth", b_rand.choice(pool)))
+            print(f"Total insertion events after adding born TEs: {len(events)}")
 
-        te_ratio_birth = {}
-        try:
-            with open(args.TE_ratio_file) as f:
-                for line in f:
-                    line = line.strip()
-                    if not line:
-                        continue
-                    parts = line.split()
-                    if len(parts) < 3:
-                        continue
-                    te_class, te_superfamily, weight_str = parts[:3]
-                    try:
-                        weight = float(weight_str)
-                    except ValueError:
-                        # Keep the old fallback so behaviour is unchanged, but say so:
-                        # a silently zero-weighted row disables that TE family for the
-                        # whole run, which is easy to miss in a long log.
-                        print(
-                            f"warning: unparseable weight {weight_str!r} for "
-                            f"{te_class}/{te_superfamily}; treating as 0",
-                            file=sys.stderr,
-                        )
-                        weight = 0.0
-                    te_ratio_birth[(te_class, te_superfamily)] = weight
-        except Exception as e:
-            print(f"Error reading TE_ratio_file: {e}")
-            sys.exit(1)
-        if not te_ratio_birth:
-            print("Error: No TE ratio information loaded from TE_ratio_file.")
-            sys.exit(1)
-        total_weight_birth = sum(te_ratio_birth.values())
-        for k in te_ratio_birth:
-            te_ratio_birth[k] /= total_weight_birth
-        born_categories = list(te_ratio_birth.keys())
-        born_weights = [te_ratio_birth[cat] for cat in born_categories]
-        for _ in range(number_of_born_tes):
-            chosen_cat = random.choices(born_categories, weights=born_weights, k=1)[0]
-            insertion_events.append(chosen_cat)
-        print(f"Total insertion events after adding born TEs: {len(insertion_events)}")
-    # --- End New TE Birth functionality ---
+    # cut-and-paste debt
+    debt_path = args.debt_in
+    if debt_path is None and os.path.exists(DEFAULT_DEBT):
+        debt_path = DEFAULT_DEBT
+    if debt_path is not None:
+        if not os.path.exists(debt_path):
+            sys.exit(f"Error: --debt_in {debt_path} does not exist.")
+        debt = _cc.read_debt(debt_path)
+        d_rand = _rng.py_rng(step_seed, _rng.INSERT_DEBT)
+        excised = added = dropped = 0
+        for fam in sorted(debt):
+            cnt = debt[fam]
+            pool = pools.get(fam)
+            if not pool:
+                dropped += cnt
+                continue
+            excised += cnt
+            expected = cnt * args.cutpaste_reinsertion
+            n = int(expected)
+            if expected - n > 0 and d_rand.random() < expected - n:
+                n += 1
+            events += [("TE", d_rand.choice(pool)) for _ in range(n)]
+            added += n
+        print(f"Cut-and-paste relocation: {excised} excised element(s) -> {added} re-inserted "
+              f"(reinsertion ratio {args.cutpaste_reinsertion}); dropped {dropped} (no member of "
+              f"the family in the library) from {debt_path}.")
+    if unplaced:
+        print(f"Insertion events unplaced (no donor): {unplaced}")
+    seqs = {"TE": lib, "birth": birth_lib}
+    for fam in sorted({family_of(seqs[src][i][0]) for src, i in events}):
+        if not _cc.has_tsd_rule(fam):
+            print(f"Warning: TSD length not defined for TE class '{fam[0]}' and superfamily "
+                  f"'{fam[1]}'. Using default of {_cc.DEFAULT_TSD}.")
 
-    # --- Consume cut-and-paste relocation debt from prior gen ---
-    # Each excised element yields on average --cutpaste_reinsertion successful
-    # re-insertions: 1.0 conserves copy number, <1.0 nets loss (failed
-    # re-insertion), >1.0 nets gain (replication/repair-coupled amplification).
-    # The fractional remainder is resolved by one stochastic-rounding draw per
-    # family; the frac > 0 guard keeps the random stream untouched at 1.0.
-    if os.path.exists(_DEBT_FILE):
-        debt = _cc.read_debt(_DEBT_FILE)
-        excised = added = skipped = 0
-        for fam, cnt in debt.items():
-            if fam in te_by_category:
-                excised += cnt
-                expected = cnt * args.cutpaste_reinsertion
-                n = int(expected)
-                frac = expected - n
-                if frac > 0 and random.random() < frac:
-                    n += 1
-                insertion_events.extend([fam] * n)
-                added += n
-            else:
-                skipped += cnt
-        os.remove(_DEBT_FILE)
-        print(f"Cut-and-paste relocation: {excised} excised element(s) -> "
-              f"{added} re-inserted (reinsertion ratio "
-              f"{args.cutpaste_reinsertion}); skipped {skipped} (family "
-              f"extinct in library). Consumed and removed {_DEBT_FILE}.")
-
-    random.shuffle(insertion_events)
-
-    # --- Pre-calculate insertion position intervals if euchromatin bias is in effect (only in rate mode) ---
-    use_bias = (args.fix_in is None and args.euch_het_buffer is not None and args.euch_het_bias is not None)
-    bias_intervals_all = None
-    if use_bias:
+    # 3. chromosomes
+    if args.fix_in is None and args.euch_het_bias is not None and args.euch_het_buffer is not None \
+            and args.euch_het_bias != 1.0:
+        density = ("bias", float(args.euch_het_bias), int(args.euch_het_buffer))
         print("Computing euchromatin/heterochromatin intervals based on gene features and buffer ...")
-        bias_intervals_all = compute_bias_intervals(genome, features_original, args.euch_het_buffer, args.euch_het_bias)
-    # --- End interval pre-calculation ---
+    elif args.fix_in is not None and args.disable_genes:
+        density = ("nogene", 0.0, 0)
+    else:
+        density = ("uniform", 1.0, 0)
+    by_chrom = {name: [] for name in lengths}
+    for f in feats:
+        by_chrom[f.chrom].append([f.start, f.end, f.name, f.tsd, f.strand, f.eid])
+    names = sorted(lengths)
+    chrom_weights = []
+    for c in names:
+        if lengths[c] == 0:
+            chrom_weights.append(0.0)
+            continue
+        genes = [(f[0], f[1]) for f in by_chrom[c] if tc.parse_name(f[2]).is_gene]
+        wins = windows(genes, lengths[c], density[0], density[2])
+        chrom_weights.append(total_weight(lengths[c], wins, density[1]))
+    a_rand = _rng.py_rng(step_seed, _rng.INSERT_ASSIGN)
+    a_rand.shuffle(events)
+    assigned = {c: [] for c in names}
+    if events and sum(chrom_weights) > 0:
+        for c, ev in zip(a_rand.choices(names, weights=chrom_weights, k=len(events)), events):
+            assigned[c].append(ev)
+    elif events:
+        print(f"Insertion events unplaced (no insertion point): {len(events)}")
 
-    # Distribute insertion events among chromosomes.
-    # Use the original chromosome lengths from genome_raw.
-    chroms = list(genome.keys())
-    chrom_lengths = [len(genome[c]) for c in chroms]
-    event_assignment = {chrom: [] for chrom in chroms}
-    for event in insertion_events:
-        chosen_chrom = random.choices(chroms, weights=chrom_lengths, k=1)[0]
-        event_assignment[chosen_chrom].append(event)
-
-    # Partition features by chromosome.
-    features_by_chrom = {chrom: [] for chrom in chroms}
-    for feat in features_original:
-        if feat['chrom'] in features_by_chrom:
-            features_by_chrom[feat['chrom']].append(feat)
-        else:
-            features_by_chrom[feat['chrom']] = [feat]
-
-    # Determine if disable_genes should be active (only if fix_in is provided).
-    disable_genes_flag = args.disable_genes if args.fix_in is not None else False
-
-    # Prepare arguments for parallel processing.
+    # 4. placement, FASTA in input order, log lines in chromosome name order
+    out_fasta, out_bed = f"{args.output}.fasta", f"{args.output}.bed"
+    tmp_fasta, tmp_bed = out_fasta + ".tmp", out_bed + ".tmp"
     tasks = []
-    for chrom in chroms:
-        seq_list = genome[chrom]
-        feats = features_by_chrom.get(chrom, [])
-        events = event_assignment.get(chrom, [])
-        bias_intervals = None
-        if use_bias and chrom in bias_intervals_all:
-            bias_intervals = bias_intervals_all[chrom]
-        tasks.append((chrom, seq_list, feats, events,
-                       bias_intervals, args.seed, disable_genes_flag))
-
-    # Stream output in sorted-chromosome order so peak memory never holds more
-    # than one finished chromosome at a time (plus the pool's in-flight results):
-    # write each chromosome's FASTA as it completes, then free it -- no whole-
-    # genome `results` list and no decoded `final_genome` copy. Sorting tasks by
-    # chromosome makes the ordered imap / serial map yield in the same sorted
-    # order the previous implementation wrote in, so the FASTA is byte-identical.
-    # Per-chromosome RNG is seeded from the chromosome name (process_chromosome),
-    # so submission order never changes results.
-    tasks.sort(key=lambda t: t[0])
-
-    all_features = []
-    total_nested = 0
-    total_non_nested = 0
-    out_fasta = f"{args.output}.fasta"
-    out_bed = f"{args.output}.bed"
-    tmp_fasta = out_fasta + ".tmp"
-    tmp_bed = out_bed + ".tmp"
-    print(f"Processing {len(chroms)} chromosomes using up to {args.max_processes} processes...")
+    for name, seq in genome:
+        events_c = [(*seqs[src][i], (src, i)) for src, i in assigned[name]]
+        tasks.append((name, seq, sorted(by_chrom[name], key=lambda f: (f[0], f[1])), events_c,
+                      step_seed, density, args.generation))
+    del genome
+    print(f"Processing {len(tasks)} chromosomes using up to {args.max_processes} processes...")
     print(f"Writing updated FASTA to {out_fasta}")
-    # Write to temp files and os.replace() only after BOTH finish, so a mid-run
-    # worker failure can never leave a truncated .fasta/.bed that looks complete
-    # (the streaming write would otherwise expose a partial file to a resume).
+    results, total_nested, total_non_nested = {}, 0, 0
     with open(tmp_fasta, "wb") as fout:
-        if args.max_processes > 1:
-            # fork context: workers inherit the read-only TE-library globals via
-            # copy-on-write instead of pickling a private copy in every task.
-            # The COW-globals design REQUIRES fork (Linux); guard so a fork-less
-            # platform fails loudly instead of workers silently seeing None.
-            if "fork" not in multiprocessing.get_all_start_methods():
-                sys.exit("Error: parallel mode (-m >1) requires the 'fork' start "
-                         "method (Linux). Re-run with -m 1 on this platform.")
-            ctx = multiprocessing.get_context("fork")
-            # chunksize mirrors pool.map's auto-batching so a many-scaffold genome
-            # doesn't pay per-task IPC overhead (imap defaults to chunksize=1).
-            chunk = max(1, len(tasks) // (4 * args.max_processes))
-            with ctx.Pool(processes=args.max_processes) as pool:
-                for chrom, seq_list, feats, nested_count, non_nested_count in \
-                        pool.imap(process_chromosome, tasks, chunksize=chunk):
-                    _write_fasta_record(fout, chrom, seq_list)
-                    all_features.extend(feats)
-                    total_nested += nested_count
-                    total_non_nested += non_nested_count
-                    del seq_list
+        n_busy = sum(1 for t in tasks if t[3])
+        if args.max_processes > 1 and n_busy > 1:
+            ctx = multiprocessing.get_context("fork" if "fork" in multiprocessing.get_all_start_methods()
+                                              else None)
+            with ctx.Pool(processes=min(args.max_processes, n_busy)) as pool:
+                done = pool.imap(_run_task, _handed_over([t for t in tasks if t[3]]))
+                for i in range(len(tasks)):
+                    task, tasks[i] = tasks[i], None
+                    res = next(done) if task[3] else _run_task(task)
+                    del task
+                    results[res[0]] = _write(fout, res)
         else:
-            # Serial: process_chromosome mutates the genome bytearray in place and
-            # returns that same object, still bound by genome[chrom] and tasks[i].
-            # Null both after writing so each finished chromosome is freed instead
-            # of the whole (possibly ballooned) genome staying resident to the end.
             for i in range(len(tasks)):
-                chrom, seq_list, feats, nested_count, non_nested_count = \
-                    process_chromosome(tasks[i])
-                _write_fasta_record(fout, chrom, seq_list)
-                all_features.extend(feats)
-                total_nested += nested_count
-                total_non_nested += non_nested_count
-                seq_list = None
-                genome[chrom] = None
-                tasks[i] = None
-
-    all_features.sort(key=lambda x: (x['chrom'], x['start']))
+                task, tasks[i] = tasks[i], None
+                res = _run_task(task)
+                del task
+                results[res[0]] = _write(fout, res)
+    all_feats = []
+    for name in names:
+        feats_c, lines, nested, non_nested = results[name]
+        for line in lines:
+            print(line)
+        total_nested += nested
+        total_non_nested += non_nested
+        all_feats += [(name, f) for f in feats_c]
     print(f"Writing updated BED to {out_bed}")
-    write_bed(all_features, tmp_bed)
+    with open(tmp_bed, "w") as fh:
+        for name, f in sorted(all_feats, key=lambda x: (x[0], x[1][0], x[1][1])):
+            fh.write(f"{name}\t{f[0]}\t{f[1]}\t{f[2]}\t{f[3]}\t{f[4]}\t{f[5]}\n")
     os.replace(tmp_fasta, out_fasta)
     os.replace(tmp_bed, out_bed)
-    total_complete = total_nested + total_non_nested
-    print(f"Total TE insertions performed: {total_complete} (Nested: {total_nested}, Non-nested: {total_non_nested})")
+    print(f"Total TE insertions performed: {total_nested + total_non_nested} "
+          f"(Nested: {total_nested}, Non-nested: {total_non_nested})")
     print("Done.")
+    return 0
+
+
+def _handed_over(items):
+    """Yield the items, dropping the list's reference to each once it is handed out."""
+    for i in range(len(items)):
+        item, items[i] = items[i], None
+        yield item
+
+
+def _write(fout, res):
+    chrom, seq, feats, lines, nested, non_nested = res
+    fout.write(b">" + chrom.encode("utf-8") + b"\n")
+    fout.write(seq)
+    fout.write(b"\n")
+    return feats, lines, nested, non_nested
+
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

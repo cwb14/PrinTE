@@ -3,10 +3,10 @@
 Unattended driver for the guided-search loop.
 
 Each round runs:
-  1. guided_search.py harvest --run-dir .
+  1. printe-grid harvest --run-dir .
   2. (count hits in training_data.tsv; stop if >= --target-hits)
-  3. purge_intermediates.py --execute     (skipped with --no-purge)
-  4. guided_search.py next --samples N --explore-frac F
+  3. python -m printe.grid.purge_intermediates --execute     (skipped with --no-purge)
+  4. printe-grid next --samples N --explore-frac F
   5. Launch sims — mode depends on scheduler detected from search_state.json:
        local  : bash slurm_grid/submit_array.sh  (FOREGROUND — blocks until done)
        slurm  : sbatch submit_array.sbatch (or submit_chunks.sh), then polls
@@ -15,7 +15,7 @@ Each round runs:
 Scheduler detection
 -------------------
 The scheduler is read from search_state.json → slurm_args.scheduler.  If the
-key is absent the scheduler defaults to 'local' (preserving behaviour for any
+key is absent the scheduler defaults to 'local' (preserving behavior for any
 run directory created before SLURM support was added).  In slurm mode the
 script verifies that sbatch and squeue are on PATH at startup and aborts with
 a clear message if they are not.
@@ -63,18 +63,14 @@ from pathlib import Path
 
 # Reuse grid_utils' dir-name format so run_loop and guided_search agree on
 # parameter directory names.
-from .grid_utils import dir_name_from_combo
-
-_HERE = Path(__file__).resolve().parent
-PURGE = _HERE / "purge_intermediates.py"
+from .grid_utils import dir_name_from_combo, run_status
+from .slurm_sbatch import declared_chunk_count
 
 _DIR_RE = re.compile(
     r"^insertion_rates_[^_]+(?:e[+-]?\d+)?"
     r"_deletion_rates_[^_]+(?:e[+-]?\d+)?"
     r"_solo_ratio_\d+_length_bias_\d+$"
 )
-_FINISHED_MARKER = "Pipeline completed at"
-
 _GUIDED_SEARCH_MODULE = "printe.grid.guided_search"
 
 
@@ -83,15 +79,23 @@ def guided_search_cmd(*cli_args: str) -> list:
     return [sys.executable, "-m", _GUIDED_SEARCH_MODULE, *cli_args]
 
 
+def purge_cmd() -> list:
+    """Command that purges the finished runs' intermediates, run as a module (it uses
+    package imports)."""
+    return [sys.executable, "-m", "printe.grid.purge_intermediates",
+            "--run-dir", ".", "--execute"]
+
+
 def is_worker(argv, combo_path, cwd=None) -> bool:
-    """True if argv is a sim worker of the search whose combos file is combo_path.
+    """True if argv is a sim worker of the search whose combos files sit beside combo_path.
 
     A local worker is launched by slurm_grid/submit_array.sh as
       python -m printe.grid.guided_search --run-one --combo-file <tsv> ...
-    It must run the guided_search module with --run-one and carry this search's
-    --combo-file. The launcher writes that path relative to the run dir, so a
-    relative value is resolved against the worker's cwd when known (/proc on
-    Linux); when cwd is unknown a relative value is accepted. This keeps two
+    It must run the guided_search module with --run-one and read a combos file from
+    this search's launcher folder (each round's array reads its own
+    combos_round_<N>.tsv there). The launcher writes that path relative to the run
+    dir, so a relative value is resolved against the worker's cwd when known (/proc
+    on Linux); when cwd is unknown a relative value is accepted. This keeps two
     searches by one user on one machine from counting each other's workers.
     """
     argv = list(argv)
@@ -103,12 +107,12 @@ def is_worker(argv, combo_path, cwd=None) -> bool:
     if i + 1 >= len(argv):
         return False
     val = Path(argv[i + 1])
-    want = Path(combo_path).resolve()
+    want = Path(combo_path).resolve().parent
     if val.is_absolute():
-        return val.resolve() == want
+        return val.resolve().parent == want
     if cwd is None:
         return True
-    return (Path(cwd) / val).resolve() == want
+    return (Path(cwd) / val).resolve().parent == want
 
 
 def _proc_cwd(pid: int):
@@ -142,17 +146,8 @@ def log(msg: str) -> None:
 
 
 def is_finished(log_path: Path) -> bool:
-    if not log_path.exists():
-        return False
-    try:
-        with open(log_path, "rb") as fh:
-            try:
-                fh.seek(-4096, 2)
-            except OSError:
-                fh.seek(0)
-            return _FINISHED_MARKER in fh.read().decode(errors="ignore")
-    except OSError:
-        return False
+    """True when the run completed or stopped early (the run-status rule on its log)."""
+    return run_status(log_path) != "running_or_failed"
 
 
 def _current_user() -> str:
@@ -318,7 +313,8 @@ def squeue_active(job_name: str) -> int:
         )
     except FileNotFoundError:
         raise SystemExit(
-            "scheduler is 'slurm' but `squeue` was not found on PATH. Run run_loop.py "
+            "scheduler is 'slurm' but `squeue` was not found on PATH. Run "
+            "`python -m printe.grid.run_loop` "
             "where Slurm client commands are available (e.g. a login node)."
         ) from None
     if res.returncode != 0:
@@ -336,7 +332,8 @@ def sbatch_submit(run_dir: Path, sbatch_rel: str) -> str:
         )
     except FileNotFoundError:
         raise SystemExit(
-            "scheduler is 'slurm' but `sbatch` was not found on PATH. Run run_loop.py "
+            "scheduler is 'slurm' but `sbatch` was not found on PATH. Run "
+            "`python -m printe.grid.run_loop` "
             "where Slurm client commands are available (e.g. a login node)."
         ) from None
     if res.returncode != 0:
@@ -363,7 +360,8 @@ def wait_for_slurm_round(job_name: str, poll_seconds: int) -> None:
             if unknown_streak >= 5:
                 raise SystemExit(
                     "squeue failed 5 times in a row; cannot track job state. "
-                    "Investigate the scheduler, then re-launch run_loop.py to resume."
+                    "Investigate the scheduler, then re-launch "
+                    "`python -m printe.grid.run_loop` to resume."
                 )
             log(f"  slurm: squeue unavailable (streak {unknown_streak}); "
                 f"retrying in {poll_seconds}s")
@@ -379,9 +377,20 @@ def wait_for_slurm_round(job_name: str, poll_seconds: int) -> None:
 
 def launch_round_slurm(run_dir: Path, slurm_dir: str, job_name: str,
                        poll_seconds: int) -> None:
-    """Submit the current round's array job (single or chunked) and wait for it."""
+    """Submit the current round's array job (single or chunked) and wait for it.
+
+    submit_chunks.sh is the current round's only when this round's submit_array.sbatch
+    records more than one chunk in its header (the two are written together); a submitter
+    left by an earlier round is ignored.
+    """
     chunks = run_dir / slurm_dir / "submit_chunks.sh"
-    if chunks.exists():
+    sbatch = run_dir / slurm_dir / "submit_array.sbatch"
+    current = chunks.exists() and (not sbatch.exists()
+                                   or (declared_chunk_count(sbatch) or 1) > 1)
+    if chunks.exists() and not current:
+        log(f"  slurm: ignoring {slurm_dir}/submit_chunks.sh, this round's "
+            "submit_array.sbatch is a single array")
+    if current:
         log(f"  slurm: launching chunked submitter {slurm_dir}/submit_chunks.sh")
         rc = run_cmd("chunks", ["bash", f"{slurm_dir}/submit_chunks.sh"],
                      cwd=run_dir)
@@ -402,7 +411,7 @@ def reconcile_round_slurm(run_dir: Path, slurm_dir: str, job_name: str,
     combos_tsv = run_dir / slurm_dir / "combos.tsv"
     if not combos_tsv.exists():
         raise SystemExit(
-            f"{combos_tsv} not found; run guided_search.py init (or next) first."
+            f"{combos_tsv} not found; run printe-grid init (or next) first."
         )
     combos = read_combos(combos_tsv)
     n_exp, n_started, n_done = round_progress(run_dir, combos)
@@ -524,7 +533,7 @@ def main():
         ap.error(f"--run-dir does not exist: {run_dir}")
     if not (run_dir / "search_state.json").exists():
         ap.error(f"search_state.json not found in {run_dir}; run "
-                 f"`guided_search.py init` first.")
+                 f"`printe-grid init` first.")
     state = read_search_state(run_dir)
     scheduler = detect_scheduler(state)
     slurm_args = state.get("slurm_args", {})
@@ -536,7 +545,8 @@ def main():
             if shutil.which(tool) is None:
                 ap.error(
                     f"scheduler is 'slurm' but `{tool}` is not on PATH. Launch "
-                    f"run_loop.py where Slurm client commands exist (e.g. a login node)."
+                    f"`python -m printe.grid.run_loop` where Slurm client commands exist "
+                    f"(e.g. a login node)."
                 )
 
     submit_script = run_dir / slurm_dir / "submit_array.sh"  # local launcher only
@@ -576,10 +586,7 @@ def main():
         # ~14 GB each of gen*_final.{fasta,bed,lib,mut.txt} on disk forever.
         if not args.no_purge:
             # Don't abort on purge failure — it's housekeeping, not pipeline.
-            run_cmd("purge",
-                    [sys.executable, str(PURGE),
-                     "--run-dir", ".", "--execute"],
-                    cwd=run_dir)
+            run_cmd("purge", purge_cmd(), cwd=run_dir)
 
         if hits >= args.target_hits:
             log("Target hit count reached. Done.")

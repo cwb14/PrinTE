@@ -15,25 +15,18 @@ matplotlib.use("Agg")  # for non-interactive / cluster use
 import matplotlib.pyplot as plt
 from Bio import SeqIO
 
+from .. import te_classify as tc
 from ._figure import add_title_args, resolve_title
 
+# BED categories, from printe.te_classify (the classifier every PrinTE tool uses)
+CATEGORY_LABEL = {
+    tc.Category.GENE: "Intact gene",
+    tc.Category.GENE_DISRUPTED: "Fragmented gene",
+    tc.Category.INTACT: "Intact TE",
+    tc.Category.SOLO: "SoloLTR",
+    tc.Category.FRAGMENT: "Fragmented TE",
+}
 
-# ------------------------------------------------------------------------------
-# Helper functions for BED classification (from your provided script)
-# ------------------------------------------------------------------------------
-def parse_line(line):
-    parts = line.strip().split("\t")
-    if len(parts) < 6:
-        return None
-    chrom, start, end, name, tsd, strand = parts[:6]
-    return {
-        'chrom': chrom,
-        'start': int(start),
-        'end': int(end),
-        'name': name,
-        'tsd': tsd,
-        'strand': strand
-    }
 
 def parse_attributes(name):
     if ";" in name:
@@ -54,67 +47,11 @@ def extract_TE_info(feature_id):
     except Exception:
         return None, None, None
 
-def classify_bed_records(lines):
-    # First pass: gene vs TE candidates
-    for rec in lines:
-        fid = rec['feature_id']
-        add = rec['additional']
-        if fid.startswith("gene"):
-            rec['category'] = "Intact gene" if not add else "Fragmented gene"
-        else:
-            if "_SOLO" in fid:
-                rec['category'] = "SoloLTR"
-            elif "_FRAG" in fid:
-                rec['category'] = "Fragmented TE"
-            elif add and "CUT_BY" in add[0]:
-                rec['category'] = "Fragmented TE"
-            else:
-                rec['category'] = "Potential intact TE"
-
-    # Rule (3): demote some Potential intact TE to Fragmented TE
-    for i, rec in enumerate(lines):
-        if rec['category'] != "Potential intact TE" or not rec['additional']:
-            continue
-        for j in range(max(0, i-100), min(len(lines), i+101)):
-            if i == j:
-                continue
-            other = lines[j]
-            if other['feature_id'].startswith("gene"):
-                continue
-            if (other['tsd'] == rec['tsd'] and
-                other['strand'] == rec['strand'] and
-                (rec['name'].startswith(other['name']) or other['name'].startswith(rec['name']))):
-                rec['category'] = "Fragmented TE"
-                break
-
-    # Final pass: promote remaining Potential intact TE
-    for rec in lines:
-        if rec['category'] == "Potential intact TE":
-            rec['category'] = "Intact TE"
-
-    return lines
-
 def parse_bed_with_category(bed_file):
-    lines = []
-    with open(bed_file) as f:
-        for L in f:
-            if L.startswith("#") or not L.strip():
-                continue
-            rec = parse_line(L)
-            if not rec:
-                continue
-            fid, add = parse_attributes(rec['name'])
-            rec['feature_id'] = fid
-            rec['additional'] = add
-            lines.append(rec)
-
-    # classify each record in place
-    classify_bed_records(lines)
-
-    # build DataFrame of length + category
-    df = pd.DataFrame(lines)
-    df['length'] = df['end'] - df['start']
-    return df[['length', 'category']]
+    """Length and category of every feature of a PrinTE BED, in file order."""
+    feats = tc.classify(tc.read_bed(bed_file))
+    return pd.DataFrame({"length": [f.length for f in feats],
+                         "category": [CATEGORY_LABEL[f.category] for f in feats]})
 
 # ------------------------------------------------------------------------------
 # FASTA parser that extracts TE_superfamily as category
@@ -154,10 +91,13 @@ def plot_density(df, output_pdf, title, hue_col):
 # ------------------------------------------------------------------------------
 # Main
 # ------------------------------------------------------------------------------
-def main(input_file, output_pdf):
+def main(input_file, output_pdf, args=None):
     ext = os.path.splitext(input_file)[1].lower()
     if ext == ".bed":
-        df = parse_bed_with_category(input_file)
+        try:
+            df = parse_bed_with_category(input_file)
+        except tc.BedFormatError as e:
+            sys.exit(f"Error: {e}")
         title = "Feature Length Density (BED)"
         hue_col = "category"
     elif ext in (".fa", ".fasta"):
@@ -178,4 +118,4 @@ if __name__ == "__main__":
     p.add_argument("output", help="Output PDF filename")
     add_title_args(p)
     args = p.parse_args()
-    main(args.input, args.output)
+    main(args.input, args.output, args)

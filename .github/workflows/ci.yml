@@ -19,16 +19,16 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install ruff
-      - run: ruff check src tests
       - run: sudo apt-get update && sudo apt-get install -y shellcheck
-      - run: shellcheck -S warning PrinTE.sh scripts/*.sh
+      # ruff, then shellcheck on every shell script, the tutorial's included.
+      - run: make lint
 
   test:
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
-        python: ["3.10", "3.12"]
+        python: ["3.10", "3.12", "3.14"]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -70,6 +70,8 @@ jobs:
           printe --help > /dev/null
           printe-benchmark --help > /dev/null
           printe-score --help > /dev/null
+          printe-grid --help > /dev/null
+          printe-track1 --help > /dev/null
 
   docker:
     runs-on: ubuntu-latest
@@ -109,6 +111,11 @@ jobs:
             -ir 1e-5 -dr 1e-5 -ge 200 -st 100 -t 2 -s 7 --postproc
           test -s evolve/gen200_final_LTR.tsv
           test -s evolve/all_LTR_density.pdf
+      - name: Run a shell command as given, as Nextflow's executors do
+        run: |
+          docker run --rm printe:ci bash -c 'printe --version'
+          docker run --rm printe:ci /bin/sh -c true
+          docker run --rm printe:ci --version
       - name: Run an R script inside the image
         run: |
           docker run --rm --entrypoint /usr/local/bin/_entrypoint.sh printe:ci \
@@ -131,8 +138,10 @@ jobs:
           environment-file: environment.yml
           cache-environment: true
       - run: make ltr-mutator
-      # The pipeline calls `printe`, which is not in environment.yml.
-      - run: pip install .
+      # The local profile calls the installed `printe`; environment.yml does not carry it.
+      - run: pip install . pytest
       - run: nextflow run . -profile test,local --outdir nf_results
       - run: test -s nf_results/burnin/burnin.fasta
       - run: test -s nf_results/simulations/single/gen200_final.fasta
+      # The sweep end to end, with LTR-RT tables planted where annotation would put them.
+      - run: python -m pytest tests/unit/test_nextflow_pipeline.py tests/unit/test_nextflow_conda_profile.py -v

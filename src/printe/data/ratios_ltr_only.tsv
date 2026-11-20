@@ -1,13 +1,20 @@
-# zcat ./data/maize_rice_arab_curated_TE.lib.gz   | grep '>'   | cut -d'#' -f2-   | sort   | uniq -c   | sort -nr | grep -i 'LTR'
-# Approximately matching proportions as they appear in the library.
-	
-# TE_class   TE_superfamily   intact_frequency	fragmented_frequency
-LTR	unknown	0.018302	0.018302
-LTR	Ty3	0.683959	0.683959
-LTR	Gypsy	0.023026	0.023026
-LTR	CRM	0.000183	0.000183
-LTR	Copia	0.273657	0.273657
-LTR	TRIM	0.000872	0.000872
+# LTR-RT superfamilies weighted by their share of the 1098 LTR-RT records in the bundled
+# library data/maize_rice_arab_curated_TE.lib.gz (weight = count / 1098); every other
+# superfamily has weight 0. The counts:
+# zcat data/maize_rice_arab_curated_TE.lib.gz | grep '>' | cut -d'#' -f2- | sort | uniq -c | sort -nr | grep -i 'LTR'
+#     502 LTR/Gypsy
+#     464 LTR/Copia
+#      84 LTR/unknown
+#      25 LTR/Ty3
+#      19 LTR/TRIM
+#       4 LTR/CRM
+# TE_class	TE_superfamily	intact_frequency	fragmented_frequency
+LTR	Gypsy	0.457195	0.457195
+LTR	Copia	0.422587	0.422587
+LTR	unknown	0.076503	0.076503
+LTR	Ty3	0.022769	0.022769
+LTR	TRIM	0.017304	0.017304
+LTR	CRM	0.003643	0.003643
 
 DNA	Harbinger	0	0
 DNA	Mariner	0	0

@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1
 # Build stage: solve the environment and compile the point-mutation binary.
 FROM mambaorg/micromamba:1.5-jammy AS build
 
@@ -38,6 +39,7 @@ COPY --from=build /src/PrinTE.sh /opt/printe/PrinTE.sh
 COPY --from=build /src/data /opt/printe/data
 COPY --from=build /src/R /opt/printe/R
 COPY --from=build /tmp/build/Kmer2LTR /opt/printe/Kmer2LTR
+COPY --chmod=0755 containers/entrypoint.sh /usr/local/bin/printe-entrypoint.sh
 
 # The image layers are read-only at runtime, so everything PrinTE would otherwise build
 # or fetch is already here: the mutator on PATH, Kmer2LTR next to PrinTE.sh. Setting
@@ -54,5 +56,7 @@ WORKDIR /work
 # printe belongs in the ENTRYPOINT, not the CMD: arguments replace CMD, so with
 # CMD ["printe"] a `docker run printe --version` would drop printe and try to exec
 # --version. Putting it here makes the image runnable as a command, which is also
-# what lets `./printe.sif --burnin_only ...` work under Apptainer.
-ENTRYPOINT ["/usr/local/bin/_entrypoint.sh", "printe"]
+# what lets `./printe.sif --burnin_only ...` work under Apptainer. After activating the
+# environment, printe-entrypoint.sh runs printe with the arguments, or runs them as
+# given when they start with a shell or env, as Nextflow's task commands do.
+ENTRYPOINT ["/usr/local/bin/_entrypoint.sh", "/usr/local/bin/printe-entrypoint.sh"]

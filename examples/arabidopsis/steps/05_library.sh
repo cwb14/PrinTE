@@ -32,7 +32,7 @@ $PRINTE python -m printe.util.fix_non_ATGC lib.fa > lib_clean.fa
 # Weight of each LTR superfamily = its share of the intact LTR-RTs that step 3 found in
 # the same species, counted as elements; the filler only supplies fragments
 TABLES=()
-for tip in "${SPECIES[@]}"; do TABLES+=(../ltr/${tip}_depth0_clean_ltr.tsv); done
+for tip in "${SPECIES[@]}"; do TABLES+=("../ltr/${tip}_depth0_clean_ltr.tsv"); done
 $PRINTE printe-track1 ratios --ltr-tables "${TABLES[@]}" --filler $FILLER -o ratios.tsv
 
 cd .. && rm -rf lib && mv lib.tmp lib

@@ -30,8 +30,7 @@ dependencies:
   - r-stringr
   - r-viridis
   - bioconductor-ggtree
-  # Used by Kmer2LTR and synLTR, which PrinTE calls during post-processing rather
-  # than by PrinTE itself. Drop them if you skip post-processing (--no_postproc).
+  # Used by Kmer2LTR, which PrinTE runs to date LTR-RTs in post-processing (--postproc),
+  # rather than by PrinTE itself. Drop them if you never run post-processing.
   - mafft
   - trimal
-  - kmer-jellyfish

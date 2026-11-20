@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+"""Random backbone genome for the burn-in: chromosomes of random sequence with CDS placed at
+evenly spaced intervals (genes named gene<N>). BED output is 0-based, half-open."""
 
 import argparse
 import random
@@ -66,16 +68,16 @@ def distribute_cds_to_chromosomes(cds_list, chr_number):
         chr_cds[chr_index].append((gene_name, cds))
     return chr_cds
 
-def generate_random_sequence(length):
-    return ''.join(random.choices('ACGT', k=length))
+def generate_random_sequence(length, rand):
+    return ''.join(rand.choices('ACGT', k=length))
 
-def generate_chromosome_sequence(chrom_size, cds_list):
+def generate_chromosome_sequence(chrom_size, cds_list, rand):
     chromosome = []
     gene_positions = []
     current_pos = 0  # 0-based position
 
     if not cds_list:
-        chromosome_seq = generate_random_sequence(chrom_size)
+        chromosome_seq = generate_random_sequence(chrom_size, rand)
         return chromosome_seq, gene_positions
 
     num_cds = len(cds_list)
@@ -97,7 +99,7 @@ def generate_chromosome_sequence(chrom_size, cds_list):
         # Add random sequence before CDS
         if num_regions > 0:
             rand_length = region_lengths[i]
-            rand_seq = generate_random_sequence(rand_length)
+            rand_seq = generate_random_sequence(rand_length, rand)
             chromosome.append(rand_seq)
             current_pos += rand_length
 
@@ -113,7 +115,7 @@ def generate_chromosome_sequence(chrom_size, cds_list):
     # Add random sequence after last CDS
     if num_regions > 0:
         rand_length = region_lengths[-1]
-        rand_seq = generate_random_sequence(rand_length)
+        rand_seq = generate_random_sequence(rand_length, rand)
         chromosome.append(rand_seq)
         current_pos += rand_length
 
@@ -152,12 +154,8 @@ def main():
     if (args.cds_num is not None or args.cds_percent is not None) and not args.cds:
         sys.exit("Error: -cds_num and -cds_percent require a CDS file provided with -cds.")
 
-    # Set the random seed if provided
-    if args.seed is not None:
-        random.seed(args.seed)
-    else:
-        # Optional: Set a default seed for reproducible behavior if seed is not set.
-        random.seed(42)
+    # One generator for every draw; 42 when no seed is given
+    rand = random.Random(args.seed if args.seed is not None else 42)
 
     try:
         total_size = parse_size(args.size)
@@ -176,7 +174,7 @@ def main():
                 print(f"Warning: Requested {args.cds_num} CDS but only {len(cds_seqs)} available. Using all available CDS.")
                 cds_list = cds_seqs
             else:
-                cds_list = random.sample(cds_seqs, args.cds_num)
+                cds_list = rand.sample(cds_seqs, args.cds_num)
         # Process -cds_percent
         elif args.cds_percent is not None:
             desired_percent = float(args.cds_percent)
@@ -190,7 +188,7 @@ def main():
                     print(f"Warning: Available CDS total length ({available_cds_total} bases) is less than needed for {desired_percent}% of genome size {total_size} bases ({target_cds_total} bases). Using all available CDS.")
                     cds_list = cds_seqs
                 else:
-                    random.shuffle(cds_seqs)
+                    rand.shuffle(cds_seqs)
                     chosen_cds = []
                     cumulative = 0
                     for seq in cds_seqs:
@@ -230,11 +228,13 @@ def main():
     bed_entries = []  # List of tuples (chrom, start, end, gene)
 
     # Generate and collect each chromosome.
+    total_cds_bases = 0
     for i in range(chr_number):
         chr_name = f"chr{i+1}"
         chr_size_current = chr_sizes[i]
         cds_current = chr_cds[i]
-        chr_sequence, gene_positions = generate_chromosome_sequence(chr_size_current, cds_current)
+        chr_sequence, gene_positions = generate_chromosome_sequence(chr_size_current, cds_current, rand)
+        total_cds_bases += sum(end - start for _, start, end in gene_positions)
 
         # Add to FASTA entries.
         fasta_entries.append((f">{chr_name}", chr_sequence))
@@ -263,10 +263,6 @@ def main():
         write_bed(bed_path, bed_entries)
         print(f"BED file written to '{bed_path}'.")
 
-        # Compute and print the percent of the genome that is CDS.
-        total_cds_bases = sum(end - start for _, start, end in (
-            pos for entry in [generate_chromosome_sequence(chr_sizes[i], chr_cds[i])[1] for i in range(chr_number)]
-            for pos in entry))
         percent_cds = (total_cds_bases / total_size) * 100
         print(f"CDS accounts for {percent_cds:.2f}% of the genomic landscape.")
 

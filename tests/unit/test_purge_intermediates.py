@@ -4,6 +4,8 @@ import subprocess
 import sys
 
 DONE = "Pipeline started at Tue\nPipeline completed at Tue\n"
+STOPPED = ("Pipeline started at Tue\nConfidently above target. Stopping at generation 5.\n"
+           "Pipeline completed at Tue\n")
 
 
 def _run_dir(root, ins):
@@ -14,7 +16,7 @@ def _run_dir(root, ins):
 
 def test_purge_summary_and_files(tmp_path):
     finished, stopped, running = (_run_dir(tmp_path, x) for x in ("1e-11", "2e-11", "3e-11"))
-    for d, log in ((finished, DONE), (stopped, DONE), (running, "Pipeline started at Tue\n")):
+    for d, log in ((finished, DONE), (stopped, STOPPED), (running, "Pipeline started at Tue\n")):
         (d / "pipeline.log").write_text(log)
         (d / "gen5_final.fasta").write_text(">c\nACGT\n")
     (finished / "gen10_final.fasta").write_text(">c\nACGTACGT\n")

@@ -32,7 +32,8 @@ def index_genome(genome):
 
 def run_minimap2(ref, query):
     """Run minimap2 alignment if output PAF doesn't exist."""
-    prefix = f"{os.path.splitext(ref)[0]}_{os.path.splitext(query)[0]}"
+    prefix = (f"{os.path.splitext(os.path.basename(ref))[0]}_"
+              f"{os.path.splitext(os.path.basename(query))[0]}")
     paf_file = prefix + ".paf"
     if os.path.exists(paf_file):
         print(f"PAF file {paf_file} exists; using it.")
@@ -85,7 +86,7 @@ def compute_indels(cigar_tuples):
 
 def parse_paf(paf_file):
     """
-    Parse a PAF file and return a list of alignment events.
+    Parse a PAF file (target = reference) and return a list of alignment events.
     Each event dict will include:
       - "ref": reference chromosome name
       - "pos": position on reference (absolute, i.e. alignment start offset + event pos)
@@ -100,8 +101,9 @@ def parse_paf(paf_file):
             fields = line.strip().split("\t")
             if len(fields) < 13:
                 continue
-            ref_name = fields[0]
-            ref_start = int(fields[2])
+            # PAF columns 6-9: target (reference) name, length, start, end
+            ref_name = fields[5]
+            ref_start = int(fields[7])
             # Look for the cg:Z: tag containing the CIGAR string
             cigar = None
             for tag in fields[12:]:

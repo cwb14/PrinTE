@@ -6,17 +6,14 @@
 #   <taxon><suffix>
 # Then reconstruct ancestral totals + per-bin counts at internal nodes via fastAnc.
 #
-# Key fix vs your current version:
-# - “representative tips” is NOT unique/reliable (nested clades can share the same first 1–2 tips).
-# - This script instead writes:
-#     (1) a node map TSV that includes the FULL descendant-tip set for each node (unique identifier),
-#     (2) a PDF of the tree with internal node numbers plotted on the tree,
-#     (3) includes clade_size + clade_signature + desc_tips in every output row.
+# Writes (1) a node map TSV that lists the full set of descendant tips of every node (a
+# unique identifier), (2) a PDF of the tree with the internal node numbers plotted on it,
+# and (3) clade_size, clade_signature and desc_tips in every output row.
 #
 # Usage:
-#   Rscript ancestral_reconstruction_ltr_age.R --newick subset.nwk --suffix _ltr_kmer2ltr_dedup
+#   Rscript ancestral_reconstruction_ltr_age.R --newick subset.nwk --suffix _depth0_clean_ltr.tsv
 #
-# Peak at the PDF to figure out which nodes you need. I need 20.
+# Look at the PDF to find the nodes you need. Say node 20.
 #   cat ancestral_summary_bins.tsv | awk '$2 == 20'  | cut -f 7-9 | awk -F'\t' 'BEGIN{OFS="\t"} { $3 = sprintf("%.0f", $3); print }' > crori.ancestral.LTR.bins
 #
 # Convert to frequency.
@@ -120,6 +117,21 @@ Optional:
 args <- commandArgs(trailingOnly = TRUE)
 if (length(args) > 0 && any(args %in% c("-h", "--help"))) print_usage_and_exit(0)
 
+# Every option takes one value, so options sit at odd positions; anything else there
+# (a misspelled flag, --flag=value) would otherwise be ignored and its default used. An
+# unknown option where a value belongs (--bins --bogus) is refused too, not read as the value.
+known_flags <- c("--newick", "--suffix", "--summary_path", "--abrev", "--bins", "--bin_max",
+                 "--python", "--tree_pdf", "--node_map", "--max_tips_sig", "--pdist_col")
+if (length(args) > 0) {
+  at_flag <- seq_along(args) %% 2 == 1
+  unknown <- !args %in% known_flags
+  bad <- args[unknown & (at_flag | startsWith(args, "--"))]
+  if (length(bad) > 0) {
+    stop("Unknown option(s): ", paste(bad, collapse = " "),
+         "\nValid options: ", paste(known_flags, collapse = " "), call. = FALSE)
+  }
+}
+
 get_arg_value <- function(flag, args, default = NULL) {
   i <- match(flag, args)
   if (is.na(i)) return(default)
@@ -145,21 +157,7 @@ if (is.na(bin_max) || bin_max <= 0) stop("--bin_max must be a positive number.")
 if (is.na(max_tips_sig) || max_tips_sig <= 0) stop("--max_tips_sig must be a positive integer.")
 if (!file.exists(newick_file)) stop("Newick file not found: ", newick_file)
 
-## ------------------------ 0c. Resolve script directory ----------------------
-
-get_script_dir <- function() {
-  ca <- commandArgs(trailingOnly = FALSE)
-  file_arg <- grep("^--file=", ca, value = TRUE)
-  if (length(file_arg) == 1) {
-    script_path <- sub("^--file=", "", file_arg)
-    return(normalizePath(dirname(script_path), winslash = "/", mustWork = FALSE))
-  }
-  return(normalizePath(getwd(), winslash = "/", mustWork = FALSE))
-}
-
-script_dir <- get_script_dir()
-
-## ------------------------ 0d. Resolve summary_stats -------------------------
+## ------------------------ 0c. Resolve summary_stats -------------------------
 
 # summary_stats ships as part of the printe package, so the default is to run it as
 # a module. --summary_path still takes a plain file path for anyone working from a
@@ -207,7 +205,9 @@ if (!is.na(abrev_file) && abrev_file != "") {
   abbr_to_full <- setNames(ab[[2]], ab[[1]])
 
   if (all(tree$tip.label %in% names(abbr_to_full))) {
-    old_tips <- tree$tip.label
+    if (any(duplicated(abbr_to_full[tree$tip.label]))) {
+      stop("--abrev maps two tree tips to the same full name; full names must be unique.")
+    }
     tree$tip.label <- unname(abbr_to_full[tree$tip.label])
 
     full_to_abbr <- setNames(names(abbr_to_full), abbr_to_full)

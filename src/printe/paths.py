@@ -1,12 +1,15 @@
 """Locate the reference libraries and config tables that ship with PrinTE.
 
 Data files are looked for in $PRINTE_DATA, then in the repo's data/ directory next to
-the package, which is also where 'make fetch-data' puts ltr-db.fa.gz. A pip install
-carries the code but not the multi-MB libraries, so point PRINTE_DATA at a copy of
-data/ there; the container sets it for you.
+the package, which is also where 'make fetch-data' puts ltr-db.fa.gz, then in
+<prefix>/share/printe/data, where the conda package puts them (so its python finds
+them also when the environment is not activated). A pip install carries the code but
+not the multi-MB libraries, so point PRINTE_DATA at a copy of data/ there; the
+container sets it for you.
 """
 
 import os
+import sys
 from pathlib import Path
 
 _PKG = Path(__file__).resolve().parent
@@ -18,6 +21,7 @@ def _candidates(name, subdir):
         yield Path(env) / name
     # src/printe/ -> src/ -> repo root
     yield _PKG.parent.parent / subdir / name
+    yield Path(sys.prefix) / "share" / "printe" / subdir / name
 
 
 def _resolve(name, subdir):
@@ -26,11 +30,10 @@ def _resolve(name, subdir):
         if c.is_file():
             return c
         tried.append(str(c))
+    fix = ("Run 'make fetch-data', or set PRINTE_DATA to the directory holding it."
+           if name in FETCHED else "Set PRINTE_DATA to the directory holding it.")
     raise FileNotFoundError(
-        "could not find {!r}. Looked in:\n  {}\n"
-        "Run 'make fetch-data', or set PRINTE_DATA to the directory holding it.".format(
-            name, "\n  ".join(tried)
-        )
+        "could not find {!r}. Looked in:\n  {}\n{}".format(name, "\n  ".join(tried), fix)
     )
 
 
@@ -61,6 +64,8 @@ DATA_FILES = (
     "maizeTE02052020.ltr.full.gz",
     "ltr-db.fa.gz",
 )
+# The files 'make fetch-data' downloads; the others ship with a clone and the container.
+FETCHED = ("ltr-db.fa.gz",)
 
 
 def find(name):
@@ -72,12 +77,14 @@ if __name__ == "__main__":
     import sys
 
     if len(sys.argv) > 1:
-        print(find(sys.argv[1]))
+        try:
+            print(find(sys.argv[1]))
+        except FileNotFoundError as e:
+            sys.exit("Error: " + " ".join(str(e).split()))
     else:
         for name in CONFIG_FILES + DATA_FILES:
             try:
                 print(f"{name:38s} {find(name)}")
             except FileNotFoundError:
-                # fetch-data only pulls ltr-db; the rest ship with a clone or the image
-                hint = "make fetch-data" if name == "ltr-db.fa.gz" else "use a clone or the container"
+                hint = "make fetch-data" if name in FETCHED else "use a clone or the container"
                 print(f"{name:38s} not found  ({hint})")

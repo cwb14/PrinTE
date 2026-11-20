@@ -72,11 +72,11 @@ To keep it running after you log out, start it as `nohup bash run_all.sh > run_a
 - Each step logs to `work/logs/<step>.log`, from a line like
   `== step 03: find LTR-RTs in each genome` to `== step 03 done in <N> min`. Our results are
   in [expected/](expected/) (tables on this page have aligned columns; the files are
-  tab-separated). Every step is seeded, but our results come from an older LTRquest than the
+  tab-separated). They were made with PrinTE before its 1.0.4 fixes, so a fresh run gives
+  slightly different numbers. Every step is seeded, but our results come from an older LTRquest than the
   one pinned here, which can call a few LTR-RTs differently, so yours can differ from ours from
-  Step 3 on ([LTRquest's version](#step-3-find-the-ltr-rts-in-each-genome)). Another `THREADS`
-  value can also change Steps 8–10, because each evolving run then gets a different number of
-  threads, and PrinTE draws its random mutations per thread.
+  Step 3 on ([LTRquest's version](#step-3-find-the-ltr-rts-in-each-genome)). `THREADS` changes
+  only the speed, not the results.
 
 <details>
 <summary>Run part of it, change a setting, redo a step</summary>
@@ -249,7 +249,7 @@ It runs these in `work/`, checking a temporary copy of the tree before saving it
 
 ```bash
 $PRINTE printe-track1 check --newick genomes/tree.nwk.tmp --fasta-dir genomes
-$PRINTE printe-track1 branch --newick genomes/tree.nwk --ancestor "${ANCESTOR[@]}" --target "$TARGET"
+$PRINTE printe-track1 branch --newick genomes/tree.nwk.tmp --ancestor "${ANCESTOR[@]}" --target "$TARGET"
 ```
 
 **You'll see**
@@ -292,8 +292,9 @@ From the common ancestor of Chis Atha to Chis: 8.9 million years
 - A Newick tree (the bracket format above) with branch lengths in millions of years and tip
   labels equal to your FASTA names, without spaces. Set `TREE` in config.sh to its full path.
   Dating a tree needs at least one split of known age.
-- Set `ANCESTOR`, `TARGET` and `GEN_TIME`. A name that does not match stops the step with a
-  list: `missing FASTA for tip(s): ...` or `FASTA with no tip in the tree: ...`.
+- Set `ANCESTOR`, `TARGET` and `GEN_TIME`. A name that is not a tip of the tree stops the step
+  with `tip(s) not in the tree: ...`, and a tip without a FASTA, or a FASTA without a tip, with
+  `missing FASTA for tip(s): ...` or `FASTA with no tip in the tree: ...`.
 
 ## Step 3: Find the LTR-RTs in each genome
 
@@ -724,8 +725,10 @@ masked in each) and on all 225 genomes on target of our full search
 most 2.3% (58 of Chis's 2,507), under its 10% trigger ([log lines](expected/log_excerpts.txt)).
 
 LTRquest names each call `chromosome:start-end`, counted from 1 with both ends included, while
-the BED counts from 0 and leaves out the end. `printe-benchmark` reads both as written, so a
-call comes out 1 bp short at its start, which cannot turn a match into a miss at 90% overlap.
+the BED counts from 0 and leaves out the end. `printe-benchmark` converts each call's start to
+the BED's counting before it compares them. Our numbers above were made when it still read both
+as written, which put each call 1 bp short at its start and cost one match: converted, the same
+calls give 1,320 hits, 9 false and 73 missed (F1 0.9699).
 
 </details>
 
@@ -811,10 +814,11 @@ Ours: [expected/demo_harvest.tsv](expected/demo_harvest.tsv), from
   above it and three below. Most single guesses miss, even in these narrow ranges, which is why
   a real search runs in rounds: ours needed 9 rounds of 100 runs, 900 in all, to get 225 on
   target ([expected/search_summary.tsv](expected/search_summary.tsv)).
-- You get our 10 settings, since `SEED` fixes them. Each run is seeded too (PrinTE's default
-  seed, 42), so with `THREADS=16` and a burn-in identical to ours your table matches ours line
-  for line. Another `THREADS` value, or another burn-in, changes the genomes (see
-  [Run it](#run-it)).
+- `SEED` fixes the 10 settings, and each run is seeded too (PrinTE's default seed, 42), so
+  `THREADS` changes only the speed. Your settings still differ a little from ours: PrinTE now
+  draws every solo-LTR and length-bias value equally often, the end values included, which
+  changed the solo-LTR % of 2 of our 10 settings and the length bias of 1. Your genomes
+  differ too, as our runs predate PrinTE's 1.0.4 fixes (see [Run it](#run-it)).
 - At its end Step 8 deleted 7.89 GB of saved genomes and kept each finished run's final genome,
   `work/search/<run>/gen8900000_final.fasta`. The outcome of every run of our full search is in
   [full_results/all_runs.tsv](full_results/all_runs.tsv).
@@ -909,8 +913,9 @@ and in each run's folder `gen8900000_LTR_depth0_clean_ltr.tsv`, a table like tho
 
 Scores how closely each run matches Chis, and plots the fit. A run's score, its Composite, adds
 up its distances from Chis, each times a weight: the difference between their LTR-RT age
-profiles (the p-distance histograms, from 0 for identical to 1 for no overlap) times 10, and
-their relative difference in genome size times 1. Lower is closer. `ALPHAS` in config.sh holds
+profiles (the p-distance histograms in bins over Chis's age range: 0 when the binned age
+distributions are identical, 1 when all of each profile's ages sit in a single bin and the two
+bins differ) times 10, and their relative difference in genome size times 1. Lower is closer. `ALPHAS` in config.sh holds
 the weights, in the order LTR-RT count, LTR-RT bp, age profile, genome size, so count and bp are
 reported but not scored. The step scores all 900 runs of our full search: the 225 on target
 from their LTR-RT tables, and the 675 that missed the size band, which have no LTR-RT table,
@@ -1077,9 +1082,9 @@ share of growth in intact LTR-RTs   0.32       0.66   0.65–0.69
   (best fit: 6,151 of the 9,044 that PrinTE placed, 68%; 70% of their bp), and it searches
   simulated genomes twice (Step 7).
 - **The tutorial's ranges come from our answer**, so its 10 runs are not a search (Step 8).
-- **Reruns.** Every step is seeded, but our results come from an older LTRquest than the one
-  pinned here, so your numbers can differ from ours from Step 3 on; another `THREADS` value can
-  also change Steps 8–10 ([Run it](#run-it)).
+- **Reruns.** Every step is seeded and `THREADS` changes only the speed, but our results come
+  from PrinTE before its 1.0.4 fixes and from an older LTRquest than the one pinned here, so your
+  numbers can differ from ours from Step 3 on ([Run it](#run-it)).
 
 </details>
 

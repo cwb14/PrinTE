@@ -8,10 +8,14 @@ Common problems, in roughly the order people hit them.
 
 ### A run failed. Where is the error?
 
-`pipeline.error`, in the directory you ran from. On a successful run it holds only a
-start banner, so anything else in it is the actual failure. `pipeline.log` has the full
-transcript including every command PrinTE ran, which is what you want when a step
-produced the wrong answer rather than no answer.
+`pipeline.error`, in the directory you ran from. On a successful run it holds nothing but
+banners (the start banner, and one `=== Resumed at ... ===` banner per `--continue`), warnings,
+and notes such as ltr_mutator's "Requested N threads, but only M available"; an error message
+or a traceback in it is the actual failure, and names the step that failed. A mistake on the
+command line, such as an unknown option or a bad value, is reported on the terminal before any
+log is written, so the logs of a run already in the folder are left as they were.
+`pipeline.log` has the full transcript including every command PrinTE ran, which is what you
+want when a step produced the wrong answer rather than no answer.
 
 ```bash
 tail -40 pipeline.error
@@ -31,8 +35,9 @@ hands a copy to each worker process. Budget roughly **four times your genome siz
 | 3 Gb (maize-scale) | 16-32 GB |
 
 More threads (`-t`) means more concurrent chromosome copies, so on a memory-tight node
-lower `-t` before you lower anything else. Under Nextflow the `process_high` label
-retries with double the memory, which covers most first-attempt OOMs.
+lower `-t` before you lower anything else. Under Nextflow a task killed for lack of memory
+is retried up to twice, with two and then three times its label's memory, which covers most
+first-attempt out-of-memory failures.
 
 ### `printe` runs the wrong PrinTE, or fails with `apptainer`/`run-singularity` not found
 
@@ -67,6 +72,20 @@ shell - load the module that provides it, or `mamba install -y -c conda-forge ap
 You can always skip the launcher entirely and run the image directly as
 `/full/path/to/printe.sif --burnin_only ...`.
 
+### Building the Apptainer image yourself
+
+`apptainer pull printe.sif docker://ghcr.io/cwb14/printe:1.0.4` (the README's route 1) needs no
+build, once version 1.0.4 is released: each version's image is built when it is released.
+`make apptainer` builds the same image from `containers/printe.def`, which starts from the
+published image of the same version, `ghcr.io/cwb14/printe:<version>`, so it too works only
+once that release image exists. An unprivileged build runs under fakeroot; on a host that
+lists you in `/etc/subuid` but has no `newuidmap`, it stops with `newuidmap was not found in
+PATH`. Adding `--ignore-subuid` gets past that:
+
+```bash
+apptainer build --fakeroot --ignore-subuid --build-arg VERSION=1.0.4 printe_1.0.4.sif containers/printe.def
+```
+
 ### ltr_mutator will not build
 
 PrinTE compiles the point-mutation binary on first use rather than shipping one, so a
@@ -83,6 +102,15 @@ If you already have a binary somewhere, point at it and skip the build:
 ```bash
 export PRINTE_MUTATOR=/path/to/ltr_mutator
 ```
+
+PrinTE uses `PRINTE_MUTATOR` if set, else an `ltr_mutator` on your `PATH`, else its own
+`bin/ltr_mutator`, and checks it first: it must run, and `ltr_mutator -version` must print
+`ltr_mutator api 3`. PrinTE rebuilds only its own build, `bin/ltr_mutator` in the PrinTE
+directory (or in `PRINTE_CACHE`), also when it finds that build on your `PATH`, as under
+Nextflow. A binary you chose that fails the check stops the run with one line saying why;
+rebuild it from this PrinTE with `make ltr-mutator MUTATOR=/path/to/ltr_mutator`, or unset
+`PRINTE_MUTATOR` so PrinTE builds its own (for one elsewhere on your `PATH`, point
+`PRINTE_MUTATOR` at a binary that passes).
 
 ### Where does PrinTE put what it builds or downloads?
 
@@ -147,21 +175,25 @@ git clone --depth 1 https://github.com/cwb14/PrinTE.git
 
 ### Do two runs with the same --seed give identical output?
 
-Yes, on the same machine with the same thread count. `--seed` fixes both the parameter
-draws and the per-worker streams. Changing `-t` changes how work is split across
-processes and so changes the output, which is expected: rerun a comparison with the
-same `-t` you used the first time.
+Yes, with the same inputs and the same PrinTE version, at any thread count: every random draw
+comes from a stream set by the seed, the step and the chromosome, never by how the work is
+split across threads. A run extended with `--continue` gives the same genome as an
+uninterrupted run to the same generation. Two things still change the output: the PrinTE
+version (1.0.4 draws differently from 1.0.3 for the same seed), and the platform, since the
+C++ libraries of Linux and macOS turn the same random numbers into mutations differently.
 
 ### The grid search cannot find sbatch
 
-`guided_search.py` and `run_loop.py` submit jobs from wherever you launch them, so they
-need the Slurm client commands on PATH, i.e. a login node rather than inside a compute
-allocation. `run_loop.py` checks for this and says so; the others will fail at submit
-time. `--scheduler local` runs everything on the current machine instead.
+`printe-grid init --slurm-submit` and `python -m printe.grid.run_loop` submit jobs from
+wherever you launch them, so they need the Slurm client commands on PATH, i.e. a login node
+rather than inside a compute allocation. On Slurm, `run_loop` checks for `sbatch` and
+`squeue` when it starts and says so; `init` fails at submit time. `--scheduler local` runs
+everything on the current machine instead.
 
 ### A TE family never gets inserted
 
-Check `ratios.tsv` for that family. A row whose weight fails to parse is treated as
-weight 0, which silently disables the family; since 1.0.0 that also prints a warning to
-stderr, so search `pipeline.error` for `unparseable weight`. A family present in your
-library but absent from `ratios.tsv` gets no weight either.
+Check `ratios.tsv` for that family. Lines starting with `#` are comments, and a row whose
+weight is not a number of 0 or more stops the run with its file and line. A family with a
+weight but no member in the library gets no draws, and `pipeline.error` has a warning naming
+it. A family present in your library but absent from `ratios.tsv` gets no weight either, so
+the burn-in never places it, and neither do births or fixed-rate runs.

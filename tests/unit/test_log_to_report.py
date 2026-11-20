@@ -47,3 +47,45 @@ def test_insertion_counts_are_carried_through(tmp_path):
 
 def test_empty_log_does_not_crash(tmp_path):
     build(tmp_path, "")
+
+
+def _gen(gen, ins, calc, sel):
+    return (f"Total TE insertions performed: {ins} (Nested: 0, Non-nested: {ins})\n"
+            f"Calculated number of TE excisions: {calc}\n"
+            f"Selected {sel} removal events\n"
+            f"Updated FASTA written to gen{gen}_final.fasta\n")
+
+
+def _rows(lines):
+    return [ln.split("\t") for ln in lines[1:]]
+
+
+def test_rows_come_from_every_segment_of_a_resumed_log(tmp_path):
+    log = (_gen(100, 4, 2, 2) + _gen(200, 6, 1, 1)
+           + "=== Resumed at Tue ===\n" + _gen(300, 8, 3, 3))
+    assert [r[0] for r in _rows(build(tmp_path, log))] == ["100", "200", "300"]
+
+
+def test_a_generation_redone_after_a_resume_keeps_the_later_row(tmp_path):
+    # the first segment wrote gen 300 and then crashed; the resumed run redid it
+    log = (_gen(100, 4, 2, 2) + _gen(200, 6, 1, 1) + _gen(300, 99, 9, 9)
+           + "=== Resumed at Tue ===\n" + _gen(300, 8, 3, 3))
+    rows = _rows(build(tmp_path, log))
+    assert [r[0] for r in rows] == ["100", "200", "300"]
+    assert rows[2] == ["300", "8(0/8)", "3", "3"]
+
+
+def test_rows_are_written_in_generation_order(tmp_path):
+    log = _gen(300, 8, 3, 3) + "=== Resumed at Tue ===\n" + _gen(100, 4, 2, 2) + _gen(200, 6, 1, 1)
+    assert [r[0] for r in _rows(build(tmp_path, log))] == ["100", "200", "300"]
+
+
+def test_a_missing_log_is_an_error(tmp_path):
+    proc = subprocess.run(
+        [sys.executable, "-m", "printe.util.log_to_report",
+         "-in", str(tmp_path / "nope.log"), "-out", str(tmp_path / "pipeline.report")],
+        capture_output=True, text=True,
+    )
+    assert proc.returncode != 0
+    assert "nope.log" in proc.stdout + proc.stderr
+    assert not (tmp_path / "pipeline.report").exists()

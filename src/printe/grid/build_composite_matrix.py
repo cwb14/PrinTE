@@ -10,6 +10,9 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
+from .compare_genomes import EXIT_NO_AGES
+from .grid_utils import run_status
+
 DIR_REGEX = re.compile(
     r"^insertion_rates_(?P<insertion_rate>[^_]+)"
     r"_deletion_rates_(?P<deletion_rate>[^_]+)"
@@ -160,7 +163,7 @@ def build_compare_cmd(job):
     ]
 
 
-def run_compare_job(job, progress=None):
+def run_compare_job(job, progress=None, no_ages=None):
     """
     Run compare_genomes.py for one simulation directory.
 
@@ -168,6 +171,10 @@ def run_compare_job(job, progress=None):
       (d, insertion_rate, deletion_rate, solo_ratio, length_bias,
        exp_fasta, exp_tsv,
        compare_script, ref_tsv, ref_fasta, dist_metric, alphas, pdist_col)
+
+    Returns the composite-matrix row, or None when the run could not be scored. A run
+    whose LTR table has no ages (compare_genomes exit EXIT_NO_AGES) is not a failure: its
+    folder is appended to the no_ages list, when one is given, to be scored as the worst fit.
     """
     (d,
      insertion_rate, deletion_rate, solo_ratio, length_bias,
@@ -181,6 +188,12 @@ def run_compare_job(job, progress=None):
         capture_output=True,
         text=True,
     )
+
+    if result.returncode == EXIT_NO_AGES and no_ages is not None:
+        no_ages.append(d)
+        if progress:
+            progress.update(success=True)
+        return None
 
     if result.returncode != 0:
         print(
@@ -241,7 +254,8 @@ _NUM_METRICS = 17     # columns from ref_ltr_rt_count .. Composite
 
 def build_parser():
     parser = argparse.ArgumentParser(
-        description="Run compare_genomes.py over all simulation dirs and build a composite matrix."
+        description="Score every simulation dir against the reference with "
+                    "printe.grid.compare_genomes and build a composite matrix."
     )
     parser.add_argument(
         "--compare-script",
@@ -252,7 +266,8 @@ def build_parser():
     parser.add_argument(
         "--ref-tsv",
         required=True,
-        help="Reference TSV path (e.g. ../Athal.fa_Kmer2LTR_TSD_class_purge)",
+        help="LTR-RT table of the real (reference) genome, made by the same annotation as "
+             "the runs' tables, e.g. LTRquest's Athal_depth0_clean_ltr.tsv",
     )
     parser.add_argument(
         "--ref-fasta",
@@ -281,16 +296,21 @@ def build_parser():
     parser.add_argument(
         "--exp-tsv-name",
         default=None,
-        help="Fixed filename for the exp TSV inside each simulation directory "
-             "(e.g. ltrharvest_r1_kmer2ltr_dedup). "
-             "When set, overrides the TSV name that would otherwise be derived from --gen-prefix.",
+        help="Name of the run's LTR-RT table inside each simulation directory, e.g. "
+             "gen5400000_depth0_clean_ltr.tsv (what scripts/discover_ltr.sh writes with "
+             "LTRquest). Without it, the name is derived from --gen-prefix as <genome name "
+             "without .fai, .fasta and _final>_ltr_r1_kmer2ltr_dedup, the Kmer2LTR table "
+             "name of earlier releases.",
     )
     parser.add_argument(
         "--dist-metric",
         choices=["wasserstein", "ks", "rms"],
-        default="wasserstein",
-        help="Distribution distance metric to use in compare_genomes.py "
-             "(default: wasserstein).",
+        default="rms",
+        help="Distance between the LTR-RT age distributions, forwarded to compare_genomes "
+             "(scale set by the reference alone): rms = share of ages in 50 bins over the "
+             "reference's age range plus one below and one above it; wasserstein = "
+             "Wasserstein distance / the reference's age range; ks = Kolmogorov-Smirnov "
+             "(default: rms).",
     )
     parser.add_argument(
         "--alphas",
@@ -302,7 +322,7 @@ def build_parser():
         # (distribution-dominant), which is intended.
         metavar=("ALPHA_SAMPLE", "ALPHA_LENGTH", "ALPHA_DISTRIBUTION", "ALPHA_GENOME"),
         default=[0.0, 0.0, 10.0, 1.0],
-        help="Four alpha weights forwarded to compare_genomes.py via --alphas, "
+        help="Four alpha weights forwarded to compare_genomes via --alphas, "
              "in the order (sample_count, cumulative_length, distribution, "
              "genome_size). Default 0 0 10 1 = distribution x10, genome x1.",
     )
@@ -310,7 +330,7 @@ def build_parser():
         "--pdist-col",
         default="auto",
         help="Column holding the LTR age (p-distance), forwarded to "
-             "compare_genomes.py: a header name such as p_dist, or a 1-based "
+             "compare_genomes: a header name such as p_dist, or a 1-based "
              "column number. 'auto' (default) uses the p_dist column of a '#' "
              "header line (LTRquest), else raw_d (synLTR), and column 7 for a "
              "headerless table.",
@@ -327,13 +347,51 @@ def build_parser():
 
 def _check_reference(args):
     """Read the reference once, before any run, so a table or genome the comparison
-    cannot read stops the scoring with one message instead of failing every run."""
-    from .compare_genomes import fasta_genome_size, read_tsv_metrics
+    cannot read (or ages that cannot set the distance's scale) stops the scoring with
+    one message instead of failing every run."""
+    from .compare_genomes import check_reference_ages, fasta_genome_size, read_tsv_metrics
     try:
-        read_tsv_metrics(args.ref_tsv, args.pdist_col)
+        _, _, ages = read_tsv_metrics(args.ref_tsv, args.pdist_col)
+        check_reference_ages(ages, args.ref_tsv)
         fasta_genome_size(args.ref_fasta)
     except (ValueError, OSError) as e:
         sys.exit(f"ERROR: cannot use the reference: {e}")
+
+
+def default_tsv_name(gen_prefix):
+    """The run's LTR table name derived from --gen-prefix: the genome's name without
+    .fai, .fasta/.fa and _final, plus _ltr_r1_kmer2ltr_dedup."""
+    base = re.sub(r"\.fai$", "", os.path.basename(gen_prefix))
+    base = re.sub(r"\.(?:fasta|fa)$", "", base)
+    base = re.sub(r"_final$", "", base)
+    return base + "_ltr_r1_kmer2ltr_dedup"
+
+
+def _why_unscored(d, gen_prefix, tsv_name):
+    """Why a run folder lacks the final genome or the LTR table that scoring needs."""
+    if os.path.exists(os.path.join(d, gen_prefix)):
+        return f"finished but not re-annotated (no {tsv_name})"
+    log = os.path.join(d, "pipeline.log")
+    status = run_status(log)
+    if status == "stopped_early":
+        return f"stopped early (no {gen_prefix})"
+    if status == "completed":
+        return f"finished according to pipeline.log, but no {gen_prefix}"
+    if os.path.exists(log):
+        return f"not finished: still running, or failed (no {gen_prefix})"
+    return f"no {gen_prefix}"
+
+
+def _report_unscored(unscored, shown=5):
+    """Say on stderr which runs get the worst score and why, one line per reason."""
+    by_reason = {}
+    for _params, d, why in unscored:
+        by_reason.setdefault(why, []).append(os.path.basename(os.path.normpath(d)))
+    print(f"{len(unscored)} run(s) without a score of their own get the worst score "
+          "(the highest of the scored runs + 0.1):", file=sys.stderr)
+    for why, names in by_reason.items():
+        more = f" and {len(names) - shown} more" if len(names) > shown else ""
+        print(f"  {len(names)} {why}: {', '.join(names[:shown])}{more}", file=sys.stderr)
 
 
 def main(argv=None):
@@ -351,26 +409,20 @@ def main(argv=None):
         sys.exit(1)
 
     # --- The exp TSV's name inside each simulation directory ---
-    if args.exp_tsv_name:
-        # User explicitly provided a fixed TSV filename; use it directly.
-        tsv_name = args.exp_tsv_name
-    else:
-        # Derive TSV name from gen_prefix (original behaviour).
-        base_noext = re.sub(r"\.(?:fasta|fa)$", "", os.path.basename(args.gen_prefix))
-        base_noext = re.sub(r"_final$", "", base_noext)
-        tsv_name = base_noext + "_ltr_r1_kmer2ltr_dedup"
+    tsv_name = args.exp_tsv_name or default_tsv_name(args.gen_prefix)
 
     rows = []  # successfully parsed rows
-    skipped_param_rows = []  # dirs missing prereq files but with valid params
+    skipped_param_rows = []  # (params, dir, reason): dirs missing prereq files, valid params
     jobs = []  # jobs for parallel compare runs
-    skipped_count = 0
+    no_ages = []  # dirs whose LTR table has no ages
+    bad_names = 0
 
     # First pass: gather parameters, check required files, build jobs list
     for d in candidate_dirs:
         base = os.path.basename(d)
         m = DIR_REGEX.match(base)
         if not m:
-            skipped_count += 1
+            bad_names += 1
             continue
 
         insertion_rate = m.group("insertion_rate")
@@ -388,13 +440,11 @@ def main(argv=None):
             missing = True
 
         if missing:
-            skipped_count += 1
-            skipped_param_rows.append([
-                insertion_rate,
-                deletion_rate,
-                solo_ratio,
-                length_bias,
-            ])
+            skipped_param_rows.append((
+                [insertion_rate, deletion_rate, solo_ratio, length_bias],
+                d,
+                _why_unscored(d, args.gen_prefix, tsv_name),
+            ))
             continue
 
         # Build a job tuple for this directory
@@ -415,8 +465,9 @@ def main(argv=None):
         ))
 
     print(
-        f"Found {len(candidate_dirs)} dirs: "
-        f"{len(jobs)} to process, {skipped_count} skipped (missing files/bad name).",
+        f"Found {len(candidate_dirs)} dirs: {len(jobs)} to process, "
+        f"{len(skipped_param_rows)} without a final genome or LTR table, "
+        f"{bad_names} not named like a run.",
         file=sys.stderr,
     )
 
@@ -427,14 +478,14 @@ def main(argv=None):
 
         if max_workers == 1:
             for job in jobs:
-                row = run_compare_job(job, progress=progress)
+                row = run_compare_job(job, progress=progress, no_ages=no_ages)
                 if row is not None:
                     rows.append(row)
         else:
             print(f"Using {max_workers} threads.", file=sys.stderr)
             with ThreadPoolExecutor(max_workers=max_workers) as executor:
                 future_to_job = {
-                    executor.submit(run_compare_job, job, progress): job
+                    executor.submit(run_compare_job, job, progress, no_ages): job
                     for job in jobs
                 }
                 for future in as_completed(future_to_job):
@@ -444,19 +495,28 @@ def main(argv=None):
 
         progress.finish()
 
+    # Runs without an age distribution are scored as the worst fit, like runs without a table
+    params_of = {job[0]: list(job[1:5]) for job in jobs}
+    for d in sorted(no_ages):
+        skipped_param_rows.append((params_of[d], d, f"no LTR-RT ages in {tsv_name}"))
+
     if not rows:
         # Nothing was scored: stop rather than write a table of made-up (imputed) scores
-        n_runs = len(jobs) + len(skipped_param_rows)
+        n_runs = len(jobs) + len(skipped_param_rows) - len(no_ages)
         if n_runs == 0:
             sys.exit("ERROR: no folder matching --pattern is named like "
                      "insertion_rates_<i>_deletion_rates_<d>_solo_ratio_<s>_length_bias_<k>; "
                      f"nothing written to {args.output}.")
         why = []
-        if jobs:
-            why.append(f"{len(jobs)} failed (see the messages above)")
-        if skipped_param_rows:
-            why.append(f"{len(skipped_param_rows)} have no {args.gen_prefix} or no {tsv_name} "
+        n_failed = len(jobs) - len(no_ages)
+        if n_failed:
+            why.append(f"{n_failed} failed (see the messages above)")
+        n_missing = len(skipped_param_rows) - len(no_ages)
+        if n_missing:
+            why.append(f"{n_missing} have no {args.gen_prefix} or no {tsv_name} "
                        "(the run's LTR table, made by re-annotating its final genome)")
+        if no_ages:
+            why.append(f"{len(no_ages)} have no LTR-RT ages in {tsv_name}")
         sys.exit(f"ERROR: none of the {n_runs} runs could be scored: {'; '.join(why)}. "
                  f"Nothing written to {args.output}.")
 
@@ -470,12 +530,15 @@ def main(argv=None):
         imputed_d_genome       = max(r[13] for r in rows) + offset
         imputed_d_distribution = max(r[14] for r in rows) + offset
         imputed_composite      = max(r[19] for r in rows) + offset
+        # every scored row holds the same reference values
+        ref_count, ref_cumlen, ref_gsize = rows[0][4], rows[0][6], rows[0][8]
 
-        for params in skipped_param_rows:
+        _report_unscored(skipped_param_rows)
+        for params, _d, _why in skipped_param_rows:
             rows.append(params + [
-                0, 0,           # ref/exp LTR-RT count (unknown)
-                0, 0,           # ref/exp cumulative length (unknown)
-                0, 0,           # ref/exp genome size (unknown)
+                ref_count, 0,   # ref/exp LTR-RT count (exp unknown)
+                ref_cumlen, 0,  # ref/exp cumulative length (exp unknown)
+                ref_gsize, 0,   # ref/exp genome size (exp unknown; 0 marks an imputed row)
                 0.0,            # raw distribution distance (unknown)
                 imputed_d_sample,
                 imputed_d_cumlength,

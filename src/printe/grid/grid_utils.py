@@ -2,8 +2,87 @@
 
 import math
 import os
+import re
+import secrets
 import stat
 from pathlib import Path
+
+# pipeline.log markers written by PrinTE.sh (and project_terminal for a hard breach)
+_RESUMED_PREFIX = "=== Resumed"
+_STOP_MARKERS = ("Stopping at generation", "Stopping at iteration")
+_DONE_MARKER = "Pipeline completed at"
+_FINAL_FASTA_RE = re.compile(r"gen(\d+)_final\.fasta")
+
+
+def run_status(log_path) -> str:
+    """
+    Whether a PrinTE run finished, from its pipeline.log: "stopped_early", "completed"
+    or "running_or_failed".
+
+    Only the text after the last line starting '=== Resumed' counts (the whole log when
+    there is none; --continue appends that banner). A stop line ('Stopping at generation',
+    or 'Stopping at iteration' from a hard breach) means the run stopped early; otherwise
+    'Pipeline completed at' means it completed; otherwise, or without a readable log, it
+    is still running or it failed.
+    """
+    stopped = done = False
+    try:
+        with open(log_path, errors="replace") as fh:
+            for line in fh:
+                if line.startswith(_RESUMED_PREFIX):
+                    stopped = done = False
+                    continue
+                if any(marker in line for marker in _STOP_MARKERS):
+                    stopped = True
+                if _DONE_MARKER in line:
+                    done = True
+    except OSError:
+        return "running_or_failed"
+    if stopped:
+        return "stopped_early"
+    return "completed" if done else "running_or_failed"
+
+
+def last_segment(lines: list[str]) -> list[str]:
+    """The log lines the run-status rule reads: those after the last line starting
+    '=== Resumed' (all of them when there is none)."""
+    start = 0
+    for i, line in enumerate(lines):
+        if line.startswith(_RESUMED_PREFIX):
+            start = i + 1
+    return lines[start:]
+
+
+def final_generation(run_dir) -> int | None:
+    """The largest N with gen<N>_final.fasta in run_dir (a completed run's final generation),
+    or None when there is none."""
+    gens = [int(m.group(1)) for p in Path(run_dir).iterdir()
+            if (m := _FINAL_FASTA_RE.fullmatch(p.name))]
+    return max(gens, default=None)
+
+
+def atomic_write_text(path, text: str) -> None:
+    """
+    Write text to path through a temporary file in the same folder, then os.replace it,
+    so a reader never sees a half-written file and a writer killed mid-way leaves the old
+    file whole. Line endings are written as given. The file keeps the mode of the file it
+    replaces; a new file gets the usual mode under the umask (the temporary file is
+    created with 0o666, which the kernel masks).
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else None
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+    try:
+        with os.fdopen(fd, "w", newline="") as fh:
+            fh.write(text)
+        if mode is not None:
+            os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def format_sci(x: float) -> str:
@@ -26,25 +105,28 @@ def format_sci(x: float) -> str:
     return s
 
 
-def build_logspace_values(start: float, end: float, count: int) -> list[str]:
+def build_logspace_values(start: float, end: float, count: int, name: str = "*") -> list[str]:
     """
-    Build `count` values log10-spaced between start and end (inclusive).
-    Handles start > end or start < end.
+    Build `count` values log10-spaced between start and end (inclusive), each once.
+    Handles start > end or start < end. A count of 1 takes the single value of a
+    range whose start equals its end. name labels the --<name>-* options in errors.
     """
-    if count < 2:
-        raise ValueError("--*-count must be >= 2 to define a range.")
     if start <= 0 or end <= 0:
-        raise ValueError("--*-start and --*-end must be positive for log spacing.")
+        raise ValueError(f"--{name}-start and --{name}-end must be positive for log spacing.")
+    if count < 1 or (count == 1 and start != end):
+        raise ValueError(f"--{name}-count must be >= 2 to define a range (1 only when "
+                         f"--{name}-start equals --{name}-end).")
 
     log_s = math.log10(start)
     log_e = math.log10(end)
 
     values = []
     for i in range(count):
-        t = i / (count - 1)
+        t = i / (count - 1) if count > 1 else 0.0
         log_v = log_s + (log_e - log_s) * t
-        v = 10 ** log_v
-        values.append(format_sci(v))
+        v = format_sci(10 ** log_v)
+        if v not in values:  # start == end, or neighbors that print alike
+            values.append(v)
     return values
 
 
@@ -92,10 +174,28 @@ def validate_inputs(args):
 
     if args.ge <= 0 or args.st <= 0:
         raise ValueError("--ge and --st must be > 0")
+    if args.ge % args.st:
+        raise ValueError(f"--ge {args.ge} is not a multiple of --st {args.st}: PrinTE runs "
+                         "--ge generations in steps of --st")
+    if args.mngs >= args.mxgs:
+        raise ValueError(f"--mngs ({args.mngs}) must be below --mxgs ({args.mxgs})")
     if args.threads < 1:
         raise ValueError("--threads must be >= 1")
     if args.tstv <= 0:
         raise ValueError("--tstv must be > 0")
+    try:
+        mut = float(args.mut)
+    except (TypeError, ValueError):
+        mut = math.nan
+    if not mut > 0:  # also refuses nan
+        raise ValueError(f"--mut must be a number above 0, got {args.mut!r}")
+    for name in ("ins_start", "ins_end", "del_start", "del_end"):  # init's rate ranges
+        value = getattr(args, name, None)
+        if value is not None and not value > 0:
+            raise ValueError(f"--{name.replace('_', '-')} must be above 0, got {value:g}")
+    if getattr(args, "slurm_time", None) is not None:
+        from .slurm_sbatch import slurm_time_minutes
+        slurm_time_minutes(args.slurm_time)
 
 
 def build_printe_cmd(
@@ -144,11 +244,8 @@ def build_printe_cmd(
 
 
 def write_combos_tsv(path: Path, combos: list[tuple[str, str, int, int]]):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w") as out:
-        out.write("ir\tdr\tsr\tlb\n")
-        for ir, dr, sr, lb in combos:
-            out.write(f"{ir}\t{dr}\t{sr}\t{lb}\n")
+    atomic_write_text(path, "ir\tdr\tsr\tlb\n" + "".join(
+        f"{ir}\t{dr}\t{sr}\t{lb}\n" for ir, dr, sr, lb in combos))
 
 
 def read_combo_from_tsv(combo_file: Path, combo_index: int) -> tuple[str, str, int, int]:
@@ -202,18 +299,25 @@ def write_slurm_array_script(
     plan = plan_sbatch(profile, req)
 
     script = render_sbatch_script(plan, args, Path(runner_script), Path(combos_tsv))
-    sbatch_path.write_text(script)
+    atomic_write_text(sbatch_path, script)
 
     submitter = render_chunk_submitter(plan, sbatch_path)
+    sub_path = sbatch_path.parent / "submit_chunks.sh"
     if submitter:
-        sub_path = sbatch_path.parent / "submit_chunks.sh"
-        sub_path.write_text(submitter)
+        atomic_write_text(sub_path, submitter)
         sub_path.chmod(sub_path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    else:
+        sub_path.unlink(missing_ok=True)  # an earlier round's: this round is one array
 
     print(summarize_plan(plan))
     if submitter:
-        print(f"[SLURM] Array exceeds MaxArraySize -> submit with: bash "
-              f"{sbatch_path.parent / 'submit_chunks.sh'}")
+        why = f"[SLURM] {plan.n_elements} array tasks exceed {' and '.join(plan.limits_hit)}"
+        if plan.wait_between_chunks:
+            print(f"{why} -> submit in {len(plan.chunks)} chunks, each once the one before "
+                  f"has left the queue: nohup bash {sub_path} > {sub_path.parent}/"
+                  "submit_chunks.log 2>&1 &")
+        else:
+            print(f"{why} -> submit with: bash {sub_path}")
     return sbatch_path
 
 
@@ -236,8 +340,10 @@ def write_local_array_script(
 
     Recommended invocation (so processes survive logout):
         nohup bash <sh_path> > submit.log 2>&1 &
+
+    The script is replaced in one step (temporary file + rename), so a launcher of an
+    earlier round that is still running keeps reading its own copy.
     """
-    sh_path.parent.mkdir(parents=True, exist_ok=True)
 
     last_idx = n_tasks - 1
     logdir = args.slurm_outdir or "slurm_logs"
@@ -293,8 +399,7 @@ wait
 echo "[INFO] All tasks complete: $(date)"
 """
 
-    with sh_path.open("w") as f:
-        f.write(contents)
+    atomic_write_text(sh_path, contents)
     sh_path.chmod(sh_path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
 

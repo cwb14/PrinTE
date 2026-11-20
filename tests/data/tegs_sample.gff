@@ -1,0 +1,7 @@
+##gff-version 3
+S1	TEgenomeSimulator	LTR	431	2070	.	-	.	ID=TE_00000062_LTR#LTR/unknown_TE0000001;Name=TE0000001;Classification=LTR/unknown;Identity=0.94;Integrity=0.22
+S1	TEgenomeSimulator	DNA	2071	2400	.	+	.	ID=TE_00000991#DNA/DTA_TE0000002;Name=TE0000002;Classification=DNA/DTA;Identity=0.78;Integrity=1.0
+S1	TEgenomeSimulator	LTR	3000	6999	.	+	.	ID=TE_00000906#LTR/Copia_TE0000003;Name=TE0000003;Classification=LTR/Copia;Identity=0.93;Integrity=1.0
+S1	TEgenomeSimulator	LTR	8961	9565	.	+	.	ID=TE_00000976_LTR#LTR/unknown_TE0000004_1;Name=TE0000004_1;Classification=LTR/unknown;Identity=0.76;Integrity=0.01;Cut_at=0.47;Cut_by=TE_00000004_INT#LTR/Copia_TEn000001
+S1	TEgenomeSimulator	LTR	9566	10057	.	-	.	ID=TE_00000004_INT#LTR/Copia_TEn000001;Name=TEn000001;Classification=LTR/Copia;Identity=0.65;Integrity=0.88;Nest_in=TE0000004
+S1	TEgenomeSimulator	LTR	10062	10743	.	+	.	ID=TE_00000976_LTR#LTR/unknown_TE0000004_2;Name=TE0000004_2;Classification=LTR/unknown;Identity=0.76;Integrity=0.01;Cut_at=0.47;Cut_by=TE_00000004_INT#LTR/Copia_TEn000001

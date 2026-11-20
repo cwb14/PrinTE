@@ -14,6 +14,7 @@ def test_ballpark_uses_bp(tmp_path):
         d = tmp_path / f"insertion_rates_{ins}_deletion_rates_1e-12_solo_ratio_50_length_bias_1"
         d.mkdir()
         _fasta(d / "gen100_final.fasta", n)
+        (d / "pipeline.log").write_text("Pipeline started at Tue\nPipeline completed at Tue\n")
     # 6000 bp sits 1.7% below its file size, so only a bp count lands it within 1% of 6000
     assert (tmp_path / next(tmp_path.glob("insertion_rates_1e-11*")) / "gen100_final.fasta"
             ).stat().st_size > 6000 * 1.01

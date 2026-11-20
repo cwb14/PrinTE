@@ -9,10 +9,36 @@ permissions:
   packages: write
 
 jobs:
+  # The image is pushed only for a tag whose code passes the whole test suite.
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash -el {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-file: environment.yml
+      - run: pip install -e '.[dev]'
+      - run: make test
+
   container:
+    needs: test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # latest moves only to the highest final version (vX.Y.Z): a pre-release such as
+      # v1.1.0-rc1, or a fix to an older line tagged later, gets its own tag only.
+      - id: latest
+        run: |
+          highest="$(git ls-remote --tags --refs origin 'v*' | sed 's#.*refs/tags/##' \
+            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)"
+          if [ "$GITHUB_REF_NAME" = "$highest" ]; then
+            echo "move=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "move=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
@@ -23,9 +49,9 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ghcr.io/${{ github.repository_owner }}/printe
+          flavor: latest=${{ steps.latest.outputs.move }}
           tags: |
             type=semver,pattern={{version}}
-            type=raw,value=latest
       - uses: docker/build-push-action@v6
         with:
           context: .

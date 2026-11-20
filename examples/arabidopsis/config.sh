@@ -1,3 +1,5 @@
+# shellcheck shell=bash disable=SC2034
+# (This file is sourced; the settings it defines are used by the scripts that source it.)
 # Settings for the Arabidopsis tutorial. This is the only file you edit to run
 # the tutorial on your own species. Every value can also be set for one run from
 # the shell, e.g.  THREADS=32 bash run_all.sh
@@ -10,7 +12,9 @@ WORK=$EXAMPLE_DIR/work
 
 # ---- Species ------------------------------------------------------------------
 # Tip labels of the dated tree. Each is also a genome file name: <tip>.fa
+# shellcheck disable=SC2206  # the space-separated setting is split into words on purpose
 SPECIES=(${SPECIES[*]:-Atha Aare Ahal Alyr Chis})
+# shellcheck disable=SC2206  # split on purpose, as above
 ANCESTOR=(${ANCESTOR[*]:-Chis Atha})  # the simulation starts at the common ancestor of these two tips
 TARGET=${TARGET:-Chis}                # and evolves it toward this present-day species
 # Input files; give full paths (the steps run inside work/)
@@ -94,7 +98,7 @@ start_step() {
   local what=$2 f
   shift 2
   mkdir -p "$WORK/logs"
-  cd "$WORK"
+  cd "$WORK" || exit 1
   exec > >(tee -a "logs/$STEP.log") 2>&1
   echo "== step $STEP: $what ($(date '+%F %T'))"
   if (( $# )); then

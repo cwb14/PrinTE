@@ -20,7 +20,8 @@ def test_genome_is_acgt_only(burnin_run):
 
 
 def test_genome_is_about_the_requested_size(burnin_run):
-    # -sz 60kb was requested; TE insertion grows it, so allow generous headroom.
+    # -sz 60kb was requested; -P 4 resizes the backbone so the CDS make up 4% of it, and
+    # the burn-in keeps the backbone's length.
     seq = "".join(
         ln.strip()
         for ln in (burnin_run / "burnin.fasta").read_text().splitlines()

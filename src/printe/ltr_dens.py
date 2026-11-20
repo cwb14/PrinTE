@@ -3,6 +3,7 @@ import argparse
 import glob
 import os
 import re
+import sys
 
 import matplotlib
 import numpy as np
@@ -26,7 +27,8 @@ def parse_arguments():
     parser.add_argument("--model", required=True, choices=["raw", "K2P", "JC69"],
                         help="Model to use (choose from raw, K2P, JC69).")
     parser.add_argument("--miu", required=True, type=float,
-                        help="Mutation rate (used in the plot title and for time conversion).")
+                        help="Substitution rate per bp per generation (PrinTE passes its -m); "
+                             "the top axis shows d/(2*miu) in million generations.")
     parser.add_argument("--output", default="density_plot.pdf",
                         help="Output PDF file name.")
     parser.add_argument("--gradient", action="store_true",
@@ -96,8 +98,7 @@ def load_data(files, model):
                 continue
 
             # Some rows may be empty/zero; keep them but coerce to float
-            df = df[[d_col, t_col]].copy()
-            df.rename(columns={d_col: "distance", t_col: "time"}, inplace=True)
+            df = df[[d_col, t_col]].rename(columns={d_col: "distance", t_col: "time"})
 
             # Distance can be NaN if parsing failed; drop NaN-only distances
             before = len(df)
@@ -165,13 +166,13 @@ def create_density_plot(data, miu, model, output, use_gradient=False, manual_xma
     plt.xlabel(f"{model} genetic distance")
     plt.ylabel("Density")
 
-    # Top axis: time in MYA using miu
+    # Top axis: time since insertion, d / (2 * miu), both LTRs having mutated since then
     def forward(x):
-        return (x / miu) / 1e6
+        return x / (2 * miu) / 1e6
     def inverse(x):
-        return x * miu * 1e6
+        return x * 2 * miu * 1e6
     secax = ax.secondary_xaxis('top', functions=(forward, inverse))
-    secax.set_xlabel("Time (MYA)")
+    secax.set_xlabel("Time (million generations)")
 
     plt.title(f"Density Plot for {model} distances\nMutation Rate (miu) = {miu}")
 
@@ -191,8 +192,11 @@ def create_density_plot(data, miu, model, output, use_gradient=False, manual_xma
 
 def main():
     args = parse_arguments()
-    files = find_files()
-    data = load_data(files, args.model)
+    try:
+        files = find_files()
+        data = load_data(files, args.model)
+    except (FileNotFoundError, ValueError) as e:  # no table, or no dated LTR-RT in any
+        sys.exit(f"Error: {e}")
     create_density_plot(data, args.miu, args.model, args.output,
                         use_gradient=args.gradient, manual_xmax=args.xmax)
 

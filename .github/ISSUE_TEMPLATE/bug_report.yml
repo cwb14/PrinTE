@@ -22,6 +22,7 @@ body:
       options:
         - conda / mamba
         - container (Apptainer or Docker)
+        - Nextflow
         - pip
         - from source
     validations:

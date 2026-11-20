@@ -15,14 +15,15 @@ Because the real genome is ground truth, you can score the fit and ask whether T
 **increased or decreased** along the branch.
 
 You should already have a **time-scaled Newick tree** (`tree.nwk`) and **each tip's genome
-FASTA** (`<tip>.fa`, where `<tip>` is the exact tip name in the tree). Run
-[LTRquest](#annotating-ltr-rts-and-building-a-species-specific-library) on each tip's genome with
-`--out_prefix <tip>` to produce, per tip, an LTR-RT table `<tip>_depth0_clean_ltr.tsv` (age = the
-`p_dist` column, read by name) and an LTR-RT FASTA `<tip>_depth0_clean_ltr.fa`. So each tip has
-three files (genome, table, LTR-RT FASTA) which drive the three reconstructions below. Before you
-start, check that the tree and the files agree: `printe-track1 check --newick tree.nwk
---fasta-dir .` stops and names every tree tip without a `<tip>.fa` and every `.fa` without a tip. (Distance trees can be
-time-scaled with a tool such as [PATHd8](https://www2.math.su.se/PATHd8/).)
+FASTA** (`<tip>.fa`, where `<tip>` is the exact tip name in the tree). First check that the
+tree and the genomes agree: `printe-track1 check --newick tree.nwk --fasta-dir .` stops and
+names every tree tip without a `<tip>.fa` and every `.fa` without a tip. It counts every `.fa`
+in the folder, so run it while the folder holds only the genomes. Then run
+[LTRquest](ltr-annotation.md) on each tip's genome with `--out_prefix <tip>` to produce, per
+tip, an LTR-RT table `<tip>_depth0_clean_ltr.tsv` (age = the `p_dist` column, read by name) and
+an LTR-RT FASTA `<tip>_depth0_clean_ltr.fa`. So each tip has three files (genome, table, LTR-RT
+FASTA) which drive the three reconstructions below. (Distance trees can be time-scaled with a
+tool such as [PATHd8](https://www2.math.su.se/PATHd8/).)
 
 ### Step 1 - reconstruct the ancestor
 
@@ -53,9 +54,9 @@ Rscript R/ancestral_reconstruction_ltr_age.R \
     --newick tree.nwk --suffix _depth0_clean_ltr.tsv
 ```
 
-(`gs.R` needs `samtools` on PATH and builds `<file>.fai` automatically. `ltr_age.R` calls
-`grid/summary_stats.py` via `python` - keep it beside the R script, or pass `--summary_path` -
-and bins ages with defaults `--bins 50 --bin_max 0.15`.)
+(`gs.R` needs `samtools` on PATH and builds `<file>.fai` automatically. `ltr_age.R` runs
+`python -m printe.grid.summary_stats`, so run it in the `PrinTE` environment (or pass
+`--summary_path` to another copy), and bins ages with defaults `--bins 50 --bin_max 0.15`.)
 
 **Find your node.** `gs.R` writes `ancestral_genome_size.contMap.pdf` (node numbers show only
 with `--label_nodes`) and `ancestral_genome_size.ancestral_genome_sizes.tsv`. `ltr_age.R` writes
@@ -94,10 +95,10 @@ superfamily. The weights are per-insertion draw probabilities (PrinTE draws one 
 insertion, then a random library member of that superfamily), so element-count shares make the
 simulated mix match the real one; `--weights bp` gives bp shares instead, which over-weight
 long superfamilies. Use these ratios only with a library that holds every superfamily they
-name, the filler included: PrinTE draws a superfamily with no member in the library from the whole
-library instead. So build the library from the same LTRquest runs (their
-`<tip>_depth0_clean_ltr.fa`, see
-[Annotating LTR-RTs](#annotating-ltr-rts-and-building-a-species-specific-library)) and add the
+name, the filler included: PrinTE gives a superfamily with no member in the library no
+insertions, with a warning, and its weight goes to the others. So build the library from the
+same LTRquest runs (their `<tip>_depth0_clean_ltr.fa`, see
+[Annotating LTR-RTs](ltr-annotation.md)) and add the
 filler's sequences, as the [tutorial](../examples/arabidopsis/) does in its Step 5; the bundled
 library, for one, has no `mixture` superfamily, which LTRquest tables can name.
 
@@ -123,13 +124,13 @@ reconstructed above (the gs.R/ltr_age.R steps cover intact LTR-RTs only), so est
 your clade's present-day fragment + solo load, or use it as filler/deletion substrate. `-cl
 lib_clean.fa` is the cleaned TE library; for a more realistic ancestor, build a
 **species-specific** LTR-RT library from a close present-day relative
-(see [Annotating LTR-RTs](#annotating-ltr-rts-and-building-a-species-specific-library)) and pass it here.
+(see [Annotating LTR-RTs](ltr-annotation.md)) and pass it here.
 
 ### Step 4 - benchmark, evolve, and fit
 
-Optionally [benchmark](#benchmark-your-te-annotations-first) the burn-in (run your LTR pipeline on
+Optionally [benchmark](benchmarking.md) the burn-in (run your LTR pipeline on
 `burnin.fasta`; a high recall on a genome with a known TE landscape means later mismatches reflect
-**biology**, not annotation error). Then use the [grid search](#grid-search-finding-parameters-without-bias)
+**biology**, not annotation error). Then use the [grid search](grid-search.md)
 to find the insertion/deletion rates (and `sr`, `k`) whose terminal genome best matches the real
 one. Give the search the real genome's size in bp (a `.fai` index of the FASTA works for the
 scorer); only runs whose final genome falls inside your size band count as hits.

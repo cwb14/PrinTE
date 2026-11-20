@@ -38,13 +38,13 @@ elsewhere add `-B /path`, e.g. `apptainer exec -B /data ltrquest.sif ltrquest ..
 Two of its outputs matter here (with `--out_prefix mygenome`):
 
 - **`mygenome_depth0_clean_ltr.tsv`** - the LTR-RT table. Its first line is a `#`-prefixed
-  header. **`seq_id` is the `chrom:start-end` locus (1-based, both ends included) and the
-  LTR-LTR p-distance (the age proxy) is in the column named `p_dist`.** PrinTE reads that
-  column by name (`--pdist-col p_dist`), not by position. Pass the table to `bedtools.py
-  -pass_scn` for [benchmarking](#benchmark-your-te-annotations-first) and to the grid scorer (as
+  header. **`seq_id` is `chrom:start-end#class/superfamily/clade` (the locus 1-based, both ends
+  included) and the LTR-LTR p-distance (the age proxy) is in the column named `p_dist`.**
+  PrinTE reads that column by name (`--pdist-col p_dist`), not by position. Pass the table to
+  `printe-benchmark -pass_scn` for [benchmarking](benchmarking.md) and to the grid scorer (as
   `--ref-tsv` and the per-simulation `--exp-tsv-name`).
 - **`mygenome_depth0_clean_ltr.fa`** - a FASTA of the (unnested) LTR-RT sequences, with
-  RepeatMasker-style headers `>chrom:start-end#LTR/superfamily/family`.
+  RepeatMasker-style headers `>chrom:start-end#LTR/superfamily/clade`.
 
 **Build a species-specific library** from that FASTA. Kmer2LTR with `--perfect-ltr-rt 5p`
 rebuilds each element with two *identical* LTRs (as at the moment of insertion) and appends the

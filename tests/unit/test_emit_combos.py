@@ -46,3 +46,29 @@ def test_rates_span_the_requested_range(tmp_path):
     vals = sorted(float(x) for x in rates)
     assert vals[0] == 1e-11
     assert vals[-1] == 1e-9
+
+
+def _raw(tmp_path, **over):
+    args = {"--ins-start": "1e-9", "--ins-end": "1e-11", "--del-start": "1e-9",
+            "--del-end": "1e-11", **over}
+    flat = [x for kv in args.items() for x in kv]
+    return subprocess.run([sys.executable, "-m", "printe.grid.emit_combos", *flat,
+                           "--out", str(tmp_path / "combos.csv")], capture_output=True, text=True)
+
+
+def test_a_count_of_one_takes_the_single_value_of_start_equal_to_end(tmp_path):
+    rows = run(tmp_path, **{"--ins-start": "2e-10", "--ins-end": "2e-10", "--ins-count": "1"})
+    assert {r.split(",")[0] for r in rows[1:]} == {"2e-10"}
+    assert len(rows) - 1 == 1 * 2 * 2 * 2
+
+
+def test_no_combination_is_written_twice(tmp_path):
+    rows = run(tmp_path, **{"--ins-start": "2e-10", "--ins-end": "2e-10", "--ins-count": "3",
+                            "--sr-start": "90", "--sr-end": "90"})
+    assert len(rows[1:]) == len(set(rows[1:])) == 1 * 2 * 1 * 2
+
+
+def test_a_count_of_one_with_two_ends_is_refused_in_one_line(tmp_path):
+    p = _raw(tmp_path, **{"--ins-count": "1"})
+    assert p.returncode == 2
+    assert "--ins-count" in p.stderr and "Traceback" not in p.stderr

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Make contour plots of a Composite metric vs. pairs of parameters from an
-adaptive surrogate-guided search (guided_search.py / run_loop.py). Samples are
+adaptive surrogate-guided search (printe-grid / run_loop). Samples are
 NOT a uniform random grid: they cluster near the genome-size target and the
 insertion/deletion rates are drawn in log10 space, so the sensitivity report
 treats the data accordingly.
@@ -20,7 +20,7 @@ Requires:
   - scikit-learn  (RandomForest sensitivity)
 
 Example usage:
-  python contour_plot.py \
+  python -m printe.grid.contour_plot \
       --input composite_matrix.tsv \
       --metric Composite \
       --output sensitivity_contours.pdf \
@@ -32,6 +32,7 @@ Example usage:
 """
 
 import argparse
+from pathlib import Path
 
 import matplotlib
 import numpy as np
@@ -41,6 +42,7 @@ matplotlib.use("Agg")  # for non-interactive / cluster use
 import matplotlib.pyplot as plt
 from matplotlib.backends.backend_pdf import PdfPages
 from scipy.interpolate import griddata
+from scipy.spatial import QhullError
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.inspection import permutation_importance
 from sklearn.model_selection import KFold, cross_val_score
@@ -239,13 +241,23 @@ def print_report(df, metric_col, label, params_of_interest):
             )
     print("========================================")
 
-    # === Optimal parameter CI (profile-based, empirical 95%) ===
-    best_idx = df_metric.idxmin()
-    best_row = df.loc[best_idx]
-    best_score = df_metric.loc[best_idx]
+    # === Near-optimal ranges: the best 5% of the scored runs ===
+    # Imputed/failed rows carry a placeholder score, so they neither set the threshold nor
+    # count among the best runs.
+    imp = imputed_mask(df)
+    n_imp = int(imp.sum())
+    df_real = df[~imp]
+    real_metric = df_metric[~imp]
+    if real_metric.dropna().empty:
+        print(f"\nNo scored runs ({label}): no near-optimal ranges.")
+        return
 
-    threshold = df_metric.quantile(0.05)
-    df_top = df[df_metric <= threshold]
+    best_idx = real_metric.idxmin()
+    best_row = df.loc[best_idx]
+    best_score = real_metric.loc[best_idx]
+
+    threshold = real_metric.quantile(0.05)
+    df_top = df_real[real_metric <= threshold]
 
     print(f"\n=== Near-optimal parameter ranges – min/max over best 5% of runs ({label}) ===")
     print("    NOTE: a descriptive range of the best-scoring runs, NOT a confidence")
@@ -276,10 +288,6 @@ def print_report(df, metric_col, label, params_of_interest):
     # search uses — a RandomForest on log10-rates — and report a cross-validated
     # R² plus permutation importances.
     print(f"\n=== Sensitivity summary – RandomForest, cross-validated ({label}) ===")
-
-    imp = imputed_mask(df)
-    n_imp = int(imp.sum())
-    df_real = df[~imp]
 
     feat_names = []
     x_cols = []
@@ -312,7 +320,7 @@ def print_report(df, metric_col, label, params_of_interest):
         print()
 
         rf = RandomForestRegressor(
-            n_estimators=400, oob_score=True, random_state=0, n_jobs=-1
+            n_estimators=400, oob_score=True, random_state=0, n_jobs=1
         )
         cv = KFold(n_splits=min(5, n_rf), shuffle=True, random_state=0)
         cv_r2 = cross_val_score(rf, X, y, cv=cv, scoring="r2")
@@ -324,14 +332,14 @@ def print_report(df, metric_col, label, params_of_interest):
         print()
 
         perm = permutation_importance(
-            rf, X, y, n_repeats=20, random_state=0, n_jobs=-1, scoring="r2"
+            rf, X, y, n_repeats=20, random_state=0, n_jobs=1, scoring="r2"
         )
 
         print("  Per-parameter sensitivity (ranked by permutation importance):")
         print(f"    {'parameter':22s} {'perm. importance':>20s}   {'solo CV R²':>11s}")
         for i in np.argsort(perm.importances_mean)[::-1]:
             solo = cross_val_score(
-                RandomForestRegressor(n_estimators=300, random_state=0, n_jobs=-1),
+                RandomForestRegressor(n_estimators=300, random_state=0, n_jobs=1),
                 X[:, [i]], y, cv=cv, scoring="r2",
             ).mean()
             print(
@@ -500,6 +508,11 @@ def main():
             if len(x_surf) < 3:
                 print(f"Skipping ({x_param}, {y_param}) – only {len(x_surf)} points.")
                 continue
+            constant = [p for p, v in ((x_param, x_surf), (y_param, y_surf))
+                        if np.unique(v).size < 2]
+            if constant:
+                print(f"Skipping ({x_param}, {y_param}) – {constant[0]} takes one value.")
+                continue
 
             # ---- View window (filter bounds, else real-data range) ----
             x_lo_bound, x_hi_bound = param_filter_bounds[x_param]
@@ -517,7 +530,11 @@ def main():
             Xi, Yi = np.meshgrid(xi, yi)
 
             pts = np.column_stack((x_surf, y_surf))
-            Zi = griddata(pts, z_surf, (Xi, Yi), method="linear")
+            try:
+                Zi = griddata(pts, z_surf, (Xi, Yi), method="linear")
+            except QhullError:
+                print(f"Skipping ({x_param}, {y_param}) – the points lie on one line.")
+                continue
             nan_mask = np.isnan(Zi)
             if nan_mask.any():
                 Zi[nan_mask] = griddata(
@@ -590,8 +607,10 @@ def main():
             figures_made += 1
 
     if figures_made == 0:
-        raise ValueError(
-            "No plots were generated (no parameter pair had >= 3 real points)."
+        Path(args.output).unlink(missing_ok=True)
+        raise SystemExit(
+            "contour_plot: error: no contour plot was made: a plot needs two parameters "
+            "that vary (each with at least 2 values) over at least 3 runs."
         )
 
     print(f"\nSaved {figures_made} contour plots to multi-page PDF: {args.output}")

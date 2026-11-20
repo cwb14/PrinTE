@@ -29,10 +29,10 @@ that `maize_rice_arab_curated_TE.lib.gz` was built from.
 ## Not bundled
 
 `ltr-db.fa.gz`, the LTR-RT exemplar database, is 38 MB and no code path reads it, so it
-ships as a release asset rather than a repository file:
+ships as an asset of the v1.0.0 release rather than a repository file:
 
 ```bash
-make fetch-data          # downloads it into this directory
+make fetch-data          # downloads it into this directory and checks its sha256
 ```
 
 `printe.paths` finds it here, or wherever `$PRINTE_DATA` points.

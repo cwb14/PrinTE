@@ -48,3 +48,57 @@ def test_start_size_is_bases_not_bytes(tmp_path):
 
 def test_trajectory_header_says_bp():
     assert r"iteration\tgenome_size_bp" in PRINTE_SH.read_text()
+
+
+# The table this module carried before it read cutpaste_common.TSD_RULES (expected TSD length
+# per insertion, bp): every family must keep its value.
+OLD_TSD_MEANS = {
+    ("ltr", "copia"): 5.0, ("ltr", "gypsy"): 5.0, ("ltr", "solo"): 5.0, ("ltr", "ty3"): 5.0,
+    ("ltr", "unknown"): 5.0, ("ltr", "crm"): 5.0, ("ltr", "trim"): 5.0,
+    ("dna", "harbinger"): 3.0, ("dna", "mariner"): 2.0,
+    ("dnaauto", "helitron"): 0.0, ("dna", "helitron"): 0.0, ("dnanona", "helitron"): 0.0,
+    ("mite", "stow"): 6.0, ("mite", "tourist"): 6.0,
+    ("sine", "trna"): 12.5, ("sine", "unknown"): 12.5,
+    ("line", "l1"): 12.5, ("line", "unknown"): 12.5, ("line", "rte"): 12.5,
+    ("dnaauto", "cacta"): 3.0, ("dna", "cacta"): 3.0, ("dnanona", "cacta"): 3.0,
+    ("dna", "hat"): 6.5, ("dnanona", "hat"): 6.5, ("dnaauto", "hat"): 6.5,
+    ("dnaauto", "mudr"): 8.5, ("dnanona", "mule"): 8.5, ("dna", "mudr"): 8.5,
+    ("dnaauto", "mule"): 8.5,
+    ("dna", "dta"): 6.5, ("mite", "dta"): 6.5,
+    ("dna", "dtc"): 3.0, ("mite", "dtc"): 3.0,
+    ("dna", "dth"): 6.0, ("mite", "dth"): 6.0,
+    ("dna", "dtm"): 8.5, ("mite", "dtm"): 8.5,
+    ("dna", "dtt"): 6.0, ("mite", "dtt"): 6.0,
+    ("dnaauto", "cactg"): 3.0, ("dnaauto", "mle"): 6.0,
+    ("dnaauto", "pile"): 6.0, ("dnaauto", "pole"): 6.0,
+    ("dnanona", "cactg"): 3.0, ("dnanona", "mle"): 6.0, ("dnanona", "muletir"): 8.5,
+    ("dnanona", "pile"): 6.0, ("dnanona", "pole"): 6.0,
+    ("dnanona", "tourist"): 6.0, ("dnanona", "unknown"): 6.0,
+    ("dna", "mutator"): 8.5, ("dna", "tc1_mariner"): 6.0, ("dna", "unknown"): 6.0,
+}
+
+
+def test_expected_tsd_lengths_are_the_midpoints_of_the_inserter_rules():
+    from printe import cutpaste_common as cc
+    from printe.estimate_genome_size import expected_tsd_length
+    assert set(OLD_TSD_MEANS) == set(cc.TSD_RULES)
+    for (c, s), (lo, hi) in cc.TSD_RULES.items():
+        assert expected_tsd_length(c, s) == (lo + hi) / 2 == OLD_TSD_MEANS[(c, s)]
+        assert expected_tsd_length(c.upper(), s.title()) == (lo + hi) / 2
+    assert expected_tsd_length("Weird", "family") == cc.DEFAULT_TSD == 5.0
+    assert expected_tsd_length("", "") == 5.0
+
+
+def test_rate_options_say_per_bp_per_generation():
+    import subprocess
+    import sys
+    out = subprocess.run([sys.executable, "-m", "printe.estimate_genome_size", "--help"],
+                         capture_output=True, text=True, check=True).stdout
+    assert " ".join(out.split()).count("per bp per generation (PrinTE passes -F)") == 2
+
+
+def test_expected_tsd_lengths_follow_the_inserter_table(monkeypatch):
+    from printe import cutpaste_common as cc
+    from printe.estimate_genome_size import expected_tsd_length
+    monkeypatch.setitem(cc.TSD_RULES, ("dna", "newfamily"), (4, 9))
+    assert expected_tsd_length("DNA", "NewFamily") == 6.5

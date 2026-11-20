@@ -4,13 +4,13 @@
 [![Container](https://img.shields.io/badge/container-ghcr.io-blue)](https://github.com/cwb14/PrinTE/pkgs/container/printe)
 [![Nextflow](https://img.shields.io/badge/nextflow-%E2%89%A523.10-brightgreen)](https://www.nextflow.io/)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](pyproject.toml)
-[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+[![License: GPL-3.0-or-later](https://img.shields.io/badge/License-GPL--3.0--or--later-blue.svg)](LICENSE)
 
 **PrinTE** evolves a genome one generation at a time. Starting from a real or synthetic
 genome, it repeatedly **mutates** the DNA, **inserts** new transposable elements (TEs), and
-**excises** old ones, writing a genome FASTA, an annotation BED, and an evolved TE library
-for every generation you sample. It is built for plant-genome-scale data and runs on a laptop
-or a cluster.
+**excises** old ones, writing a genome FASTA and an annotation BED for every generation you
+sample, and the evolved TE library of the last. It is built for plant-genome-scale data and
+runs on a laptop or a cluster.
 
 New here? Run the [Arabidopsis tutorial](examples/arabidopsis/).
 
@@ -31,9 +31,9 @@ PrinTE is four tools in one:
    selection against gene disruption, and chromatin bias.
 2. **A grid search** that finds the evolutionary parameters which best reproduce a real
    genome - in an unbiased, reproducible way - rather than hand-tuning by eye.
-3. **A benchmarking tool** because PrinTE knows exactly where every TE is, you can run your
+3. **A benchmarking tool**: because PrinTE knows exactly where every TE is, you can run your
    TE-annotation pipeline on a simulated genome and measure how well it recovers the truth.
-4. **Utilities for two directions of time** reconstructing a clade's *past* and evolving it
+4. **Utilities for two directions of time**: reconstructing a clade's *past* and evolving it
    to the present, or projecting a present-day genome into the *future*.
 
 > **PrinTE works from your TE annotations, so its conclusions are only as good as those
@@ -43,8 +43,8 @@ PrinTE is four tools in one:
 
 > **Scope note - PrinTE is LTR-RT-centric.** PrinTE simulates *all* TE classes, but its
 > genome-size dynamics (solo-LTR formation, length-biased loss, LTR-RT dating) and its
-> grid-search **scoring** are built around **LTR retrotransposons** since theyre the dominant driver of
-> plant genome-size evolution. Non-LTR TEs are simulated and tracked, but the size signal you
+> grid-search **scoring** are built around **LTR retrotransposons**, since they are the dominant
+> driver of plant genome-size evolution. Non-LTR TEs are simulated and tracked, but the size signal you
 > reconstruct and fit is an LTR-RT signal. The annotation, library-building, and ancestral-
 > reconstruction steps below therefore focus on LTR-RTs (see
 > [Annotating LTR-RTs](docs/ltr-annotation.md)).
@@ -66,14 +66,16 @@ your own space.
 ```bash
 mamba install -y -c conda-forge apptainer     # skip if `apptainer --version` already works
 
-apptainer pull printe.sif docker://ghcr.io/cwb14/printe:latest
+apptainer pull printe.sif docker://ghcr.io/cwb14/printe:1.0.4
 
 ./printe.sif --version
 ```
 
-You should see `PrinTE 1.0.4`. **The image is the program** - run it as `./printe.sif`
-followed by the usual options. Nothing was installed anywhere else, `ls` shows you the
-whole of PrinTE, and `rm printe.sif` removes it. Apptainer makes your current directory
+You should see `PrinTE 1.0.4`. (Each version's image is built when that version is
+released, so the `1.0.4` image exists from the v1.0.4 release on.) **The image is the
+program** - run it as `./printe.sif` followed by the usual options. `ls` shows you the whole
+of PrinTE, and `rm printe.sif` removes it; Apptainer also keeps a download cache in your home
+directory, which `apptainer cache clean` empties. Apptainer makes your current directory
 visible inside the image, so results land where you ran the command.
 
 In the examples below, wherever you see `printe`, type `./printe.sif` instead (or the full
@@ -82,8 +84,9 @@ path to it, if you are working in a different directory).
 <details>
 <summary><b>Optional:</b> type <code>printe</code> from anywhere instead of <code>./printe.sif</code></summary>
 
-This is the only step in these instructions that changes anything outside the current
-folder. It writes one small launcher and adds one line to `~/.bashrc`. Re-running it is
+Apart from Apptainer's cache, this is the only step in these instructions that changes
+anything outside the current folder. It writes one small launcher and adds one line to
+`~/.bashrc`. Re-running it is
 harmless, and the last line tells you how to undo it.
 
 ```bash
@@ -121,9 +124,9 @@ on your PATH - without it the quick start below will not run. You can also call
 
 Remember to `conda activate PrinTE` in every new terminal.
 
-If `printe --version` fails with `apptainer: not found`, you have a leftover wrapper from
-route 1 shadowing this install. Run `command -v printe` to confirm, then
-`rm ~/.local/bin/printe`.
+If `printe --version` fails with `apptainer: not found` or `'run-singularity': No such file
+or directory`, you have a leftover launcher from route 1 shadowing this install. Run
+`command -v printe` to confirm, then `rm ~/.local/bin/printe`.
 
 ### 3. Nextflow - if you want to run many parameter sets, or use a cluster
 
@@ -166,7 +169,7 @@ printe --burnin_only -sz 100Mb -cn 1 -P 4 -itp 10
 printe -sz 135Mb -cn 5 -P 25 -itp 21 -ir 1e-6 -dr 4e-6 -ge 30000 -st 10000 -t 20
 
 # 3) Start from YOUR genome instead of a simulated one. The BED must be in PrinTE's
-#    format (see docs/file-formats.md), and -i should be your clade's TE library.
+#    format (see "Bringing your own genome" below), and -i should be your clade's TE library.
 printe -f genome.fasta -b genome.bed -i my_TE.lib -ge 20000 -st 10000
 ```
 
@@ -182,8 +185,9 @@ printe --burnin_only -sz 100Mb -cn 1 -P 4 -itp 10 -cl lib_clean.fa
 ```
 
 **If something fails,** look at `pipeline.error` in the directory you ran from. On a
-successful run it contains only a start banner, so anything else in it is the real problem.
-[Troubleshooting](docs/troubleshooting.md) covers the common ones.
+successful run it holds only banners, warnings and notes, so an error message or a traceback
+in it is the real problem. A mistake on the command line is reported on the terminal before
+any log is written. [Troubleshooting](docs/troubleshooting.md) covers the common ones.
 
 ## What comes with PrinTE
 
@@ -240,6 +244,7 @@ Then, depending on what you are doing:
 | [Track 2 - present to future](docs/track2-present-to-future.md) | Project a genome forward and scan for stability |
 | [Nextflow](docs/nextflow.md) and [AWS Batch](docs/aws-batch.md) | Running sweeps on a cluster or on AWS |
 | [Custom TE libraries](docs/custom-te-library.md) | Assembling a library by hand |
+| [The run folder](docs/run-folder.md) | Every file a run writes, `--continue`, and starting from your own genome |
 | [Troubleshooting](docs/troubleshooting.md) | Read `pipeline.error` first. Also memory, offline runs, and the compiler |
 | [Manuscript figures](manuscript_figures/) | The paper's figures and the scripts that drew them |
 
@@ -278,16 +283,21 @@ A PrinTE run has two phases:
 
 - **Phase 1 - burn-in.** Build a starting genome: a synthetic genome seeded with genes and TEs.
   Skipped if you supply your own genome (`--fasta`/`--bed`) or resume a run (`--continue`).
-- **Phase 2 - generation loop.** For each step, *mutate → insert → excise → rebuild the TE
-  library*, then write `gen<N>_final.{fasta,bed,lib}`.
+- **Phase 2 - generation loop.** For each step: *mutate* the whole genome for the step's
+  generations, *insert* new TEs, *mutate the new TEs* for the part of the step after their
+  insertion (a decay-sampled window: the earliest insertion of the step gets the longest),
+  *excise*, then *rebuild the TE library* from the genome's intact TEs. The next step copies
+  from that library, so new copies carry the mutations of their source element. Each step
+  writes `gen<N>_final.{fasta,bed,lib}`.
 
 PrinTE models both **copy-and-paste** (Type 1) and **cut-and-paste** (Type 2) transposition.
-Families flagged `cutpaste` in the `transposition` column of `ratios.tsv` are excluded from
-replicative amplification, but real cut-and-paste transposons often do not precisely conserve copy 
-number in a 1:1 way. PrinTE controls the balance between excision and successful re-insertion 
-is set by `--cutpaste_reinsertion` (default 1.0: each excision is repaid by exactly one re-insertion, 
-conserving copy number).  Set the ratio <1.0 for a net loss (failed re-insertion) or >1.0 for net 
-amplification (insertions without excision). 
+Families flagged `cutpaste` in the `transposition` column of `ratios.tsv` never copy
+themselves. Instead, each intact member a step deletes is re-inserted, from its own family,
+in the next step. Real cut-and-paste transposons do not always conserve copy number, so
+`--cutpaste_reinsertion` sets the average number of re-insertions per excision: 1.0 (the
+default) re-inserts each excised element once, below 1.0 gives a net loss (failed
+re-insertion), and above 1.0 a net gain. An excision whose family has no member left in the
+step's library to copy from is not repaid: its debt is dropped, with a log line.
 
 ### Phase 1 - the burn-in genome
 
@@ -336,9 +346,13 @@ PrinTE's burn-in is flexible enough to mimic the composition of almost any real 
    fragmented columns drawn separately), then a random library member of that superfamily.
    So `LTR/Gypsy` at `0.19` means 19% of new intact insertions are Gypsy; `--intact_TE_percent`
    and `--frag_TE_percent` set only the total TE amount, and the bp per superfamily also
-   depends on the lengths of its members. `printe-track1 ratios` writes weights as element-count
-   shares by default (`--weights bp` for bp shares).
-   A ready-made `ratios_ltr_only.tsv` is included for LTR-only studies.
+   depends on the lengths of its members. A superfamily with no member in the library gets no
+   draws, with a warning, and its weight goes to the others. Lines starting with `#` are
+   comments, and a malformed row stops the run with its file and line. In Phase 2 the weights
+   choose the superfamilies of born TEs and, with fixed rates, of the copy-and-paste
+   insertions; with variable rates, new copies follow the genome's own intact TEs (see below).
+   `printe-track1 ratios` writes weights as element-count shares by default (`--weights bp`
+   for bp shares). A ready-made `ratios_ltr_only.tsv` is included for LTR-only studies.
 
 **Key burn-in parameters:**
 
@@ -353,7 +367,8 @@ PrinTE's burn-in is flexible enough to mimic the composition of almost any real 
 - **`--mutation_bins`** - supply an explicit TE age distribution (a 3-column `start end frequency`
   file) instead of the decay model. **This is how the past→present track injects a reconstructed
   ancestral age distribution** (overrides `--TE_mut_k`/`--TE_mut_Mmax`).
-- **`--burnin_only`** - build the burn-in and stop (no `-ge`/`-st` needed).
+- **`--burnin_only`** - build the burn-in and stop (no `-ge`/`-st` needed, and no
+  `ltr_mutator`, which only Phase 2 runs).
 
 ### Phase 2 - evolving the genome
 
@@ -371,36 +386,46 @@ Constant TE insertion and deletion **per base of genome per generation**.
 
 #### Variable rates
 
-Insertion and deletion scale with the genome's current TE content. Rates are specified **per
-intact TE per generation** and converted internally to per-base rates; accumulated TE mutations
-are inherited by new copies.
+Insertion and deletion scale with the genome's current composition. In each step, the
+numbers of insertions, deletions and births are Poisson draws with the means below.
 
-- **`--insert_rate` / `--delete_rate`** - insertions/deletions per intact TE per generation.
-- **`--birth_rate`** - occasionally resamples from the **original** library (`--TE_lib`),
-  modeling horizontal transfer or revival of an extinct lineage (default 1e-8). With
-  `--birth_rate 0`, only existing intact TEs propagate.
+- **`--insert_rate`** - insertions per generation per intact copy-and-paste TE: the mean is
+  `--insert_rate` × the intact TEs of copy-and-paste families × the generations, and each
+  family's share of the new copies is its share of those intact TEs.
+- **`--delete_rate`** - deletions per generation per unit of disrupted-gene weight: the
+  mean is `--delete_rate` × the summed weights (see `--sigma`) of the genes that TEs
+  disrupt × the generations. A genome with no disrupted gene loses no TEs.
+- **`--birth_rate`** - births per generation per TE of the starting genome, copied from the
+  original library, modeling horizontal transfer or the revival of a lost lineage (default
+  1e-8; 0 turns it off): the mean is `--birth_rate` × N0 × the generations, where N0 is the
+  number of TEs in the starting genome, counted once per run. The **original** library is
+  `lib_clean.fa` (or `--clean_lib`), and the superfamilies of born TEs are drawn by the
+  `ratios.tsv` weights. Runs started from `--fasta`/`--bed` have births too.
 
 **Selective constraint** (variable mode). PrinTE treats genes as selectively constrained and
 TEs + intergenic DNA as neutral.
 
-- **`--sigma`** - how unevenly constraint is spread across genes (log-normal). Low → most genes
-  similarly constrained; high → a few highly constrained, the rest mild. Visualized in
-  `lognormal_distribution.pdf`.
+- **`--sigma`** - how unevenly constraint is spread across genes. Each gene's weight is drawn
+  once per run from a log-normal distribution (μ = σ², σ) and kept in `gene_selection.tsv`.
+  Low → most genes similarly constrained; high → a few highly constrained, the rest mild. A
+  higher σ also raises the mean weight, exp(1.5σ²), and with it the deletion rate. Visualized
+  in `lognormal_distribution.pdf`.
 - **`--sel_coeff`** - by default PrinTE does not purge TEs by fitness; set this to make more
   deleterious (gene-disrupting) insertions more likely to be deleted.
 - **`--promoter-boundary`** - bp up/downstream of a gene where an overlapping TE still counts as
   disrupting that gene.
 
-**Chromatin bias.** TEs may insert/delete more readily in euchromatin. PrinTE approximates
-euchromatin as the neighborhood of genes.
+**Chromatin bias** (variable mode). TEs may insert/delete more readily in euchromatin. PrinTE
+approximates euchromatin as the neighborhood of genes, which moves with the genes as
+insertions shift them.
 
 - **`--chromatin_buffer`** - bp around genes treated as euchromatin.
 - **`--chromatin_bias_insert` / `--chromatin_bias_delete`** - euchromatin bias for insertion / deletion.
 
 **LTR / length dynamics** (both modes).
 
-- **`--solo_rate`** - when an intact LTR-RT is removed, the % chance it leaves a **solo-LTR**
-  rather than disappearing entirely.
+- **`--solo_rate`** - when an intact LTR-RT (one carrying `~LTRlen`) is removed, the % chance
+  it leaves a **solo-LTR** rather than disappearing entirely.
 - **`--k`** - length bias of deletion: longer elements (more prone to unequal recombination) are
   removed faster. `--k 0` disables it. See `weighted_candidate_selection.pdf`.
 
@@ -414,89 +439,110 @@ shaped by genome composition, selection, and chromatin.
 - **`--mutation_rate` / `--TsTv`** - DNA substitution rate per bp per generation, and the
   transition/transversion ratio.
 - **`--max_size` / `--min_size`** - stop Phase 2 early once a regression projection of the
-  terminal genome size is *confidently* above (`--max_size`) or below (`--min_size`) a bound
-  (e.g. `1G`, `100M`). Handy for parameter scans that would otherwise blow up or collapse.
-  Early projections can overshoot the final size by several percent, so give the bounds some room.
+  terminal genome size is *confidently* above (`--max_size`) or below (`--min_size`) a bound,
+  given in bp or with a k, M or G suffix, where 1G = 1e9 bp (e.g. `800M`, `1.5G`). Handy for
+  parameter scans that would otherwise blow up or collapse. Early projections can overshoot
+  the final size by several percent, so give the bounds some room.
 - **`--fasta` / `--bed`** - start from your own genome + PrinTE-format BED (skips the burn-in;
   see [Bringing your own genome](#bringing-your-own-genome)).
 - **`--continue`** - resume from the last completed generation in the working directory. Combine
-  with a larger `--generation_end` (and new rates) to **extend** a finished run.
+  with a larger `--generation_end` (and new rates) to **extend** a finished run; with unchanged
+  settings it gives the same genome as an uninterrupted run. Give the run's own `--seed` and
+  `--step`: PrinTE checks them against `printe_state.tsv` and stops if they differ. Details,
+  also for folders of earlier PrinTE versions:
+  [Resuming and extending a run](docs/run-folder.md#resuming-and-extending-a-run).
 - **`--model`** - substitution model for LTR-RT dating (`raw`, `K2P`, `JC69`; default `K2P`).
 - **`--pergen_select`** - how many generations get the (slower) per-generation LTR-RT dating
   analysis (default 2 = first + last).
-- **`--ex_LTR`** - drop library LTR-RTs that lack a detectable LTR.
-- **`--postproc`** - date LTR-RTs and make the plots and reports (off by default).
-- **`--keep_temps`** - keep intermediate files.
-- **`--seed` / `--threads`** - reproducibility and parallelism.
+- **`--ex_LTR`** - drop library LTR-RTs that lack a detectable LTR (when PrinTE processes
+  `--TE_lib`; a `--clean_lib` is used as given).
+- **`--postproc`** - date the intact LTR-RTs and make the plots and reports (off by default).
+  A step that fails is recorded in `pipeline.error`, the remaining steps still run, and PrinTE
+  exits non-zero. To add post-processing to a finished run, rerun its command with
+  `--continue --postproc` and the same `-ge`: PrinTE runs only the post-processing and leaves
+  the simulated generations as they are.
+- **`--keep_temps`** - keep intermediate files, including every generation's `.lib` (only the
+  last is kept otherwise).
+- **`--seed` / `--threads`** - reproducibility and parallelism. The seed is a whole number from
+  0 to 2^64 - 1 (default 42), and the same seed gives the same result at any `--threads`.
 
 ### Outputs
 
-For each sampled generation, the primary outputs are the **genome**, its **annotation**, and
-the **evolved TE library**:
+For each sampled generation, the primary outputs are the **genome** and its **annotation**. The
+last generation also keeps its **evolved TE library** (earlier ones are removed unless
+`--keep_temps`):
 
 ```bash
 ls gen40000_final.*
 gen40000_final.fasta   # genome
 gen40000_final.bed     # gene + TE coordinates (PrinTE BED, see below)
-gen40000_final.lib     # FASTA of intact TEs eligible to transpose next generation
+gen40000_final.lib     # FASTA of the intact TEs that can transpose in the next step
 ```
 
-The `.lib` is a FASTA whose headers are the bare feature IDs of the surviving intact TEs (e.g.
-`>tuteh_AC183372_584#LTR/unknown~LTRlen:126`). You can inspect it (`grep '>' gen40000_final.lib`)
-or feed it to a later run via `--clean_lib`.
+In the `.lib`, each LTR-RT has its 3' LTR replaced by a copy of its 5' LTR, as at insertion,
+and the set is resampled by length toward the original library's lengths. Its headers are the
+bare feature IDs (e.g. `>tuteh_AC183372_584#LTR/unknown~LTRlen:126`). You can inspect it
+(`grep '>' gen40000_final.lib`) or feed it to a later run via `--clean_lib`.
 
-The **BED** has six tab-separated columns - `chromosome`, `start`, `end`, `feature_ID`, `TSD`,
-`strand` (coordinates are 0-based, half-open):
+The **BED** has seven tab-separated columns - `chromosome`, `start`, `end`, `feature_ID`,
+`TSD`, `strand`, `element_ID` (coordinates are 0-based, half-open):
 
 ```text
-chr1  1857719  1859314  tuteh_AC183372_584#LTR/unknown~LTRlen:126;CUT_BY:Os2721#DNAnona/hAT   CATTC  +
-chr1  1859314  1859734  Os2721#DNAnona/hAT;NESTED_IN:tuteh_AC183372_584#LTR/unknown~LTRlen:126 CTTCCG +
-chr1  1862094  1863435  TE_00016444_FRAG#MITE/DTA                                              NA     -
-chr1  1869245  1869502  anysaf_AC211487_11211#LTR/Ty3~LTRlen:257_SOLO                          GCGCG  -
+chr1  1857719  1859314  tuteh_AC183372_584#LTR/unknown~LTRlen:126;CUT_BY:Os2721#DNAnona/hAT     CATTC   +  e0.41
+chr1  1859314  1859734  Os2721#DNAnona/hAT;NESTED_IN:tuteh_AC183372_584#LTR/unknown~LTRlen:126  CTTCCG  +  e20000.7
+chr1  1859740  1860355  tuteh_AC183372_584#LTR/unknown~LTRlen:126;CUT_BY:Os2721#DNAnona/hAT     CATTC   +  e0.41
+chr1  1862094  1863435  TE_00016444_FRAG#MITE/DTA                                               NA      -  e0.42
+chr1  1869245  1869502  anysaf_AC211487_11211#LTR/Ty3~LTRlen:257_SOLO                           GCGCG   -  e10000.12
 ```
 
-- `Os2721#DNAnona/hAT` is **nested inside** `tuteh_AC183372_584#LTR/unknown` (which is therefore
-  tagged `CUT_BY`).
+- `Os2721#DNAnona/hAT` is **nested inside** `tuteh_AC183372_584#LTR/unknown`, which it split in
+  two: both pieces are tagged `CUT_BY` and share the host's element ID. The 6 bp between the
+  nested TE and the second piece are its target-site duplication.
 - `_FRAG` marks a fragmented element, `_SOLO` a solo-LTR. Neither is intact, so neither can
   transpose, but both remain available for deletion.
+- The **element ID** `e<G>.<K>` is shared by every piece of one element: G is the generation
+  that inserted it (0 for the genome the run started from), K its order of insertion on the
+  chromosome.
 
-Other useful files:
-
-- **`gen<N>_mut.txt`** - the per-generation mutation report (mutations introduced this step,
-  and the accumulated substitution distance from the burn-in genome).
-- **`burnin.stat`** - composition of the burn-in (bp, % genes, % intact/fragmented TE).
-- **`pipeline.report`** - insertions (nested/non-nested) and deletions per generation.
-- **`pipeline.log` / `pipeline.error`** - full run log and error log. Both are always created;
-  on success `pipeline.error` holds only a start banner, so **if a run dies, read
-  `pipeline.error` for the traceback.**
-- **Figures** (with `--postproc`) - `percent_TE.pdf` (TE fraction over time), `solo_intact.pdf` (solo:intact ratio),
-  `stat_intact_plot.pdf`/`stat_frag_plot.pdf` (superfamily counts), `genome_size_plot.pdf`,
-  `all_LTR_density.pdf` (LTR-RT age distribution across generations).
-
-If `--birth_rate` was used, count horizontally acquired TEs with:
-
-```bash
-grep 'Number of born TEs to insert' pipeline.log
-```
+The mutation reports, the cut-and-paste debt, the run state that `--continue` reads, the logs
+and the figures are described in [The run folder](docs/run-folder.md#what-a-run-writes).
 
 ### Bringing your own genome
 
-To skip the burn-in (`--fasta genome.fasta --bed genome.bed`), your BED must be in the same
-**PrinTE BED** format PrinTE writes (shown above): 6 tab-separated columns
-(`chromosome  start  end  feature_ID  TSD  strand`), 0-based half-open coordinates, where:
+To skip the burn-in (`--fasta genome.fasta --bed genome.bed`), your BED needs the first six
+columns of the **PrinTE BED** (shown above): `chromosome  start  end  feature_ID  TSD  strand`,
+with 0-based half-open coordinates, where:
 
-- `feature_ID` ends in `#class/superfamily` matching a row in `ratios.tsv` (genes are named
-  `gene1`, `gene2`, … with no `#`);
-- **LTR-RTs must carry `~LTRlen:<N>`** (the LTR length in bp) or they will not be treated as
-  intact LTR elements;
+- `feature_ID` ends in `#class/superfamily` matching a row in `ratios.tsv` (genes have no `#`,
+  e.g. `gene1`, `gene2`, …);
+- **LTR-RTs must carry `~LTRlen:<N>`** (the LTR length in bp), or they never enter the TE
+  library (so never transpose) and never leave solo-LTRs;
 - `TSD` is the target-site-duplication sequence, or `NA` if none;
+- rows lie on the FASTA's sequences, within their length, and never overlap: an element with
+  another inside it is written as pieces on either side, as in the BED above;
 - the easiest non-nested starting line looks like:
   `chr1  20000  25000  myCopia_1#LTR/Copia~LTRlen:430  ATGCA  +`.
 
-The two supported ways to obtain a valid BED without hand-editing are: **(a)** let PrinTE build a
-burn-in (Track 1), or **(b)** import a TEgenomeSimulator genome with `util/gff_to_bed.py`
-(Track 2). If you omit `-i/--TE_lib` here, new insertions are drawn from the bundled default
-library - supply `-i your_TE.lib` (RepeatMasker headers) so they match your organism.
+PrinTE checks the BED before any work and stops at the first problem, naming your file and
+line. A seventh column of element IDs, as PrinTE writes, says exactly which rows are pieces of
+one element; without it PrinTE links the pieces by their names, which is approximate. Your
+files are never changed: the run starts from a copy that is its generation 0, also in
+post-processing, whatever your files are called. Details:
+[Starting from your own genome](docs/run-folder.md#starting-from-your-own-genome).
+
+The two supported ways to obtain a valid BED without hand-editing are **(a)** let PrinTE build
+a burn-in (Track 1), or **(b)** convert a TEgenomeSimulator genome (Track 2):
+
+```bash
+python -m printe.util.gff_to_bed TEgenomeSimulator.gff TEgenomeSimulator.bed --lib lib_clean.fa
+```
+
+The converter turns the GFF's 1-based closed coordinates into BED's 0-based half-open ones,
+gives the pieces of each TE one element ID when the GFF names identify elements, and copies
+each LTR-RT family's `~LTRlen` from the library PrinTE processed (`lib_clean.fa`); see
+[Track 2](docs/track2-present-to-future.md) for what it checks. If you omit `-i/--TE_lib`
+here, new insertions are drawn from the bundled default library - supply `-i your_TE.lib`
+(RepeatMasker headers) so they match your organism.
 
 ---
 ## Requirements & supported systems
@@ -504,5 +550,23 @@ library - supply `-i your_TE.lib` (RepeatMasker headers) so they match your orga
 Supported on **Linux** and **macOS**. Tested on macOS 14.6.1 (Apple M2 Pro, 16 GB RAM) and
 Ubuntu 22.04.5 LTS (AMD EPYC 7763). Requires ~2 GB RAM minimum; 16 GB+ and 4+ cores are
 recommended. A source install needs a network connection once, to clone Kmer2LTR on the first
-`--postproc` run; the container needs none. The `ltr_mutator` binary is compiled from
-source on first use (`g++ -std=c++17 -O3 -fopenmp`), and again whenever the existing one won't run.
+`--postproc` run; the container needs none. PrinTE compiles its own `ltr_mutator` from
+source on first use (`g++ -std=c++17 -O3 -fopenmp`), and again whenever that build won't run
+or was built from another version of PrinTE (`ltr_mutator -version` must print
+`ltr_mutator api 3`). A binary you chose (`PRINTE_MUTATOR`, or an `ltr_mutator` elsewhere on
+your `PATH`) is never rebuilt: if it fails that check, the run stops and says how to rebuild it.
+
+## Citation
+
+If you use PrinTE, please cite the paper and the version you used (`printe --version`):
+
+> Benson CW, Chen TH, Thomson SJ, Deng CH, Ou S. PrinTE: a forward simulation framework for
+> studying the role of transposable elements in genome expansion and contraction.
+> *Nature Communications* 17, 11126 (2026). https://doi.org/10.1038/s41467-026-78884-0
+
+[CITATION.cff](CITATION.cff) holds the same in machine-readable form.
+
+## License
+
+PrinTE is free software under the GNU General Public License, version 3 or any later version
+(GPL-3.0-or-later); see [LICENSE](LICENSE).

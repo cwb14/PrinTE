@@ -1,212 +1,76 @@
 #!/usr/bin/env python3
 """Count solo-LTRs vs intact LTR-RTs in PrinTE BED files and report the ratio.
 
-Definitions are taken directly from PrinTE's own code so the numbers match
-what PrinTE itself would report:
+Categories come from printe.te_classify, the one definition every PrinTE tool uses:
 
-  * Intact LTR-RT  -- as in printe/extract_intact_LTR.py:
-      non-gene, feature_ID has NO "_FRAG", NO "_SOLO",
-      TE_class == "LTR", and the element is NOT *disrupted* (see below).
+  * Intact LTR-RT  -- category INTACT with TE class "LTR": not a _FRAG or _SOLO
+      feature, not a piece of a TE that a nested insertion split, and not cut.
 
-  * SoloLTR        -- as in printe/util/plot_solo_intact.py, refined:
-      feature_ID has "_SOLO", NO "_FRAG", TE_class == "LTR",
-      and the solo remnant is NOT *disrupted* by a later TE insertion.
+  * SoloLTR        -- category SOLO: a _SOLO feature with no CUT_BY of its own.
+      A solo cut by a later insertion is counted as "disrupted solo".
 
-  * "disrupted"    -- exactly printe/TE_exciser.py
-                      qualifies_as_intact_ltr():
-      the first ';' attribute contains "CUT_BY", OR another record
-      within +/-100 BED records has identical TSD and strand and a
-      NAME that is an exact-or-prefix match (the element was split in
-      two by a nested insertion).  Disruption is only tested for
-      records that carry at least one ';' supplemental attribute,
-      mirroring extract_intact_LTR.py.
+  * solo:intact ratio -- solo / intact (defined as 0.0 when both are 0; reported
+      as inf when solo > 0 while intact == 0).
 
-  * solo:intact ratio -- solo / intact (as in plot_solo_intact.py;
-      defined as 0.0 when both are 0; reported as +inf with a warning
-      if solo > 0 while intact == 0).
-
-The +/-100 neighbour test is evaluated over a bounded sliding window, so
-arbitrarily large BED files stream in O(window) memory -- the BED is never
-loaded whole.
-
-Stdlib only (argparse, re, os, sys, collections).
+The BED is read whole (one row per TE or gene).
 """
 import argparse
 import os
 import re
 import sys
-from collections import defaultdict, deque
+from collections import defaultdict
 
-NEIGHBORHOOD = 100  # records before/after, inclusive -- matches PrinTE
-
-
-# --------------------------------------------------------------------------- #
-# Parsing helpers (kept byte-identical in spirit to PrinTE's parsers)
-# --------------------------------------------------------------------------- #
-def parse_attributes(name):
-    """Split BED NAME into (feature_id, [supplemental attributes])."""
-    if ";" in name:
-        parts = name.split(";")
-        return parts[0], parts[1:]
-    return name, []
-
-
-def extract_te_class(feature_id):
-    """feature_ID 'te_name#TE_class/TE_superfamily[~junk]' -> (class, super).
-
-    Returns (None, None) when there is no '#': genes and malformed IDs.
-    """
-    try:
-        _, rest = feature_id.split("#", 1)
-        te_class, te_super = rest.split("/", 1)
-        return te_class, te_super.split("~")[0]
-    except ValueError:
-        return None, None
+from .. import te_classify as tc
 
 
 def extract_generation(path):
-    """Generation label for a PrinTE BED, mirroring plot_solo_intact.py.
+    """Generation label for a PrinTE BED.
 
-    'burnin.bed' -> 0 ; 'gen<N>_final*' -> N ; otherwise None.
+    'gen<N>_*' -> N ; any other start file (burnin.bed, an imported genome) -> 0.
     """
-    base = os.path.basename(path)
-    if base.lower() == "burnin.bed":
-        return 0
-    m = re.search(r"gen(\d+)_final", base)
-    return int(m.group(1)) if m else None
-
-
-class Rec:
-    """Minimal per-line record; only the fields the rules touch."""
-    __slots__ = ("name", "tsd", "strand", "feature_id", "supp")
-
-    def __init__(self, name, tsd, strand):
-        self.name = name
-        self.tsd = tsd
-        self.strand = strand
-        self.feature_id, self.supp = parse_attributes(name)
-
-
-def is_disrupted(rec, window, center):
-    """PrinTE's qualifies_as_intact_ltr(), negated.
-
-    `window` is a list of Rec; `center` is rec's index in it.  Only tested
-    for records carrying a supplemental attribute (extract_intact_LTR.py
-    rule 3 / TE_exciser.py condition (b) both gate on `e.supp`).
-    """
-    if not rec.supp:
-        return False
-    # (a) first supplemental attribute contains CUT_BY  -> disrupted
-    if "CUT_BY" in rec.supp[0]:
-        return True
-    # (b) split into pieces by a nested insertion: a neighbour within +/-100
-    #     records with identical TSD+strand and an exact/prefix NAME match.
-    lo = max(0, center - NEIGHBORHOOD)
-    hi = min(len(window), center + NEIGHBORHOOD + 1)
-    for j in range(lo, hi):
-        if j == center:
-            continue
-        other = window[j]
-        if other.feature_id.startswith("gene"):
-            continue
-        if other.tsd == rec.tsd and other.strand == rec.strand:
-            if rec.name.startswith(other.name) or other.name.startswith(rec.name):
-                return True
-    return False
+    m = re.match(r"gen(\d+)_", os.path.basename(path))
+    return int(m.group(1)) if m else 0
 
 
 # --------------------------------------------------------------------------- #
-# Core: stream one BED, classify each record, tally
+# Core: classify one BED, tally
 # --------------------------------------------------------------------------- #
-def count_bed(path, verbose=False):
-    """Return a dict of counts for one PrinTE BED file.
-
-    Streams the file through a bounded deque so the +/-100 neighbourhood is
-    exact while memory stays O(2*NEIGHBORHOOD+1) regardless of file size.
-    """
+def count_bed(path):
+    """Return a dict of counts for one PrinTE BED file."""
     counts = {
         "solo": 0,            # clean solo-LTR
         "intact": 0,          # intact LTR-RT
-        "disrupted_solo": 0,  # _SOLO but split/CUT_BY by a later insertion
-        "fragmented_ltr": 0,  # LTR candidate killed by CUT_BY / split
-        "frag": 0,            # _FRAG (pre-fragmented) LTR or any _FRAG TE
+        "disrupted_solo": 0,  # _SOLO but cut by a later insertion
+        "fragmented_ltr": 0,  # LTR-RT cut by a later insertion or a piece of a split host
+        "frag": 0,            # _FRAG feature
         "gene": 0,
         "non_ltr": 0,         # non-LTR TE (not solo/intact relevant)
-        "malformed": 0,       # < 6 columns
         "total": 0,
     }
     solo_by_super = defaultdict(int)
     intact_by_super = defaultdict(int)
 
-    buf = deque()      # Rec sliding window
-    cur = 0            # index in buf of the record being classified
-
-    def classify(rec, window, center):
+    feats = tc.classify(tc.read_bed(path))
+    for f in feats:
         counts["total"] += 1
-        fid = rec.feature_id
-        if fid.startswith("gene"):
+        nm = f.parsed
+        cat = f.category
+        if cat in (tc.Category.GENE, tc.Category.GENE_DISRUPTED):
             counts["gene"] += 1
-            return
-        if "_FRAG" in fid:
+        elif nm.is_frag:
             counts["frag"] += 1
-            return
-        te_class, te_super = extract_te_class(fid)
-        if te_class != "LTR":
+        elif nm.family is None or nm.family[0] != "LTR":
             counts["non_ltr"] += 1
-            return
-        disrupted = is_disrupted(rec, window, center)
-        if "_SOLO" in fid:
-            if disrupted:
-                counts["disrupted_solo"] += 1
-            else:
-                counts["solo"] += 1
-                solo_by_super[te_super] += 1
+        elif cat is tc.Category.SOLO:
+            counts["solo"] += 1
+            solo_by_super[nm.family[1]] += 1
+        elif cat is tc.Category.INTACT:
+            counts["intact"] += 1
+            intact_by_super[nm.family[1]] += 1
+        elif nm.is_solo:
+            counts["disrupted_solo"] += 1
         else:
-            if disrupted:
-                counts["fragmented_ltr"] += 1
-            else:
-                counts["intact"] += 1
-                intact_by_super[te_super] += 1
-
-    src = open(path)
-    try:
-        line_iter = iter(src)
-        primed = False
-        while True:
-            # Pull one record ahead so the window can extend +NEIGHBORHOOD.
-            rec = None
-            for raw in line_iter:
-                if not raw.strip() or raw.startswith("#"):
-                    continue
-                parts = raw.rstrip("\n").split("\t")
-                if len(parts) < 6:
-                    counts["malformed"] += 1
-                    if verbose and counts["malformed"] <= 5:
-                        sys.stderr.write(
-                            f"  warn: skipping malformed line "
-                            f"({len(parts)} cols): {raw.strip()[:80]}\n")
-                    continue
-                rec = Rec(parts[3], parts[4], parts[5])
-                break
-            if rec is not None:
-                buf.append(rec)
-            # Prime: fill the look-ahead half before classifying anything.
-            if not primed:
-                if rec is not None and len(buf) <= NEIGHBORHOOD:
-                    continue
-                primed = True
-            # Classify the current record if one is waiting.
-            if cur < len(buf):
-                classify(buf[cur], buf, cur)
-                cur += 1
-            # Bound memory: drop fully-consumed left context (kept >=100 back).
-            while cur > NEIGHBORHOOD and len(buf) > 2 * NEIGHBORHOOD + 1:
-                buf.popleft()
-                cur -= 1
-            if rec is None and cur >= len(buf):
-                break
-    finally:
-        src.close()
+            counts["fragmented_ltr"] += 1
 
     counts["solo_by_super"] = dict(solo_by_super)
     counts["intact_by_super"] = dict(intact_by_super)
@@ -243,7 +107,6 @@ def report_file(path, c, verbose):
         print(f"  _FRAG features (excluded)       : {c['frag']}")
         print(f"  genes (skipped)                 : {c['gene']}")
         print(f"  non-LTR TEs (skipped)           : {c['non_ltr']}")
-        print(f"  malformed lines (skipped)       : {c['malformed']}")
         print(f"  records examined                : {c['total']}")
         if c["intact_by_super"]:
             print("  intact LTR-RT by superfamily:")
@@ -258,18 +121,14 @@ def report_file(path, c, verbose):
             sys.stderr.write(
                 f"  note: {path} has 0 solo and 0 intact LTR-RTs "
                 f"(no LTR-RTs, or none survived as intact).\n")
-    if verbose and c["malformed"] > 5:
-        sys.stderr.write(
-            f"  warn: {c['malformed']} malformed lines skipped in {path}\n")
     print()
 
 
 def main():
     p = argparse.ArgumentParser(
         description="Count solo-LTRs and intact LTR-RTs in PrinTE BED files "
-                    "and report the solo:intact ratio. Definitions follow "
-                    "PrinTE (extract_intact_LTR.py / plot_solo_intact.py / "
-                    "TE_exciser.py).")
+                    "and report the solo:intact ratio. Categories come from "
+                    "printe.te_classify, the definition shared by every PrinTE tool.")
     p.add_argument("bed", nargs="+",
                    help="PrinTE BED file(s) (e.g. gen260000_final.bed, "
                         "burnin.bed). Each is counted independently.")
@@ -293,7 +152,10 @@ def main():
     for b in args.bed:
         if args.verbose:
             sys.stderr.write(f"[solo_intact_count] scanning {b} ...\n")
-        c = count_bed(b, verbose=args.verbose)
+        try:
+            c = count_bed(b)
+        except tc.BedFormatError as e:
+            sys.exit(f"ERROR: {e}")
         report_file(b, c, args.verbose)
         rows.append((b, extract_generation(b), c))
         tot_solo += c["solo"]

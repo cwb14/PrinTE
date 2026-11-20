@@ -2,11 +2,18 @@
 """
 Parse a TE log file and generate a TSV report with columns:
 Generation, TE_inserts(nest/nonnest), Calculated_TE_deletions, Actual_TE_deletions
+
+A run extended with --continue appends to its log, so the log can hold several
+segments. Every segment is read; a generation that appears in more than one (a step
+redone after a crash) is reported once, from the later segment, and rows are written
+in generation order.
+
 Usage:
     python log_to_report.py -in logfile.txt -out report.tsv
 """
 import argparse
 import re
+import sys
 
 
 def parse_log(infile):
@@ -16,7 +23,7 @@ def parse_log(infile):
     p_sel = re.compile(r"Selected\s*(\d+)\s*removal events")
     p_gen = re.compile(r"Updated FASTA written to gen(\d+)_final\.fasta")
 
-    records = []
+    records = {}  # generation -> record; a later segment's record replaces an earlier one
     current = None
 
     for line in infile:
@@ -56,11 +63,11 @@ def parse_log(infile):
             # Only add if we have all fields
             if (current['deletions_calc'] is not None
                 and current['generation'] is not None):
-                records.append(current)
+                records[current['generation']] = current
             current = None
             continue
 
-    return records
+    return [records[g] for g in sorted(records)]
 
 
 def write_report(records, outfile):
@@ -83,8 +90,7 @@ def main():
         with open(args.infile) as inf:
             records = parse_log(inf)
     except FileNotFoundError:
-        print(f"Error: input file '{args.infile}' not found.")
-        return
+        sys.exit(f"Error: input file '{args.infile}' not found.")
 
     if not records:
         print("Warning: no records found in log file.")

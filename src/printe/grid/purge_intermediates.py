@@ -2,34 +2,48 @@
 """
 Purge intermediate files from finished PrinTE guided-search simulations.
 
-Keeps only what `guided_search.py harvest` needs to rebuild training_data.tsv:
+Deletes, in each run folder, only the files that match _PURGE_GLOBS: the genomes, BEDs and
+libraries of every generation (gen<N>_final.fasta/.bed/.lib) except the final generation of
+a run that completed, each step's intermediates (gen<N>_mut.fa, gen<N>_nest.fasta/.bed,
+gen<N>_newte.fa/.txt, gen0_start.bed), a decompressed TAIR10.cds.fa and
+weighted_candidate_selection.pdf.
+
+Everything else is kept, notably what `printe-grid harvest` needs to rebuild
+training_data.tsv, and what `--continue` needs to extend a completed run as an
+uninterrupted run would:
   - The parameter directory itself (its name encodes ins/del/sr/k; the
     `[SKIP] {dname} already exists` check in run_one_combo prevents re-runs)
   - pipeline.log (always — the regression projection is parsed from here for
-    runs that stopped early)
+    runs that stopped early), and genome_size_trajectory.tsv
   - pipeline.report, pipeline.error (small; retained for debugging)
-  - gen{ge}_final.fasta and gen{ge}_final.bed/.lib for runs that FINISHED, i.e.
-    reached the last generation (the terminal genome's size is the genome_size
-    measurement; bed/lib are the data). Whether a finished run is a hit (inside
-    the size band) is for harvest to decide, not purge.
+  - gen<N>_final.fasta and gen<N>_final.bed/.lib of a run that COMPLETED, where
+    N is its final generation (its highest gen<N>_final.fasta): the terminal
+    genome's size is the genome_size measurement; bed/lib are the data. Whether
+    a completed run is a hit (inside the size band) is for harvest to decide,
+    not purge.
+  - every gen<N>_mut.txt (the next step's report adds up the earlier ones),
+    every gen<N>_cutpaste_debt.tsv and printe_state.tsv, so a purged run can
+    still be extended with --continue
 
-Skips dirs whose pipeline.log does NOT contain "Pipeline completed at" — those
-are still running or were killed mid-flight.
+Whether a run completed, stopped early or is still running comes from its
+pipeline.log (the text after its last '=== Resumed' banner): a stop line means
+it stopped early, else "Pipeline completed at" means it completed. Runs still
+running, or killed mid-flight, are skipped.
 
 Default mode is dry-run; pass --execute to actually delete.
 
 Usage
 -----
     # See what would be freed (safe):
-    python purge_intermediates.py --run-dir .
+    python -m printe.grid.purge_intermediates --run-dir .
 
     # Actually delete:
-    python purge_intermediates.py --run-dir . --execute
+    python -m printe.grid.purge_intermediates --run-dir . --execute
 
     # After every harvest in your loop:
-    python guided_search.py harvest --run-dir ./
+    printe-grid harvest --run-dir .
     python -m printe.grid.purge_intermediates --run-dir . --execute
-    python guided_search.py next --samples 100 --explore-frac 0.1
+    printe-grid next --samples 100 --explore-frac 0.1
 """
 
 import argparse
@@ -37,6 +51,8 @@ import json
 import re
 import sys
 from pathlib import Path
+
+from .grid_utils import final_generation, run_status
 
 # Same regex used by guided_search.parse_dir_name
 _DIR_RE = re.compile(
@@ -54,42 +70,30 @@ _PURGE_GLOBS = (
     "gen*_final.fasta",
     "gen*_final.bed",
     "gen*_final.lib",
-    "gen*_mut.txt",
+    "gen*_newte.txt",
+    "gen*_newte.fa",
+    "gen*_mut.fa",
+    "gen*_nest.fasta",
+    "gen*_nest.bed",
+    "gen0_start.bed",
     "TAIR10.cds.fa",
     "weighted_candidate_selection.pdf",
 )
 
-_FINISHED_MARKER = "Pipeline completed at"
-
-
-def is_finished(log_path: Path) -> bool:
-    """True if pipeline.log contains the completion marker (success OR failure)."""
-    if not log_path.exists():
-        return False
-    try:
-        with open(log_path, "rb") as fh:
-            try:
-                fh.seek(-4096, 2)
-            except OSError:
-                fh.seek(0)
-            tail = fh.read().decode(errors="ignore")
-    except OSError:
-        return False
-    return _FINISHED_MARKER in tail
-
-
-def purge_dir(d: Path, terminal_fasta: str, dry_run: bool, verbose: bool):
+def purge_dir(d: Path, status: str, dry_run: bool, verbose: bool):
     """Delete intermediate files in a finished sim dir.
 
-    For runs that finished (terminal fasta exists), all gen{ge}_final.* files
-    are preserved in addition to pipeline.{log,report,error}. For runs that
-    stopped early, all gen* files are deleted.
+    status is the run's run_status: "completed" or "stopped_early". Only files
+    matching _PURGE_GLOBS are deleted, so pipeline.{log,report,error}, the
+    gen*_mut.txt reports, the gen*_cutpaste_debt.tsv files and printe_state.tsv
+    always stay. A completed run also keeps every gen<N>_final.* file of its
+    final generation N; a run that stopped early keeps none of its genomes.
 
     Returns (bytes_freed, files_deleted, status) where status is "finished" or
     "stopped" (stopped early, before the last generation).
     """
-    finished = (d / terminal_fasta).exists()
-    terminal_prefix = terminal_fasta.rsplit(".", 1)[0]  # e.g. "gen5400000_final"
+    final = final_generation(d) if status == "completed" else None
+    keep_prefix = f"gen{final}_final." if final is not None else None
 
     bytes_freed = 0
     files_deleted = 0
@@ -101,7 +105,7 @@ def purge_dir(d: Path, terminal_fasta: str, dry_run: bool, verbose: bool):
         if name in _KEEP_ALWAYS:
             continue
         # Finished runs: preserve every terminal-generation file (.fasta, .bed, .lib, etc.)
-        if finished and name.startswith(terminal_prefix + "."):
+        if keep_prefix and name.startswith(keep_prefix):
             continue
         if not any(f.match(g) for g in _PURGE_GLOBS):
             continue
@@ -119,7 +123,7 @@ def purge_dir(d: Path, terminal_fasta: str, dry_run: bool, verbose: bool):
             verb = "would delete" if dry_run else "deleted"
             print(f"  {verb}: {name} ({sz / 1e6:.1f} MB)")
 
-    return bytes_freed, files_deleted, ("finished" if finished else "stopped")
+    return bytes_freed, files_deleted, ("finished" if status == "completed" else "stopped")
 
 
 def main():
@@ -149,9 +153,8 @@ def main():
                      "directory containing search_state.json.")
         ge = json.loads(state_path.read_text())["ge"]
 
-    terminal_fasta = f"gen{ge}_final.fasta"
     print(f"Run dir:        {run_dir}")
-    print(f"Terminal fasta: {terminal_fasta}")
+    print(f"Terminal gen:   {ge} (a completed run keeps its final generation's files)")
     print(f"Mode:           {'EXECUTE (deletions live)' if args.execute else 'DRY-RUN (no changes)'}")
     print()
 
@@ -168,16 +171,20 @@ def main():
         if not _DIR_RE.match(entry.name):
             continue
 
-        log_path = entry / "pipeline.log"
-        if not is_finished(log_path):
+        status = run_status(entry / "pipeline.log")
+        if status == "running_or_failed":
             n_skip_running += 1
             if args.verbose:
                 print(f"  SKIP (in-progress / no completion marker): {entry.name}")
             continue
+        final = final_generation(entry) if status == "completed" else None
+        if final is not None and final != ge:
+            print(f"  NOTE: {entry.name} finished at generation {final}, not {ge}; "
+                  "its final files are kept")
 
         try:
             bytes_freed, files_deleted, status = purge_dir(
-                entry, terminal_fasta,
+                entry, status,
                 dry_run=not args.execute,
                 verbose=args.verbose,
             )

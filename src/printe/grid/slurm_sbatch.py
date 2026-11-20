@@ -7,6 +7,7 @@ subprocess calls here -- fully unit-testable without a cluster.
 """
 
 import math
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -52,6 +53,19 @@ class SbatchPlan:
     header_comments: list[str]
     degraded: bool
     warnings_out: list[str] = field(default_factory=list)
+    limits_hit: list[str] = field(default_factory=list)   # e.g. "MaxSubmitJobs (100)"
+    wait_between_chunks: bool = False   # MaxSubmitJobs: one chunk in the queue at a time
+
+
+SLURM_TIME_FORMATS = "minutes, MM:SS, HH:MM:SS, D-HH, D-HH:MM or D-HH:MM:SS"
+
+
+def slurm_time_minutes(text: str) -> int:
+    """Minutes of a --slurm-time in one of SLURM's time formats; ValueError otherwise."""
+    minutes, _ = _time_to_minutes(text)
+    if minutes is None:
+        raise ValueError(f"--slurm-time {text!r} is not a SLURM time; use {SLURM_TIME_FORMATS}")
+    return minutes
 
 
 def _minutes_to_hms(total_min: int) -> str:
@@ -110,9 +124,7 @@ def plan_sbatch(profile: ClusterProfile, req: SbatchRequest) -> SbatchPlan:
         mem_directive = "--mem-per-cpu=4000"
 
     # --- time ---
-    req_min, _ = _time_to_minutes(req.time)
-    if req_min is None:
-        req_min = 24 * 60
+    req_min = slurm_time_minutes(req.time)
     if profile.max_time_min and not profile.max_time_unlimited:
         eff = min(req_min, profile.max_time_min)
         if eff < req_min:
@@ -122,12 +134,20 @@ def plan_sbatch(profile: ClusterProfile, req: SbatchRequest) -> SbatchPlan:
     time_str = _minutes_to_hms(eff)
 
     # --- array chunking + throttle ---
+    # MaxArraySize caps one array; MaxSubmitJobs caps every task queued at once, so when it
+    # is below the number of tasks the chunks go in one after another (submit_chunks.sh
+    # waits for each to leave the queue).
     mas = profile.max_array_size if profile.max_array_size is not None else 1001
+    msj = profile.max_submit_jobs
     chunk = 1 if mas == 0 else mas
-    if profile.max_submit_jobs:
-        chunk = min(chunk, profile.max_submit_jobs)
+    limits_hit = [f"MaxArraySize ({mas})"] if n_elements > chunk else []
+    if msj:
+        chunk = min(chunk, msj)
+        if n_elements > msj:
+            limits_hit.append(f"MaxSubmitJobs ({msj})")
     chunk = max(1, chunk)
     chunks = [(b, min(chunk, n_elements - b)) for b in range(0, n_elements, chunk)]
+    wait_between_chunks = bool(msj) and n_elements > msj
 
     if req.max_concurrent:
         throttle = req.max_concurrent
@@ -138,6 +158,10 @@ def plan_sbatch(profile: ClusterProfile, req: SbatchRequest) -> SbatchPlan:
 
     # --- partition (emit only if known) ---
     partition = profile.partition
+
+    # --- account and QOS: the user's, else the only account's and its DefaultQOS ---
+    account = req.account or profile.account
+    qos = req.qos or (profile.qos if account == profile.account else None)
 
     # --- directives (first chunk span) ---
     first_count = chunks[0][1] if chunks else n_elements
@@ -157,10 +181,10 @@ def plan_sbatch(profile: ClusterProfile, req: SbatchRequest) -> SbatchPlan:
     directives.append(f"#SBATCH --error={req.outdir}/%x_%A_%a.err")
     if partition:
         directives.append(f"#SBATCH --partition={partition}")
-    if req.account or profile.account:
-        directives.append(f"#SBATCH --account={req.account or profile.account}")
-    if req.qos or profile.qos:
-        directives.append(f"#SBATCH --qos={req.qos or profile.qos}")
+    if account:
+        directives.append(f"#SBATCH --account={account}")
+    if qos:
+        directives.append(f"#SBATCH --qos={qos}")
 
     # --- transparency header ---
     overrides = [name for name, val in [
@@ -178,7 +202,8 @@ def plan_sbatch(profile: ClusterProfile, req: SbatchRequest) -> SbatchPlan:
         f"mem={profile.node_mem_mib}MiB threads/core={profile.threads_per_core}",
         f"mode={mode} K(combos/element)={K} elements={n_elements} throttle=%{throttle}",
         f"cpus-per-task={cpus} mem={mem_directive} time={time_str} exclusive={exclusive}",
-        f"chunks={len(chunks)}" + ("  (>1: use submit_chunks.sh)" if len(chunks) > 1 else ""),
+        f"chunks={len(chunks)}" + (f"  (>1: use submit_chunks.sh; {' and '.join(limits_hit)})"
+                                   if len(chunks) > 1 else ""),
         f"overrides: {', '.join(overrides) if overrides else '(none)'}",
     ]
     for w in warnings:
@@ -188,9 +213,10 @@ def plan_sbatch(profile: ClusterProfile, req: SbatchRequest) -> SbatchPlan:
         mode=mode, combos_per_element=K, n_combos=req.n_combos, n_elements=n_elements,
         array_throttle=throttle, cpus_per_task=cpus, exclusive=exclusive,
         mem_directive=mem_directive, time_str=time_str, partition=partition,
-        account=req.account or profile.account, qos=req.qos or profile.qos,
+        account=account, qos=qos,
         chunks=chunks, directives=directives, header_comments=header,
         degraded=degraded, warnings_out=warnings,
+        limits_hit=limits_hit, wait_between_chunks=wait_between_chunks,
     )
 
 
@@ -212,6 +238,13 @@ def _runner_passthrough(args) -> str:
 
 def _header_block(plan: "SbatchPlan") -> str:
     return "\n".join(f"# {ln}" for ln in plan.header_comments)
+
+
+def declared_chunk_count(sbatch_path: Path) -> int | None:
+    """The number of chunks the round's array is split into, as the script's header
+    records it ('# chunks=N'); None when the script has no such line."""
+    m = re.search(r"^# chunks=(\d+)", Path(sbatch_path).read_text(), re.MULTILINE)
+    return int(m.group(1)) if m else None
 
 
 def render_sbatch_script(plan: "SbatchPlan", args, runner_script: Path,
@@ -316,20 +349,50 @@ def summarize_plan(plan: "SbatchPlan") -> str:
 
 
 def render_chunk_submitter(plan: "SbatchPlan", sbatch_path: Path) -> str | None:
-    """Return a bash submitter looping sbatch per chunk, or None if single chunk."""
+    """Return a bash submitter looping sbatch per chunk, or None if single chunk.
+
+    When MaxSubmitJobs binds, each chunk is submitted only after the one before it has
+    left the queue (squeue), so the queue never holds more than MaxSubmitJobs tasks of
+    this search.
+    """
     if len(plan.chunks) <= 1:
         return None
     lines = [
         "#!/bin/bash",
-        "# Submit the array in chunks (n_elements exceeds MaxArraySize).",
+        f"# Submit the array in {len(plan.chunks)} chunks: its {plan.n_elements} tasks exceed "
+        f"{' and '.join(plan.limits_hit)}.",
         "# Each chunk passes BASE so combo indices stay globally correct.",
-        "set -euo pipefail",
-        "",
     ]
-    for base, count in plan.chunks:
-        lines.append(
-            f"sbatch --export=ALL,BASE={base} "
-            f"--array=0-{count - 1}%{plan.array_throttle} {sbatch_path}")
+    if plan.wait_between_chunks:
+        lines += [
+            "# MaxSubmitJobs caps the tasks queued at once, so each chunk is submitted only after",
+            "# the one before it has left the queue. This waits for every chunk but the last:",
+            "# run it under nohup.",
+        ]
+    lines += ["set -euo pipefail", ""]
+    if plan.wait_between_chunks:
+        lines += [
+            'POLL=${POLL:-60}   # seconds between queue checks',
+            'in_queue() {  # true while job $1 still has tasks pending or running',
+            '  local out',
+            '  if out=$(squeue -h -j "$1" -o %i 2>&1); then',
+            '    [ -n "$out" ]',
+            '  else',
+            '    ! grep -q "Invalid job id" <<< "$out"   # any other squeue error: keep waiting',
+            '  fi',
+            '}',
+            '',
+        ]
+    for i, (base, count) in enumerate(plan.chunks):
+        array = f"--export=ALL,BASE={base} --array=0-{count - 1}%{plan.array_throttle} {sbatch_path}"
+        if not plan.wait_between_chunks:
+            lines.append(f"sbatch {array}")
+            continue
+        if i:
+            lines.append('while in_queue "$jid"; do sleep "$POLL"; done')
+        lines.append(f'jid=$(sbatch --parsable {array}); jid=${{jid%%;*}}')
+        lines.append(f'echo "chunk {i + 1}/{len(plan.chunks)} (array tasks {base} to '
+                     f'{base + count - 1}): job $jid"')
     lines.append("")
     return "\n".join(lines)
 

@@ -1,55 +1,80 @@
 #!/usr/bin/env python3
-"""Shared helpers for conserved cut-and-paste TE modeling.
+"""Shared helpers for the TE inserters (nest_inserter, shared_ltr_inserter) and TE_exciser:
+the ratios table, TE families, cut-and-paste debt, target site duplication (TSD) lengths and
+reverse complements. Standard library only.
 
-Dependency-free (stdlib only) so it is trivially unit-testable and importable
-by both nest_inserter.py and TE_exciser.py (siblings in
-bin/, which is on sys.path[0] when those scripts run by path).
-
-ratios.tsv 5th column ('transposition'): 'cutpaste' (case-insensitive) marks a
-(class, superfamily) family as conserved cut-and-paste. Anything else (missing
-column / blank / unrecognized) is copy-and-paste (legacy behavior).
+ratios.tsv holds one row per (class, superfamily): class, superfamily, intact weight, then
+optionally the fragmented weight and the transposition mode. 'cutpaste' (any case) in the
+5th column marks a conserved cut-and-paste family; anything else, or no 5th column, is
+copy-and-paste. Blank lines and lines whose first non-blank character is '#' are comments.
 """
+import math
 import os
-import re
+from dataclasses import dataclass
 
-_FAMILY_RE = re.compile(r"[^#]+#([^/]+)/([^~;]+)")
+from . import te_classify as _tc
+
+
+class RatiosError(ValueError):
+    """A ratios row PrinTE cannot read; the message names file and line."""
+
+
+@dataclass(frozen=True)
+class RatioRow:
+    family: tuple          # (class, superfamily)
+    intact: float          # weight of intact insertions
+    frag: float            # weight of fragmented insertions, or None without a 4th column
+    cutpaste: bool         # 5th column says 'cutpaste'
+    lineno: int
+
+
+def _weight(path, lineno, text):
+    try:
+        w = float(text)
+    except ValueError:
+        w = math.nan
+    if not math.isfinite(w):
+        raise RatiosError(f"{path}:{lineno}: weight {text!r} is not a number")
+    if w < 0:
+        raise RatiosError(f"{path}:{lineno}: weight {text!r} is negative")
+    return w
+
+
+def read_ratios(path):
+    """The data rows of a ratios table, in file order (RatioRow).
+
+    Fields are separated by tabs or spaces. A row with fewer than three fields, or a
+    weight that is not a non-negative number, raises RatiosError naming file and line."""
+    rows = []
+    with open(path) as fh:
+        for lineno, line in enumerate(fh, 1):
+            text = line.strip()
+            if not text or text.startswith("#"):
+                continue
+            parts = text.split()
+            if len(parts) < 3:
+                raise RatiosError(f"{path}:{lineno}: expected class, superfamily and weight: {text}")
+            frag = _weight(path, lineno, parts[3]) if len(parts) > 3 else None
+            rows.append(RatioRow((parts[0], parts[1]), _weight(path, lineno, parts[2]), frag,
+                                 len(parts) > 4 and parts[4].lower() == "cutpaste", lineno))
+    return rows
 
 
 def load_cutpaste_set(ratio_path):
-    """Return {(class, superfamily), ...} flagged 'cutpaste' in the file.
-
-    Tolerates comment (#) / blank lines and rows with <5 fields. A None or
-    missing path yields an empty set (=> all copy-and-paste).
-    """
-    result = set()
+    """Return {(class, superfamily), ...} flagged 'cutpaste' in the file, read by
+    read_ratios (a malformed row raises RatiosError with file and line). A None or missing
+    path yields an empty set (=> all copy-and-paste)."""
     if not ratio_path or not os.path.exists(ratio_path):
-        return result
-    with open(ratio_path) as fh:
-        for line in fh:
-            line = line.strip()
-            if not line or line.startswith("#"):
-                continue
-            parts = line.split()
-            if len(parts) < 5:
-                continue
-            if parts[4].lower() == "cutpaste":
-                result.add((parts[0], parts[1]))
-    return result
+        return set()
+    return {r.family for r in read_ratios(ratio_path) if r.cutpaste}
 
 
 def parse_family(feature_id):
-    """Extract (class, superfamily) from a feature_id like 'name#CLASS/SUPER'.
-
-    Suffixes (~LTRlen:N, _FRAG, _SOLO) live outside the class/superfamily
-    capture, so they do not affect the result. Returns ('unknown','unknown')
-    when the pattern does not match (e.g. gene features).
-    """
-    m = _FAMILY_RE.match(feature_id)
-    if m:
-        # groups may carry leading/trailing space only for malformed ids;
-        # the strip() is intentional defensive cleanup -- do not remove.
-        return (m.group(1).strip(), m.group(2).strip())
-    return ("unknown", "unknown")
+    """(class, superfamily) of a feature ID or library header, as te_classify reads it:
+    'name#CLASS/SUPER' with any third level ('DNA/DTC/CACTA' -> ('DNA', 'DTC')) and the
+    ~LTRlen, _FRAG, _SOLO and ';' tags ignored. ('unknown', 'unknown') when there is none
+    (genes)."""
+    return _tc.parse_name(feature_id).family or ("unknown", "unknown")
 
 
 def write_debt(path, tally):
@@ -89,3 +114,75 @@ def read_debt(path):
             if cnt > 0:
                 result[(parts[0], parts[1])] = cnt
     return result
+
+
+# --------------------------------------------------------------------------------------
+# TSD lengths
+# --------------------------------------------------------------------------------------
+
+# (low, high): the TSD length is drawn uniformly from low..high (inclusive)
+_FIXED5, _HELITRON = (5, 5), (0, 0)
+_L1, _CACTA, _HAT, _MULE, _TOURIST = (5, 20), (2, 4), (5, 8), (8, 9), (2, 10)
+_UNKNOWN_TIR = (2, 10)
+
+TSD_RULES = {
+    ("ltr", "copia"): _FIXED5, ("ltr", "gypsy"): _FIXED5, ("ltr", "solo"): _FIXED5,
+    ("ltr", "ty3"): _FIXED5, ("ltr", "unknown"): _FIXED5, ("ltr", "crm"): _FIXED5,
+    ("ltr", "trim"): _FIXED5,
+    ("dna", "harbinger"): (3, 3), ("dna", "mariner"): (2, 2),
+    ("dnaauto", "helitron"): _HELITRON, ("dna", "helitron"): _HELITRON,
+    ("dnanona", "helitron"): _HELITRON,
+    ("mite", "stow"): _TOURIST, ("mite", "tourist"): _TOURIST,
+    ("sine", "trna"): _L1, ("sine", "unknown"): _L1,
+    ("line", "l1"): _L1, ("line", "unknown"): _L1, ("line", "rte"): _L1,
+    ("dnaauto", "cacta"): _CACTA, ("dna", "cacta"): _CACTA, ("dnanona", "cacta"): _CACTA,
+    ("dna", "hat"): _HAT, ("dnanona", "hat"): _HAT, ("dnaauto", "hat"): _HAT,
+    ("dnaauto", "mudr"): _MULE, ("dnanona", "mule"): _MULE, ("dna", "mudr"): _MULE,
+    ("dnaauto", "mule"): _MULE, ("dna", "mutator"): _MULE,
+    ("dna", "dta"): _HAT, ("mite", "dta"): _HAT,
+    ("dna", "dtc"): _CACTA, ("mite", "dtc"): _CACTA,
+    ("dna", "dth"): _TOURIST, ("mite", "dth"): _TOURIST,
+    ("dna", "dtm"): _MULE, ("mite", "dtm"): _MULE,
+    ("dna", "dtt"): _TOURIST, ("mite", "dtt"): _TOURIST,
+    ("dnaauto", "cactg"): _CACTA, ("dnanona", "cactg"): _CACTA,
+    ("dnaauto", "mle"): _TOURIST, ("dnanona", "mle"): _TOURIST,
+    ("dnanona", "muletir"): _MULE,
+    ("dnanona", "tourist"): _TOURIST, ("dna", "tc1_mariner"): _TOURIST,
+    ("dnaauto", "pile"): _UNKNOWN_TIR, ("dnaauto", "pole"): _UNKNOWN_TIR,
+    ("dnanona", "pile"): _UNKNOWN_TIR, ("dnanona", "pole"): _UNKNOWN_TIR,
+    ("dnanona", "unknown"): _UNKNOWN_TIR, ("dna", "unknown"): _UNKNOWN_TIR,
+}
+DEFAULT_TSD = 5
+
+
+def _rule(family):
+    cls, sf = family
+    return TSD_RULES.get(((cls or "").strip().lower(), (sf or "").strip().lower()))
+
+
+def has_tsd_rule(family):
+    """Whether the TSD table knows this (class, superfamily) (any case)."""
+    return _rule(family) is not None
+
+
+def tsd_length(family, rand):
+    """TSD length for a (class, superfamily): fixed, or drawn with rand.randint over the
+    family's range; DEFAULT_TSD for a family the table does not know."""
+    rule = _rule(family)
+    if rule is None:
+        return DEFAULT_TSD
+    lo, hi = rule
+    return lo if lo == hi else rand.randint(lo, hi)
+
+
+# --------------------------------------------------------------------------------------
+# Sequences
+# --------------------------------------------------------------------------------------
+
+_COMPLEMENT = str.maketrans("ACGTRYKMSWBDHVNacgtrykmswbdhvn", "TGCAYRMKSWVHDBNtgcayrmkswvhdbn")
+
+
+def reverse_complement(seq):
+    """Reverse complement, IUPAC ambiguity codes included (R<->Y, K<->M, B<->V, D<->H;
+    S, W and N are their own complements). Other characters are kept."""
+    return seq.translate(_COMPLEMENT)[::-1]

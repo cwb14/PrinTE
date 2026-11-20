@@ -2,6 +2,8 @@
 
 import sys
 
+import pytest
+
 from printe.grid import run_loop
 
 
@@ -62,3 +64,26 @@ def test_count_live_workers_lists_only_the_current_users_processes(tmp_path, mon
     (cmd,) = calls
     assert cmd[0] == "ps" and "-A" not in cmd
     assert cmd[cmd.index("-U") + 1] in (pwd.getpwuid(os.getuid()).pw_name, str(os.getuid()))
+
+
+def test_a_worker_of_any_round_counts_for_its_own_search(tmp_path):
+    """Each round's array reads its own combos_round_<N>.tsv in the search's slurm_grid/;
+    a worker of any round counts for that search, and only for it."""
+    latest = tmp_path / "a" / "slurm_grid" / "combos.tsv"
+    assert run_loop.is_worker(_argv(str(tmp_path / "a" / "slurm_grid" / "combos_round_3.tsv")),
+                              latest)
+    assert run_loop.is_worker(_argv("slurm_grid/combos_round_0.tsv"), latest, cwd=tmp_path / "a")
+    assert not run_loop.is_worker(
+        _argv(str(tmp_path / "b" / "slurm_grid" / "combos_round_3.tsv")), latest)
+
+
+def test_slurm_messages_name_the_command_to_run(monkeypatch):
+    def missing(*_args, **_kw):
+        raise FileNotFoundError("squeue")
+    monkeypatch.setattr(run_loop.subprocess, "run", missing)
+    for call in (lambda: run_loop.squeue_active("printe_grid"),
+                 lambda: run_loop.sbatch_submit(".", "slurm_grid/submit_array.sbatch")):
+        with pytest.raises(SystemExit) as e:
+            call()
+        assert "python -m printe.grid.run_loop" in str(e.value)
+        assert "run_loop.py" not in str(e.value)

@@ -2,76 +2,251 @@
 
 Notable changes to PrinTE. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
-## [Unreleased]
-
 ## [1.0.4] - unreleased
+
+This release fixes the simulator's model and bookkeeping, so a run gives different results
+from 1.0.3 for the same seed; see [Results change for existing seeds](#results-change-for-existing-seeds).
+
+### Highlights
+
+- A seed gives the same genome at any `--threads` ([Changed](#changed)).
+- An element-ID column in every BED ties the pieces of each element together ([Added](#added)).
+- Fixes to births, mutation timing and deletions change results for a given seed ([list](#results-change-for-existing-seeds)).
+- `printe-score` compares ages on a scale the reference alone sets; its default distance is `rms` ([Changed](#changed)).
+- `--continue` resumes a run exactly where it stopped, from its new `printe_state.tsv` ([Changed](#changed)).
+- A `--fasta`/`--bed` start is checked strictly before any work ([Changed](#changed)).
+- `printe-benchmark` is about 40 times faster on large inputs ([Changed](#changed)).
+- A worked Arabidopsis tutorial, a page on the run folder, and the paper's citation ([Added](#added)).
 
 ### Added
 
-- `examples/arabidopsis`: a worked Track 1 tutorial (`config.sh` plus step scripts) on five
-  Arabidopsis-family chromosome sets.
-- `printe-track1`, a helper for the Track 1 workflow with the commands `check`, `node`,
-  `branch`, `burnin-args` and `ratios`. `ratios` writes TE superfamily weights from LTRquest
-  tables as element-count shares by default (`--weights bp` for bp shares).
-- The Nextflow sweep takes `--pdist_col` (default `auto`), the age column its SCORE step reads.
+- Element IDs: a seventh BED column, `e<G>.<K>`, shared by the pieces of one element (G, the
+  generation of the step that inserted it, 0 for the starting genome; K, its insertion order on
+  its chromosome in that step), so pieces are known exactly, not guessed from names.
+  Six-column BEDs are still read.
+- `printe_state.tsv` (seed, step, N0, the starting files and size), which `--continue` reads;
+  `gen<N>_newte.txt`, the mutation report of step N's new TEs; and the run's provenance atop
+  `pipeline.log` (version, command, folder, host, inputs, seeds, `ltr_mutator`, Kmer2LTR commit).
+- `gff_to_bed --lib lib_clean.fa` copies each LTR-RT family's `~LTRlen` onto imported LTR-RTs,
+  so they can transpose and leave solo-LTRs (it warns without `--lib`); records of only an LTR
+  or an internal region (`TE_00000004_INT#LTR/Copia`) get `_FRAG` instead, with one warning.
+- `ltr_mutator -version`, which prints `ltr_mutator api 3`. PrinTE rebuilds its own build (its
+  `bin/` or `PRINTE_CACHE`, also found on `PATH` as under Nextflow) when it reports anything
+  else; one you chose (`PRINTE_MUTATOR`, or elsewhere on `PATH`) is never overwritten, and the
+  run stops with how to rebuild it.
+- `burnin.stat` gives the requested composition per superfamily beside what was reached.
+- `examples/arabidopsis`, a Track 1 tutorial on five Arabidopsis-family chromosome sets, and
+  `printe-track1` with `check`, `node`, `branch`, `burnin-args` and `ratios` (superfamily
+  weights from LTRquest tables as element-count shares, or bp shares with `--weights bp`).
+  `docs/run-folder.md` describes every file a run writes, `--continue`, and starting from your
+  own genome.
+- The Nextflow sweep's `--pdist_col` (default `auto`), the age column SCORE reads; a citation
+  of the published paper in the README and `CITATION.cff`.
 
 ### Changed
 
-- `printe-grid init` gives PrinTE an early-stop band wider than the hit band, by the new
-  `--stop-margin` (default 0.10, i.e. 10% on each side; from 0 up to, not including, 1), because
-  early projections overshoot the final size. This changes the default: runs that leave the
-  `--mngs`/`--mxgs` band now stop only beyond the wider band. Hits are still judged on the
-  `--mngs`/`--mxgs` band, and `--stop-margin 0` stops runs at that band as before.
-- Genome sizes are measured in bp everywhere (early stop and its messages, harvest, scoring,
-  `scan_results --target-size`), not file bytes.
-  Scoring already summed bases; it now also accepts a `.fai` index, and uses a sibling
-  `<fasta>.fai` automatically when it is not older than the FASTA.
-  `genome_size_trajectory.tsv` and the napkin-check table use bp columns; old byte tables are
-  converted on read.
-- In the search, a hit is a finished run whose final genome is inside the size band. The harvest
-  summary counts runs by label (hit, too_large, too_small). Harvest reuses the size of a finished
-  run whose final genome has not changed since the last harvest instead of reading it again.
-- `printe-score` stops with a message, and writes nothing, when no run can be scored; it used
-  to write made-up (imputed) scores for every run and exit 0. It reads the reference table and
-  genome once before scoring any run, and a run it cannot read fails with one line, not a
-  traceback.
-- `purge_intermediates` reports runs as finished or stopped early instead of hit or failed.
-- The tree plot of `ancestral_reconstruction_gs.R` now reads as in the paper's Fig. 7a: sizes in
-  Mb on the color bar with a title, the bar's length in words ("Bar length = N million years"),
-  no cut-off end labels, and no title above the tree. New options `--legend_title`,
-  `--bar_unit` and `--highlight TIP1,TIP2` (circles the two tips' common ancestor);
-  `--label_nodes` works as before. The reconstruction and its table are unchanged.
-- `scripts/discover_ltr.sh` now runs LTRquest (`LTRQUEST_SIF` image or `LTRQUEST` install,
-  optional `BIND`) instead of synLTR. `SYNLTR` is no longer read, and finished directories are
-  detected by `*_depth0_clean_ltr.tsv`.
-- The docs describe LTRquest in place of synLTR, and the TE ratios weights as per-insertion draw
-  probabilities.
-- LTRquest is pinned at commit 88f960c (image `sha-88f960c`) instead of 5042a1e. Its dust filter
-  and re-boundarying are now on by default, so the tutorial, `scripts/discover_ltr.sh` and the
-  docs no longer pass `--run-sdust` and `--reboundary`. It also gives each LTR caller at most
-  300 s per piece of genome. The tutorial's expected outputs were made with 5042a1e.
+- Births: a Poisson number per step, mean `--birth_rate` × N0 × its generations (N0, the
+  starting genome's TEs), copied from the original library, in `--fasta`/`--bed` runs too (they
+  were a rounded count from the evolved library, none in those runs). `printe -h` gives the
+  rates per generation: `-ir` per intact copy-and-paste TE, `-dr` per unit of disrupted-gene
+  weight, `-br` per starting TE.
+- Mutation order: each step mutates the whole genome, inserts, then mutates only its new TEs,
+  each for its part of the step. New TEs were first mutated in the next step, and for only part
+  of it, so LTR-RT ages came out about one step young, and step 1 mutated the burn-in for only
+  part of the step.
+- A seed gives the same result at any `--threads` (threads changed mutations and deletions).
+- `--continue` gives the same genome as an uninterrupted run (last library, its cut-and-paste
+  debt, the run's N0 and starting files), checks `-s`, `-st` and any `--fasta`/`--bed` against
+  `printe_state.tsv`, logs under `=== Resumed at ... ===`, and refuses a half-written last
+  generation, saying what to delete. At a `-ge` already reached it says there is nothing to do
+  and exits 0, leaving the folder untouched; with `--postproc` it runs only the
+  post-processing, leaves the simulated files as they are, and keeps the run's status
+  (completed, stopped early, or unfinished, with a warning). A smaller `-ge` is refused.
+  Folders of earlier versions extend too: the `new_TE` TEs of their last BED first get their
+  partial mutation, and their `./cutpaste_debt.tsv` is repaid.
+- A `--fasta`/`--bed` start is checked before any work: a malformed row, a row on a sequence the
+  FASTA lacks or past its end, overlapping rows (accepted before), a FASTA with a repeated
+  sequence name, a header without a name or no sequences stop the run with your file and line,
+  and a corrupt gzipped start with one line. It becomes generation 0 of the run
+  (`gen0_start.bed`, elements renumbered `e0.<K>`), in post-processing too, whatever its file
+  name (a start named `gen100_final.bed` is labeled `start_gen100_final`). Your files are
+  never changed.
+- The command line is checked before any work or log (a typo no longer wipes a run's logs):
+  `-s` a whole number below 2^64 (`042` is 42), `-ge`/`-st` positive, `-F` two rates, no tab
+  or newline in a name. `--max_size`/`--min_size` take k, M and G as decimal units (1G = 1e9
+  bp, as for `--size`); they were binary, and a value such as `1.5G` disabled the bound.
+- A fresh run in a used folder removes the earlier run's state files, warns about its
+  `gen*_final` files and refuses an input it would overwrite. `--burnin_only` needs no
+  `ltr_mutator`, removes `backbone.*` unless `--keep_temps`, and refuses `--fasta`/`--bed` and
+  `--continue`. A generation that loses every intact TE logs `Library for generation N is
+  empty` and goes on, with births; the run used to stop.
+- Post-processing: a failed step goes to `pipeline.error` and the run exits non-zero (it exited
+  0); a generation without intact LTR-RTs is skipped; the starting genome is generation 0 in
+  every plot and table; `all_LTR_density.pdf` shows only the generations this run dated.
+- Ratios files: `#` lines are comments, a malformed row stops the run with its file and line,
+  and a family with no library member gets a warning, its weight going to the others.
+  `ratios_ltr_only.tsv` holds the shares of the bundled library's LTR-RTs (Gypsy 0.457, Copia
+  0.423, unknown 0.077, Ty3 0.023, TRIM 0.017, CRM 0.004); Ty3 had 0.684 and Gypsy 0.023.
+- `printe-score`: the default `--dist-metric` is `rms` (was `wasserstein`), and the reference
+  alone sets the age distance's scale: `rms` compares shares of ages in 50 equal-width bins
+  over the reference's age range plus one below and one above it, scaled to 0-1, and
+  `wasserstein` is divided by that range. The paper's Methods binned over the joint range of
+  reference and run, so a run's own extremes rescaled its bins. A reference with under two
+  distinct ages is refused, a run without ages scores worst (it was dropped), and with no run
+  to score nothing is written (it wrote imputed scores).
+- `printe-benchmark` converts 1-based PASS/SCN coordinates to the BED's 0-based ones (it read
+  them as 0-based), counts a call at `-r 0` only if it overlaps a true element (one overlapping
+  nothing counted as a hit), and credits a call to the true element it overlaps best, found
+  through an index: 2,000 calls against 20,000 true elements take 0.09 s at `-r 0.9` (3.4 s in
+  1.0.3). It, `solo_intact_count`, `plot_solo_intact`, `plot_TE_frac`, `stats_report` and
+  `plot_bed_fa_density` count intact, solo and fragment as the simulator does.
+- The Nextflow sweep runs PrinTE as `printe-grid` does, with `-F` per-bp rates and `--ex_LTR` (it
+  ran per-TE rates under the same folder names); the conda profile runs the pipeline's own
+  PrinTE, the container profiles use `ghcr.io/cwb14/printe:1.0.4`, and `--fasta` without
+  `--bed`, or an unknown `--mode`, stops before any work.
+- `printe-grid init` saves the search's seed, given or drawn, which every round draws from, so a
+  search can be repeated; draws each solo-ratio and length-bias value equally often, the end
+  values included (they had half the share); and refuses a folder with a `search_state.json`.
+  The new `--stop-margin` (default 0.10) stops runs only beyond a band that much wider on each
+  side than the hit band, as early projections overshoot; hits are still judged on
+  `--mngs`/`--mxgs`, and `--stop-margin 0` keeps the old band. `next` trains its model on
+  `--threads` cores, not all.
+- Genome sizes are bp everywhere (early stop, harvest, scoring, `scan_results --target-size`),
+  not file bytes; scoring also reads a `.fai`, and old byte tables are converted on read. A grid
+  run's state comes from its `pipeline.log` (stopped early, completed, or running or failed); a
+  hit is a completed run in the size band; harvest names every folder it skips and why; and
+  `purge_intermediates` keeps what `--continue` needs.
+- The tree plot of `ancestral_reconstruction_gs.R` reads as in the paper's Fig. 7a (sizes in Mb
+  on a titled color bar, the bar's length in words, no cut-off labels, no title), with new
+  options `--legend_title`, `--bar_unit` and `--highlight TIP1,TIP2`; the reconstruction and
+  its table are unchanged.
+- LTRquest replaces synLTR in the docs and `scripts/discover_ltr.sh` (`LTRQUEST_SIF` image or
+  `LTRQUEST` install, optional `BIND`; `SYNLTR` is not read). It is pinned at 88f960c (image
+  `sha-88f960c`) instead of 5042a1e: its dust filter and re-boundarying are on by default, so
+  nothing passes `--run-sdust` or `--reboundary`, and each LTR caller gets at most 300 s per
+  piece of genome. The tutorial's expected outputs were made with 5042a1e.
+- The container runs a command that starts with `bash`, `sh`, `env` or a program's absolute
+  path as given, as Nextflow's executors start tasks (Fusion's as `/usr/bin/fusion bash ...`);
+  it ran every command as options of `printe`.
 
 ### Fixed
 
-- `printe-score` reads the age column by name instead of guessing. `--pdist-col` takes a column
-  name or a 1-based number; the default `auto` uses the `p_dist` header column (LTRquest), else
-  `raw_d` (synLTR), or column 7 for a headerless table. A header with neither, text values, or
-  values outside 0-1 are refused with a message. Upgrading from 1.0.3: synLTR's `*_r1_ltr.tsv`
-  tables score as before (`raw_d` is their column 7); a table with another header needs
-  `--pdist-col` with its age column's name or number.
-- The comparison step of `printe-score` runs as a module, which removes an ImportError.
-- The search launcher and `run_loop` run `guided_search` as a module (no ImportError), and
-  `run_loop` counts only the current user's workers of its own search.
-- `scripts/discover_ltr.sh` skips a run that stopped early (no final FASTA) instead of exiting
-  there without a message, and looks only in `insertion_rates_*` folders.
-- A malformed or empty `.fai` index stops scoring and harvest with a message naming the file,
-  instead of counting 0 bp or failing with an IndexError.
-- The tree plot of `ancestral_reconstruction_gs.R` is colored by the ancestral sizes in its table.
-  It passed them to phytools without `method = "user"`, so phytools estimated them again on the
-  raw bp scale and colored the tree by those.
-- The Nextflow pipeline runs under the strict syntax of current Nextflow, which refused the
-  `return` after `--help` (CI failed on 26.10.6). Tested on Nextflow 23.10.1, 24.04.4 and
-  26.10.6.
+- Deletions remove exactly the TE (they left its last base). Solo-LTRs form only from intact
+  LTR-RTs at least twice their LTR length (a shorter one duplicated DNA), and also from LTR-RTs
+  nested in genes, as the Methods describe. Deleting a nested TE rejoins its host with its tags
+  kept (its pieces looked intact).
+- Whole Helitrons (TSD `NA`) and same-named copies are no longer paired as pieces of one
+  element, nor pieces across chromosomes; they were marked `_FRAG` and left the library.
+- Genes get the full step's mutation (the gene test read the wrong column).
+- Chromatin bias: the near-gene windows move with the genes as insertions shift them (far fewer
+  insertions fell near genes than asked), and the chromosome of an insertion follows them.
+- The burn-in follows the ratios weights whatever the TE lengths, shrinking the backbone to make
+  room (long TEs were replaced by other draws). Unknown-TIR TSDs span 2-10 bp (they were 2 or
+  10), and an unreachable target is reported.
+- Random draws: deletions are chosen genome-wide at any thread count, each step's library is
+  resampled with its own seed (not 42), chromosomes with the same letter sum (chr11, chr20) no
+  longer share insertion positions, and step seeds no longer repeat.
+- Phase 2 insertions are uppercase, like the burn-in's, and IUPAC codes are complemented on the
+  minus strand; a library header with a description keeps its `~LTRlen`; three-level classes
+  such as `DNA/DTC/CACTA` owe cut-and-paste debt like their superfamily.
+- `--postproc` dates only intact LTR-RTs, and `all_LTR_density.pdf` converts p-distance to time
+  as d/(2μ) generations (d/μ made every age twice too old).
+- The driver: an earlier run's files no longer steer a fresh run; a corrupt gzipped input stops
+  it; a gzipped `--bed` gets its `new_TE` TEs' partial mutation; paths with spaces work; the
+  `printe` launcher runs the Python it was installed with; a hard breach of the size bounds
+  logs `Stopping at generation N`, and a crash of that check stops the run with its reason in
+  `pipeline.error` (it was ignored); `-v`/`-h` work anywhere on the command line; a failed
+  import of the package gives the README's from-source install (it suggested
+  `pip install printe`, which does not work).
+- `gff_to_bed` converts the GFF's 1-based starts to the BED's 0-based ones (each feature lost its
+  first base), writes element IDs when the GFF names identify elements, and stops on a bad
+  strand or start with the file and line.
+- `ltr_mutator` reports BED rows past the end of their sequence, and labels `gen<N>_mut.txt`
+  `Mutations / site` (it wrote `Mutions`). `python -m printe.paths <name>` says in one line,
+  not a traceback, where it looked for a missing file, and suggests `make fetch-data` only for
+  `ltr-db.fa.gz`, the one file it downloads.
+- `printe-grid`: a size is never read from an unfinished run; a hard-breach stop is harvested at
+  the size it reached; `--slurm-time` takes SLURM's formats (minutes, MM:SS, HH:MM:SS, D-HH,
+  D-HH:MM, D-HH:MM:SS) and refuses others, such as `48h`, which ran as 24 h; account and QOS
+  are set only when unambiguous; an array the cluster cannot take at once goes in chunks; a
+  count of 1 and repeated combinations are accepted; state files are written atomically;
+  `next` with too few runs says how many it needs; the contour plot's best 5% leaves out
+  unscored runs, and an axis with one value no longer stops it.
+- The Nextflow sweep scores every annotated run in one SCORE task, into the
+  `composite_matrix.tsv` that CONTOUR draws, and publishes every sampled generation.
+- `scripts/discover_ltr.sh` annotates only runs whose `pipeline.log` says they completed, says
+  why it skips the others, takes a relative `PROTEINS` path, with the image too, and stops
+  when there is no `insertion_rates_*` folder.
+- `R/LTR_phylo.R` runs; `ancestral_reconstruction_ltr_age.R` stops on an unknown option and on
+  `--abrev` names that map two tips to one.
+- Utilities: `merge_ltr_parts` and `TE_lib_stitcher` take a part marker (`_LTR`, `-I`, ...) only
+  as a suffix, and never write two records of one name: a whole record wins over parts that
+  would join into its name, else the first record, and each one left out gets a warning.
+  `TE_lib_stitcher` warns once about markers it passes through because they are not suffixes.
+  `fasta_to_RepeatMasker`'s alias rows parse; `plot_indel` reads the PAF's reference columns;
+  `calc_variable_per_bp_rate` divides a step's insertions by its starting genome and its
+  deletions by that genome after the insertions (it divided both by the final genome).
+- `make fetch-data` checks the sha256 of the asset it downloads, `make clean` removes only build
+  output and caches, and `make apptainer` builds this version; the bioconda recipe ships the
+  reference libraries and R scripts and tests a burn-in.
+- `printe-score` reads the age column by name: `--pdist-col` takes a name or a 1-based number,
+  and the default `auto` uses `p_dist` (LTRquest), else `raw_d` (synLTR, whose tables score as
+  in 1.0.3), or column 7 without a header; other headers need `--pdist-col`, and text or values
+  outside 0-1 are refused. It, the search launcher and `run_loop` no longer fail with an
+  ImportError; `run_loop` counts only its own workers; a malformed or empty `.fai` stops
+  scoring and harvest with its name.
+- The tree plot of `ancestral_reconstruction_gs.R` is colored by the ancestral sizes in its
+  table, not by sizes phytools estimated again on the raw bp scale.
+- The Nextflow pipeline runs under the strict syntax of current Nextflow (CI failed on 26.10.6).
+  Tested on Nextflow 23.10.1, 24.04.4 and 26.10.6.
+
+### Removed
+
+- `kmer-jellyfish` from `environment.yml`; the Nextflow `AGGREGATE` step; `cutpaste_debt.tsv`,
+  now one `gen<N>_cutpaste_debt.tsv` per step; and the `new_TE` flag of column 7, replaced by
+  element IDs (a BED that has it still gets its flagged TEs' partial mutation).
+
+### Upgrade notes
+
+- Do not mix 1.0.3 and 1.0.4 runs, Composite scores or `printe-benchmark` numbers in one
+  comparison. `--dist-metric wasserstein` still works, on the new scale.
+- Column 7 of PrinTE's BEDs is the element ID (`cut -f1-6` gives six columns), and
+  `gen<N>_mut.txt` says `Mutations` where 1.0.3 wrote `Mutions`.
+- A `--bed` whose rows overlap is refused: write an element with another inside it as pieces on
+  either side. Convert TEgenomeSimulator GFFs again, with `--lib`: earlier BEDs start 1 bp late.
+- `--max_size`/`--min_size` with an M or G suffix mean decimal units (1G = 1e9 bp).
+- Log parsers: a hard breach of the size bounds logs
+  `Empirical PI lower bound not computed (hard breach); the observed size exceeds maximum (M bp).`
+  (or `upper bound ... is below minimum (m bp).`), where 1.0.3 printed the projection as the
+  bound. The `Confidently above/below target (hard breach)` line after it is unchanged and is
+  followed by a new `Observed genome size at iteration I: ...` line.
+- Extending a 1.0.3 folder with `--continue` counts N0 from `burnin.bed` or your `--bed`,
+  writes `printe_state.tsv`, and gives the folder's last TEs their partial mutation.
+- An `ltr_mutator` you chose must come from this version: `make ltr-mutator MUTATOR=<path>`.
+- Update an environment with `mamba env update -n PrinTE -f environment.yml --prune`.
+- The tutorial's expected outputs were made before these fixes; a fresh run differs slightly.
+
+### Results change for existing seeds
+
+These move the outputs of a run with a given seed (genome, BED, library, logs):
+
+- every Phase 2 output: new step seeds, one random stream per purpose, step and chromosome, and
+  no dependence on `--threads`;
+- births, mutation timing (LTR-RT ages about one step older), the gene test, chromatin bias
+  (other than 1), and deletions (exact intervals, the solo-LTR rule, rejoined hosts);
+- exact classification: whole Helitrons and same-named copies stay intact and in the library;
+- Phase 2 insertions are uppercase, so the genome of every run with the bundled library, which
+  has lowercase bases, differs in letter case, and IUPAC codes are complemented correctly;
+- the library: resampled with each step's seed, the last one used by `--continue`, and a
+  member-less superfamily's weight shared among the others (1.0.3 drew from the whole library);
+- the burn-in's TEs (its backbone is unchanged), `ratios_ltr_only.tsv`, and M or G size bounds;
+- the grid: every round picks other runs, round 0 included (with seed 7, 42 of the 100 of the
+  `docs/grid-search.md` example differ), the Nextflow sweep simulates per-bp rates, and every
+  Composite changes;
+- post-processing dates only intact LTR-RTs, on a corrected time axis;
+- `printe-benchmark`, `gff_to_bed`, the counts of the plots, `stats_report` and
+  `plot_bed_fa_density`, `calc_variable_per_bp_rate`, `merge_ltr_parts`, `TE_lib_stitcher`,
+  `plot_indel`, and the contour plot's best 5%.
 
 ## [1.0.3] - 2026-09-29
 
@@ -128,7 +303,7 @@ PrinTE no longer looks in `~/.cache/printe`, so what 1.0.0 put there is ignored:
 
 Otherwise `rm -r ~/.cache/printe`.
 
-## [1.0.0]
+## [1.0.0] - 2026-08-25
 
 First packaged release. The simulator itself is unchanged: the burn-in and generation loop
 produce byte-identical output to the pre-packaging code for the same seed.
@@ -166,7 +341,7 @@ produce byte-identical output to the pre-packaging code for the same seed.
 - Figures no longer carry titles by default, since journals strip them. Pass `--title` to
   restore the old text.
 - `plot_category_bar.py`, `plot_superfamily_count.py`, and `genome_plot.py` accept input
-  and output paths instead of hardcoding them. Defaults match the previous behaviour.
+  and output paths instead of hardcoding them. Defaults match the previous behavior.
 
 ### Fixed
 

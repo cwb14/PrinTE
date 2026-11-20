@@ -16,8 +16,8 @@ fi
 
 # A call is a hit when it and a true intact LTR-RT overlap by 90% of each one's length.
 # Coordinates: LTRquest names each element chrom:start-end, 1-based with both ends included;
-# PrinTE's BED is 0-based with the end excluded. printe-benchmark reads both as written, so a
-# call counts 1 bp short at its start, which cannot turn an exact match into a miss at 90%.
+# PrinTE's BED is 0-based with the end excluded. printe-benchmark converts each call's start
+# to 0-based before comparing, so a call of exactly a true element's span overlaps it fully.
 $PRINTE printe-benchmark -pass_scn burnin_depth0_clean_ltr.tsv -bed burnin.bed -r 0.9 --printe-intact > benchmark.txt.tmp
 mv benchmark.txt.tmp benchmark.txt
 cat benchmark.txt

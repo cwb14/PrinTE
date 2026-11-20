@@ -34,7 +34,7 @@ def read_te_data(file_path):
                       value_name='Count')
 
     # Extract the integer generation number from column names
-    df_long['Generation'] = df_long['Generation'].str.extract(r'gen(\d+)_final_Count').astype(int)
+    df_long['Generation'] = df_long['Generation'].str.extract(r'gen(\d+)_final_Count')[0].astype(int)
     
     return df_long
 
@@ -89,10 +89,13 @@ def main():
     color_palette = sns.color_palette("tab20", len(unique_classes))
     color_map = {cat: color_palette[i] for i, cat in enumerate(unique_classes)}
 
-    # Generate plots
+    # Generate plots; a table with no TE in any generation has nothing to draw
     _t = resolve_title(args, "Stacked TE Count Across Generations")
-    plot_stacked_bar(intact_data, f"{args.out_prefix}_intact_plot.pdf", color_map, _t)
-    plot_stacked_bar(frag_data, f"{args.out_prefix}_frag_plot.pdf", color_map, _t)
+    for data, name in ((intact_data, "intact"), (frag_data, "frag")):
+        if data.empty:
+            print(f"No {name} TEs in any generation; {args.out_prefix}_{name}_plot.pdf not written")
+            continue
+        plot_stacked_bar(data, f"{args.out_prefix}_{name}_plot.pdf", color_map, _t)
 
 if __name__ == "__main__":
     main()

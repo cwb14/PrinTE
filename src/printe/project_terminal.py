@@ -7,8 +7,10 @@ size via log-linear regression, clamped to a sane range, and (2) decides
 whether the run has hard-breached a size bound while moving further out of it.
 
 On a breach it prints a standard `Projection (...)` line plus the matching
-bound line (the exact strings grid/guided_search.py harvests) and exits 10
-(too_large) or 11 (too_small). Otherwise it prints nothing and exits 0.
+bound line (the strings grid/guided_search.py harvests for the direction; no
+calibrated interval is computed for a hard breach, so the bound line says so),
+the stop line, and a line with the observed size, and exits 10 (too_large) or
+11 (too_small). Otherwise it prints nothing and exits 0.
 """
 import argparse
 import math
@@ -79,14 +81,20 @@ def main():
 
     if args.mxgs is not None and last > args.mxgs and last > prev:
         _emit_projection_line(i, n, args.target, point, lo, hi, r2)
-        print(f"Empirical PI lower bound ({point} bp) exceeds maximum ({args.mxgs} bp).")
+        print(f"Empirical PI lower bound not computed (hard breach); the observed size exceeds "
+              f"maximum ({args.mxgs} bp).")
         print(f"Confidently above target (hard breach). Stopping at iteration {i}.")
+        print(f"Observed genome size at iteration {i}: {last:.0f} bp, up from {prev:.0f} bp "
+              f"(maximum {args.mxgs} bp).")
         sys.exit(10)
 
     if args.mngs is not None and last < args.mngs and last < prev:
         _emit_projection_line(i, n, args.target, point, lo, hi, r2)
-        print(f"Empirical PI upper bound ({point} bp) is below minimum ({args.mngs} bp).")
+        print(f"Empirical PI upper bound not computed (hard breach); the observed size is below "
+              f"minimum ({args.mngs} bp).")
         print(f"Confidently below target (hard breach). Stopping at iteration {i}.")
+        print(f"Observed genome size at iteration {i}: {last:.0f} bp, down from {prev:.0f} bp "
+              f"(minimum {args.mngs} bp).")
         sys.exit(11)
 
     sys.exit(0)

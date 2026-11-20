@@ -1,4 +1,6 @@
-"""PrinTE BED: chrom, start, end, feature_ID, TSD, strand. 0-based, half-open."""
+"""PrinTE BED: chrom, start, end, feature_ID, TSD, strand, element ID. 0-based, half-open."""
+
+import re
 
 import pytest
 
@@ -20,7 +22,8 @@ def bed_records(bed):
     for line in bed.read_text().splitlines():
         if line.strip():
             f = line.split("\t")
-            assert len(f) == 6, f"expected 6 columns, got {len(f)}: {f}"
+            assert len(f) == 7, f"expected 7 columns, got {len(f)}: {f}"
+            assert re.fullmatch(r"e(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", f[6]), f"no element ID: {f}"
             yield f[0], int(f[1]), int(f[2]), f[3], f[4], f[5]
 
 

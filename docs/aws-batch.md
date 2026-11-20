@@ -47,6 +47,15 @@ instance family with at least 4 GB per vCPU. `r5` or `m5` are reasonable.
 
 The role also needs `AmazonECSTaskExecutionRolePolicy` so it can pull the container.
 
+**The AWS CLI on the compute environment.** The profile runs the PrinTE image
+(`ghcr.io/cwb14/printe:1.0.4`, built when version 1.0.4 is released). The image runs `printe`
+with the arguments it is given, except a command that starts with `bash`, `sh`, `env` or the
+absolute path of a program in the image, which it runs as given; Nextflow's task commands
+(`bash ...`, or with Fusion `/usr/bin/fusion bash ...`) are such commands, so Batch needs no
+entrypoint override. The image has no AWS CLI, which Nextflow uses to move files between S3 and
+each task: use a custom AMI that has it, and set `aws.batch.cliPath` to its path in a config
+file you pass with `-c` (or use Nextflow's Fusion file system, which needs no CLI).
+
 ### Running it
 
 ```bash
@@ -63,7 +72,9 @@ nextflow run . -profile awsbatch,docker \
     --outdir s3://my-bucket/printe-results
 ```
 
-`s3://` paths work anywhere a local path does, for inputs and for `--outdir`.
+`s3://` paths work anywhere a local path does, for inputs and for `--outdir`. As on any
+executor, a sweep scores only simulations whose LTR-RT table is in place: annotate them, then
+run the same command with `-resume` (see [the Nextflow pipeline](nextflow.md)).
 
 ### Notes that will save you money or time
 
@@ -73,8 +84,9 @@ costs more wall clock than the simulation. `nf/conf/awsbatch.config` sets
 fewer, longer generation steps (`--step`) over many short ones so each task does more work
 per transfer.
 
-**Use spot, and let retries do their job.** `nf/conf/base.config` retries on the exit codes
-Batch uses for interruption and OOM, doubling memory each time.
+**Use spot, and let retries do their job.** `nf/conf/base.config` retries a task up to twice
+on the exit codes of interruption and out-of-memory kills, with two and then three times its
+memory.
 
 **Clean the work directory.** `s3://my-bucket/printe-work` holds every intermediate genome
 and will get large fast. `nextflow clean -f` after a successful run, or set an S3 lifecycle

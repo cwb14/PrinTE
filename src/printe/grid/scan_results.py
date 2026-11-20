@@ -4,14 +4,15 @@ scan_results.py  –  Summarise completed PrinTE grid-search runs.
 
 For every directory matching insertion_rates_*_deletion_rates_* in the
 working directory, the script:
-  1. Finds the highest-numbered gen<N>_final.fasta inside it.
-  2. Checks whether that file exists (→ "complete").
-  3. Records its genome size in bp and compares it to --target-size (±10%).
+  1. Reads its pipeline.log: the run is complete when it completed, not when it
+     stopped early or is still running.
+  2. Takes the genome size in bp of a complete run's final generation (its
+     highest gen<N>_final.fasta) and compares it to --target-size (±10%).
 
 Outputs three stanzas:
   ALL        – every matching directory
-  COMPLETE   – directories that contain the highest gen*_final.fasta
-  BALLPARK   – complete dirs whose final genome is within 10 % of --target-size
+  COMPLETE   – runs whose pipeline.log says they completed
+  BALLPARK   – complete runs whose final genome is within 10 % of --target-size
 
 Usage:
   python -m printe.grid.scan_results --target-size 211630673
@@ -21,30 +22,14 @@ Usage:
 
 import argparse
 import re
+import sys
 from pathlib import Path
 
-from .grid_utils import genome_bp
+from .grid_utils import final_generation, genome_bp, run_status
 
 DIR_RE = re.compile(
     r"insertion_rates_([^_]+)_deletion_rates_([^_]+)"
 )
-GEN_RE = re.compile(r"gen(\d+)_final\.fasta$")
-
-
-def find_highest_gen_fasta(d: Path):
-    """Return (gen_number, Path) for the highest gen*_final.fasta, or None."""
-    best_n = -1
-    best_path = None
-    for f in d.iterdir():
-        m = GEN_RE.match(f.name)
-        if m:
-            n = int(m.group(1))
-            if n > best_n:
-                best_n = n
-                best_path = f
-    if best_n == -1:
-        return None
-    return best_n, best_path
 
 
 def genome_size(p: Path) -> int:
@@ -126,12 +111,16 @@ def main():
 
         all_stats.add(ins, dele)
 
-        result = find_highest_gen_fasta(entry)
-        if result is None:
+        if run_status(entry / "pipeline.log") != "completed":
+            continue  # stopped early, still running, or failed
+        final = final_generation(entry)
+        if final is None:
             continue  # no gen*_final.fasta at all
 
-        _, fasta_path = result
-        fsize = genome_size(fasta_path)
+        try:
+            fsize = genome_size(entry / f"gen{final}_final.fasta")
+        except ValueError as e:  # a malformed .fai beside the FASTA
+            sys.exit(f"scan_results: error: {e}")
 
         ok_stats.add(ins, dele)
 
@@ -141,10 +130,10 @@ def main():
     # ── Output ────────────────────────────────────────────────────────────────
     all_stats.print_block("ALL directories")
     print()
-    ok_stats.print_block("COMPLETE directories (contain highest gen*_final.fasta)")
+    ok_stats.print_block("COMPLETE directories (pipeline.log: completed, not stopped early)")
     print()
     ball_stats.print_block(
-        f"BALLPARK (highest gen*_final.fasta genome size, bp, within "
+        f"BALLPARK (final genome size, bp, within "
         f"{args.target_size:g} \u00b1 {args.ball_pct:g}%)"
     )
 

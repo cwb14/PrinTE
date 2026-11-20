@@ -13,10 +13,15 @@ extract_intact_TEs
 Extracts TE sequences from a genome (--bed + --genome) or processes a TE library (--lib),
 with optional length-weighted resampling to match a guide distribution.
 
+Genome mode takes the TEs that printe.te_classify calls INTACT. With none left (after the
+--exclude_* filters), it writes an empty library and a warning and exits 0. Resampling
+needs at least two entries with two distinct lengths and a guide with two distinct
+lengths; otherwise the library is written as extracted, with a warning.
+
 Usage:
   Genome mode:
     printe.extract_intact_TEs --bed file1.bed file2.bed --genome genome.fa \
-        --out_fasta out.fa [--weight_by guide.fa] [--plot_kde_comparison] [--exclude_missing_ltr_len] [--exclude_truncated]
+        --out_fasta out.fa [--weight_by guide.fa] [--plot_kde_comparison] [--exclude_missing_ltr_len] [--exclude_truncated] [--seed N]
   Library mode:
     printe.extract_intact_TEs --lib te_library.fa --out_fasta out.fa \
         [--exclude_missing_ltr_len] [--weight_by guide.fa] [--exclude_truncated]
@@ -35,6 +40,7 @@ Options:
   --exclude_missing_ltr_len  Exclude intact LTR elements that are missing LTR length info (~LTRlen) from output
   --exclude_truncated   Exclude intact TEs that are <90%% of the length of the
                         matching TE in --weight_by (matched by feature_id)
+  --seed N              Step seed for the resampling draw (default 42)
 """
 
 import argparse
@@ -46,7 +52,10 @@ import numpy as np
 from scipy.stats import gaussian_kde
 
 matplotlib.use("Agg")  # for non-interactive / cluster use
-import matplotlib.pyplot as plt
+import matplotlib.pyplot as plt  # noqa: E402
+
+from . import rng as _rng  # noqa: E402
+from . import te_classify as tc  # noqa: E402
 
 # ---------- Fast FASTA helpers (replace BioPython SeqIO) ----------
 
@@ -78,27 +87,10 @@ def parse_fasta(path):
         if header is not None:
             yield header, "".join(chunks)
 
-def parse_line(line):
-    """
-    Parse a BED line into its 6 mandatory columns.
-    Returns a dict or None if invalid.
-    """
-    parts = line.strip().split("\t")
-    if len(parts) < 6:
-        return None
-    chrom, start, end, name, tsd, strand = parts[:6]
-    return {'chrom': chrom, 'start': start, 'end': end, 'name': name,
-            'tsd': tsd, 'strand': strand}
-
-
 def parse_attributes(name):
-    """
-    Split the NAME field into feature_id before ';' and list of additional attrs.
-    """
-    if ";" in name:
-        parts = name.split(";")
-        return parts[0], parts[1:]
-    return name, []
+    """Split a name into the text before the first ';' and the ';' tokens after it."""
+    base, *rest = name.split(";")
+    return base, rest
 
 
 LINEAGE_PREFIXES = ("shared_", "uniq_")
@@ -106,7 +98,7 @@ LINEAGE_PREFIXES = ("shared_", "uniq_")
 
 def strip_lineage_prefix(feature_id):
     """
-    Drop a leading lineage tag (see util/LTR_phylo.R) from a BED feature_id.
+    Drop a leading lineage tag (see R/LTR_phylo.R) from a BED feature_id.
 
     The per-generation library is recycled as the insertion source for the next
     generation, so a tag left on a header is inherited verbatim by every new
@@ -119,91 +111,20 @@ def strip_lineage_prefix(feature_id):
 
 
 def extract_TE_info(feature_id):
-    """
-    From a feature_id like "TE#LTR/Super~LTRlen:100", extract:
-      - te_name (before '#')
-      - te_class (e.g., 'LTR')
-      - te_superfamily
-      - ltr_len (int) or None
-    Returns (te_name, te_class, te_superfamily, ltr_len).
-    """
-    try:
-        te_name, rest = feature_id.split("#", 1)
-        te_class, remainder = rest.split("/", 1)
-        ltr_len = None
-        if te_class == "LTR" and "~" in remainder:
-            te_superfamily, ltr_info = remainder.split("~", 1)
-            if ltr_info.startswith("LTRlen:"):
-                try:
-                    ltr_len = int(ltr_info.split(':', 1)[1])
-                except ValueError:
-                    ltr_len = None
-        else:
-            te_superfamily = remainder.split("~")[0]
-        return te_name, te_class, te_superfamily, ltr_len
-    except Exception:
+    """(te_name, te_class, te_superfamily, ltr_len) of a name like 'TE#LTR/Copia~LTRlen:100';
+    ltr_len only for class LTR. All None when the name has no '#class/superfamily'."""
+    nm = tc.parse_name(feature_id)
+    if nm.family is None:
         return None, None, None, None
+    te_class, te_superfamily = nm.family
+    ltr_len = nm.ltr_len if te_class == "LTR" else None
+    return nm.base.split("#", 1)[0], te_class, te_superfamily, ltr_len
 
 
-def process_bed_file(bed_file):
-    """
-    Load and classify records from a BED file (genome mode).
-    Returns a list of records (each is a dict) with additional fields:
-      - feature_id: parsed from the NAME column
-      - additional: additional attributes (if any)
-      - category: classification (e.g. Intact TE, Fragmented TE, etc.)
-    """
-    records = []
-    with open(bed_file) as f:
-        for line in f:
-            if line.startswith("#") or not line.strip():
-                continue
-            rec = parse_line(line)
-            if not rec:
-                continue
-            fid, attrs = parse_attributes(rec['name'])
-            rec.update({'feature_id': fid, 'additional': attrs,
-                        'category': None})
-            records.append(rec)
-
-    # Initial classification
-    for rec in records:
-        fid, add = rec['feature_id'], rec['additional']
-        if fid.startswith("gene"):
-            rec['category'] = "Intact gene" if not add else "Fragmented gene"
-        else:
-            if "_FRAG" in fid:
-                rec['category'] = "Fragmented TE"
-            elif "_SOLO" in fid:
-                rec['category'] = "SoloLTR"
-            elif add and "CUT_BY" in add[0]:
-                rec['category'] = "Fragmented TE"
-            else:
-                rec['category'] = "Potential intact TE"
-
-    # Pair potential intact TEs to reclassify as fragmented if needed
-    for i, rec in enumerate(records):
-        if rec['category'] != "Potential intact TE":
-            continue
-        for j in range(max(0, i - 100), min(len(records), i + 101)):
-            if i == j:
-                continue
-            other = records[j]
-            if other['feature_id'].startswith("gene"):
-                continue
-            if (other['tsd'] == rec['tsd'] and
-                other['strand'] == rec['strand'] and
-                (rec['name'].startswith(other['name']) or
-                 other['name'].startswith(rec['name']))):
-                rec['category'] = "Fragmented TE"
-                break
-
-    # Finalize intact TEs
-    for rec in records:
-        if rec['category'] == "Potential intact TE":
-            rec['category'] = "Intact TE"
-
-    return records
+def intact_features(bed_file):
+    """The INTACT TEs of a PrinTE BED (printe.te_classify)."""
+    feats = tc.classify(tc.read_bed(bed_file))
+    return [f for f in feats if f.category is tc.Category.INTACT]
 
 
 def load_genome(genome_fasta):
@@ -216,45 +137,30 @@ def load_genome(genome_fasta):
     return pysam.FastaFile(genome_fasta)
 
 
-def extract_intact_TEs(records, genome):
-    """
-    From genome‐mode records, extract intact TE sequences (with LTR fix
-    From the list of BED records, extract sequences of intact TEs (all types) 
-    from the genome FASTA.
-    
-    For each intact TE:
-      - The genomic region is extracted based on the BED coordinates.
-      - If the BED indicates the minus strand, the sequence is reverse complemented.
-    
-    Special handling for TEs where TE_class is LTR:
-      - The feature_id contains an LTR length field (e.g., ~LTRlen:4).
-      - The extracted sequence is assumed to consist of a 5' LTR, an internal region,
-        and a 3' LTR. The script will replace the 3' LTR with a copy of the 5' LTR.
-    
-    Returns a list of tuples: (fasta_header, sequence)
+def extract_intact_TEs(features, genome):
+    """Sequences of intact TEs (te_classify.Feature) from an indexed genome (pysam).
+
+    A feature on the minus strand is reverse complemented. For an LTR-RT with ~LTRlen:N
+    and at least 2N bp, the 3' LTR is replaced by a copy of the 5' LTR.
+    Returns [(header, sequence)], the header being the base of the name.
     """
     out = []
-    for rec in records:
-        if rec['category'] != "Intact TE":
-            continue
-        chrom = rec['chrom']
-        start, end = int(rec['start']), int(rec['end'])
+    for f in features:
         try:
-            seq = genome.fetch(chrom, start, end)
+            seq = genome.fetch(f.chrom, f.start, f.end)
         except (KeyError, ValueError):
             continue
         if not seq:
             continue
-        if rec['strand'] == "-":
+        if f.strand == "-":
             seq = reverse_complement(seq)
-
-        _, te_class, _, ltr_len = extract_TE_info(rec['feature_id'])
+        fid = f.parsed.base
+        _, te_class, _, ltr_len = extract_TE_info(fid)
         if te_class == "LTR" and ltr_len and len(seq) >= 2 * ltr_len:
             five = seq[:ltr_len]
             internal = seq[ltr_len:-ltr_len]
             seq = five + internal + five
-
-        out.append((strip_lineage_prefix(rec['feature_id']), seq))
+        out.append((strip_lineage_prefix(fid), seq))
     return out
 
 
@@ -287,15 +193,27 @@ def write_fasta(entries, out_file):
             f.write("\n".join(lines) + "\n")
 
 
+def resample_problem(entries, guide_lengths):
+    """Why a length density cannot be estimated for resampling, or None."""
+    lengths = {len(seq) for _, seq in entries}
+    if len(entries) < 2 or len(lengths) < 2:
+        return f"{len(entries)} entr{'y' if len(entries) == 1 else 'ies'} with {len(lengths)} distinct length(s)"
+    if len(set(guide_lengths)) < 2:
+        return f"the guide has {len(set(guide_lengths))} distinct length(s)"
+    return None
+
+
 def weighted_resample(entries, guide_fasta, out_base, *,
-                      plot=False, seed=42,
+                      plot=False, rand=None,
                       duplication_mode=False,
                       precomputed_guide_lengths=None):
     """
-    KDE-based importance resampling that minimises the number of unique
+    KDE-based importance resampling that minimizes the number of unique
     records that are excluded when --duplication_mode is *not* requested.
+    rand: numpy RandomState for the draw (printe.rng stream library.kde); needs at least
+    two entries with two distinct lengths and a guide with two distinct lengths.
 
-    * If --duplication_mode is given we keep the original behaviour
+    * If --duplication_mode is given we keep the original behavior
       (retain all originals + add extra copies).
     * Otherwise we:
         1. Convert KDE weights -> expected copy counts.
@@ -303,7 +221,8 @@ def weighted_resample(entries, guide_fasta, out_base, *,
         3. Hand out the still-unassigned copies by a single weighted
            draw **without replacement** using the fractional parts.
     """
-    rng = np.random.default_rng(seed)
+    if rand is None:
+        rand = _rng.np_rng(42, _rng.LIBRARY_KDE)
 
     # ----------  KDE densities & importance weights  ----------
     te_lengths   = np.fromiter((len(seq) for _, seq in entries), dtype=float)
@@ -321,7 +240,7 @@ def weighted_resample(entries, guide_fasta, out_base, *,
     weights     = dens_guide / (dens_te + 1e-8)          # importance weights
 
     # ------------------------------------------------------------------
-    #  --duplication_mode : keep the original behaviour (all originals +
+    #  --duplication_mode : keep the original behavior (all originals +
     #                       extra copies proportional to weight)
     # ------------------------------------------------------------------
     if duplication_mode:
@@ -336,7 +255,7 @@ def weighted_resample(entries, guide_fasta, out_base, *,
         print(f"Total sequences    : {len(resampled)}", flush=True)
 
     # ------------------------------------------------------------------
-    #  default : minimise exclusions, allow duplicates only when floor(ci) ≥ 2
+    #  default : minimize exclusions, allow duplicates only when floor(ci) ≥ 2
     # ------------------------------------------------------------------
     else:
         n = len(entries)
@@ -349,7 +268,7 @@ def weighted_resample(entries, guide_fasta, out_base, *,
             # If all residuals are 0 (rare edge-case), fall back to uniform draw
             residual_prob = residual / residual.sum() if residual.sum() else \
                             np.full_like(residual, 1 / len(residual))
-            extra_idx = rng.choice(len(entries), size=remaining,
+            extra_idx = rand.choice(len(entries), size=remaining,
                                    replace=False, p=residual_prob)
             base_counts[extra_idx] += 1
 
@@ -419,10 +338,10 @@ def main():
                         help='Save KDE comparison plot to PDF')
     parser.add_argument('--exclude_missing_ltr_len', action='store_true',
                         help='Exclude intact LTR elements missing LTR length info (~LTRlen)')
-    # ========= NEW flag =========
     parser.add_argument('--exclude_truncated', action='store_true',
                         help='Exclude intact TEs that are <90%% of the length of the matching TE in --weight_by')
-    # ============================
+    parser.add_argument('--seed', type=int, default=42,
+                        help='Step seed for the resampling draw (stream library.kde of printe.rng)')
 
     args = parser.parse_args()
 
@@ -432,16 +351,13 @@ def main():
     else:
         if not args.genome:
             parser.error('--genome is required when using --bed')
+        try:
+            feats = [f for b in args.bed for f in intact_features(b)]
+        except (OSError, tc.BedFormatError) as e:
+            sys.exit(f"Error: {e}")
         genome = load_genome(args.genome)
-        recs = []
-        for b in args.bed:
-            recs.extend(process_bed_file(b))
-        entries = extract_intact_TEs(recs, genome)
+        entries = extract_intact_TEs(feats, genome)
         genome.close()
-
-        if not entries:
-            print('No intact TE entries found.', file=sys.stderr)
-            sys.exit(1)
 
     # Optional: filter out intact LTRs missing length info
     if args.exclude_missing_ltr_len:
@@ -458,7 +374,6 @@ def main():
     if args.weight_by:
         guide_lengths = build_guide_lengths(args.weight_by)
 
-    # ========= NEW: exclude_truncated (requires weight_by) =========
     if args.exclude_truncated:
         if not args.weight_by:
             parser.error('--exclude_truncated requires --weight_by')
@@ -483,22 +398,28 @@ def main():
         print(
             f"exclude_truncated: removed {dropped} sequences <90% of guide length; "
             f"{missing_guide} sequences had no guide match and were kept.",
-            file=sys.stderr,
             flush=True
         )
-    # ===============================================================
 
+    if not entries:
+        print(f"warning: no intact TE to put in the library; writing an empty library to "
+              f"{args.out_fasta}", file=sys.stderr, flush=True)
     # Genome-mode: weighted resampling (applied *after* truncation filter)
-    if (not args.lib) and args.weight_by:
-        base = os.path.splitext(os.path.basename(args.out_fasta))[0]
-        entries = weighted_resample(
-            entries,
-            args.weight_by,
-            out_base=base,
-            plot=args.plot_kde_comparison,
-            duplication_mode=args.duplication_mode,
-            precomputed_guide_lengths=guide_lengths,
-        )
+    elif (not args.lib) and args.weight_by:
+        problem = resample_problem(entries, guide_lengths.values())
+        if problem:
+            print(f"warning: library not resampled by length: {problem}", file=sys.stderr, flush=True)
+        else:
+            base = os.path.splitext(os.path.basename(args.out_fasta))[0]
+            entries = weighted_resample(
+                entries,
+                args.weight_by,
+                out_base=base,
+                plot=args.plot_kde_comparison,
+                rand=_rng.np_rng(args.seed, _rng.LIBRARY_KDE),
+                duplication_mode=args.duplication_mode,
+                precomputed_guide_lengths=guide_lengths,
+            )
 
     write_fasta(entries, args.out_fasta)
     print(f"Processed {len(entries)} entries → {args.out_fasta}", flush=True)

@@ -1,18 +1,51 @@
 #!/usr/bin/env python3
+"""Burn-in: fill a backbone genome (printe.synthetic_genome) with intact and fragmented TEs.
+
+Per chromosome (each with its own random stream, burnin.insert[chromosome] of the -seed):
+  1. Draw TEs until the targets are met: -n_intact/-n_frag insertions (shared out by
+     chromosome length) or -p_intact/-p_frag percent of the chromosome in TE bases. Each
+     draw picks a superfamily by the -TE_ratio weights (renormalized over the superfamilies
+     the library has) and then a record of the library uniformly within it (uniformly over
+     all records without -TE_ratio); names may repeat, each record is a candidate.
+     An intact TE is mutated by a divergence drawn from the decay model (-k, -Mmax) or the
+     -mutation_bins (LTR-RTs with ~LTRlen: 3' LTR against 5' LTR; other TEs: whole
+     element) and carries its superfamily's TSD; a fragment keeps 10-50% of one end of a
+     member, is mutated the same way and has no TSD. Strands are random.
+  2. Every draw is kept: what goes in follows the weights whatever the TE lengths.
+     Drawing stops early, with a warning, only when the backbone left would be too short to
+     keep 20 bp between features (see room_needed) or when fragments of the library keep
+     coming out empty; burnin.stat then names the reason and shows what was reached.
+  3. The backbone between genes shrinks to make room, so the chromosome keeps its length:
+     the stretches between genes keep at least 20 bp (genes given closer than that keep
+     their distance, with a warning) and lose their excess in proportion; genes stay whole.
+  4. Each TE goes at a random point of the free backbone (no nesting): at least 20 bp of
+     backbone between a TE and any other feature, the TSD taken from the backbone before the
+     TE and copied after it.
+
+Output: <output>.fasta (input order), <output>.bed (genes and TEs, 0-based half-open,
+sorted, 7 columns: every feature is its own element, with element ID e0.<K>, K its coordinate
+order on the chromosome, genes included), -stat_out with achieved and requested
+composition. The same -seed gives the same
+burn-in for any -m and any FASTA record order.
+"""
 
 import argparse
 import math
-import random
+import multiprocessing
+import os
 import re
 import sys
+from bisect import bisect_right
+from collections import Counter
 
 import matplotlib
 import numpy as np
 
 matplotlib.use("Agg")  # for non-interactive / cluster use
-import multiprocessing
+import matplotlib.pyplot as plt  # noqa: E402
 
-import matplotlib.pyplot as plt
+from . import cutpaste_common as _cc  # noqa: E402
+from . import rng as _rng  # noqa: E402
 
 # ── Developer toggle (NOT user-facing; PrinTE never sets this) ──────────────
 # When True, FRAGMENTED insertions of well-formed LTR-RTs are chopped down to
@@ -24,8 +57,16 @@ import matplotlib.pyplot as plt
 # and 'spawn' (re-imported) start methods.
 FRAG_LTR_SOLO = False
 
-def parse_fasta(file_path):
-    fasta_dict = {}
+SPACING = 20            # bp of backbone kept between any two features
+MAX_TSD = max([hi for _lo, hi in _cc.TSD_RULES.values()] + [_cc.DEFAULT_TSD])
+MAX_EMPTY_FRAGMENTS = 1000   # empty fragment draws tolerated on one chromosome
+
+
+def parse_fasta_records(file_path, what="FASTA"):
+    """[(name, uppercase sequence)] in file order; name = header up to the first whitespace.
+    Names may repeat. A file that cannot be read stops with a one-line error naming `what`
+    (the option it came from)."""
+    records = []
     header = None
     seq_chunks = []
     try:
@@ -35,18 +76,29 @@ def parse_fasta(file_path):
                 if not line:
                     continue
                 if line.startswith('>'):
-                    if header:
-                        fasta_dict[header] = ''.join(seq_chunks).upper()
-                    header = line[1:].split()[0]
+                    if header is not None:
+                        records.append((header, ''.join(seq_chunks).upper()))
+                    words = line[1:].split()
+                    header = words[0] if words else ""
                     seq_chunks = []
                 else:
                     seq_chunks.append(line)
-            if header:
-                fasta_dict[header] = ''.join(seq_chunks).upper()
-    except FileNotFoundError:
-        print(f"Error: File {file_path} not found.")
-        sys.exit(1)
+            if header is not None:
+                records.append((header, ''.join(seq_chunks).upper()))
+    except OSError as e:
+        sys.exit(f"Error: cannot read {what} {file_path}: {e.strerror or e}")
+    return records
+
+
+def parse_fasta(file_path, what="FASTA"):
+    """{name: uppercase sequence} in file order; a repeated name stops with an error."""
+    fasta_dict = {}
+    for header, seq in parse_fasta_records(file_path, what):
+        if header in fasta_dict:
+            sys.exit(f"Error: {file_path}: sequence name {header!r} appears twice.")
+        fasta_dict[header] = seq
     return fasta_dict
+
 
 def write_fasta(file_path, fasta_dict):
     with open(file_path, 'w') as f:
@@ -55,16 +107,13 @@ def write_fasta(file_path, fasta_dict):
             for i in range(0, len(sequence), 60):
                 f.write(sequence[i:i+60] + '\n')
 
+
 def write_bed(file_path, bed_entries):
     with open(file_path, 'w') as f:
         for entry in bed_entries:
-            chrom = entry['chromosome']
-            start = entry['start']
-            end = entry['end']
-            name = entry['name']
-            strand = entry['strand']
-            tsd = entry['tsd']
-            f.write(f"{chrom}\t{start}\t{end}\t{name}\t{tsd}\t{strand}\n")
+            f.write(f"{entry['chromosome']}\t{entry['start']}\t{entry['end']}\t{entry['name']}\t"
+                    f"{entry['tsd']}\t{entry['strand']}\t{entry['eid']}\n")
+
 
 def merge_intervals(intervals):
     if not intervals:
@@ -79,204 +128,46 @@ def merge_intervals(intervals):
             merged.append(current)
     return merged
 
-def parse_bed(file_path):
-    bed_dict = {}
-    try:
-        with open(file_path) as f:
-            for line in f:
-                line = line.strip()
-                if not line or line.startswith('#'):
-                    continue
-                fields = line.split()
-                if len(fields) < 4:
-                    continue
-                chrom = fields[0]
-                start = int(fields[1])
-                end = int(fields[2])
-                if chrom not in bed_dict:
-                    bed_dict[chrom] = []
-                bed_dict[chrom].append((start, end))
-        for chrom in bed_dict:
-            merged = merge_intervals(bed_dict[chrom])
-            bed_dict[chrom] = merged
-    except FileNotFoundError:
-        print(f"Error: Gene BED file {file_path} not found.")
-        sys.exit(1)
-    return bed_dict
 
-def parse_gene_bed(file_path):
+def parse_gene_bed(file_path, lengths):
+    """Genes (chromosome, start, end, name) of a BED with at least 4 columns, checked
+    against the chromosome lengths; a bad row stops with file and line."""
     genes = []
     try:
         with open(file_path) as f:
-            for line in f:
+            for lineno, line in enumerate(f, 1):
                 line = line.strip()
                 if not line or line.startswith('#'):
                     continue
                 fields = line.split('\t')
+                where = f"{file_path}:{lineno}"
                 if len(fields) < 4:
-                    continue
+                    sys.exit(f"Error: {where}: expected at least 4 tab-separated columns.")
+                try:
+                    start, end = int(fields[1]), int(fields[2])
+                except ValueError:
+                    sys.exit(f"Error: {where}: start and end must be integers.")
                 chrom = fields[0]
-                start = int(fields[1])
-                end = int(fields[2])
-                name = fields[3]
-                genes.append({'chromosome': chrom, 'start': start, 'end': end, 'name': name})
-    except FileNotFoundError:
-        print(f"Error: Gene BED file {file_path} not found.")
-        sys.exit(1)
+                if chrom not in lengths:
+                    sys.exit(f"Error: {where}: chromosome {chrom!r} is not in the genome FASTA.")
+                if not 0 <= start < end <= lengths[chrom]:
+                    sys.exit(f"Error: {where}: need 0 <= start < end <= {lengths[chrom]}, "
+                             f"got {start}-{end}.")
+                genes.append({'chromosome': chrom, 'start': start, 'end': end, 'name': fields[3]})
+    except OSError as e:
+        sys.exit(f"Error: cannot read gene BED {file_path}: {e.strerror or e}")
     return genes
 
-def extract_te_info(header):
-    """
-    Extract TE_class and TE_superfamily from the TE header.
-    Expected formats:
-    '>TE_name#TE_class/TE_superfamily'
-    '>TE_name#TE_class/TE_superfamily;TE_supplemental_info'
-    """
-    match = re.match(r"[^#]+#([^/]+)/([^/~;]+)", header)
-    if match:
-        te_class = match.group(1).strip()
-        te_superfamily = match.group(2).strip()
-        return te_class, te_superfamily
-    else:
-        return "unknown", "unknown"
 
-def get_tsd_length(te_class, te_superfamily):
-    """
-    Determine the TSD length based on TE class and superfamily.
-    Case-insensitive. Returns an integer. Variable TSDs are sampled within ranges.
-    """
-    c = (te_class or "").strip().lower()
-    s = (te_superfamily or "").strip().lower()
+# ── Free backbone ("gaps") for placement ─────────────────────────────────────
+# Positions are points of the shrunken backbone (point q goes before backbone base q).
+# A TE with TSD length t can go at q when [q - t, q) lies in a gap; it then excludes
+# [q - t - SPACING, q + SPACING) from later TEs. Genes exclude [start - SPACING,
+# end + SPACING). The gaps are kept as parallel arrays and split in place.
 
-    def _const5():
-        return 5
-    def _hat_rng():
-        return random.randint(5, 8)
-    def _cacta_rng():
-        return random.randint(2, 4)
-    def _tourist_rng():
-        return random.randint(2, 10)
-    def _mule_rng():
-        return random.randint(8, 9)
-    def _l1_rng():
-        return random.randint(5, 20)
-    def _unknown_tir_rng():
-        return random.choice([2, 10])
-
-    tsd_mapping = {
-        ('ltr', 'copia'): _const5,
-        ('ltr', 'gypsy'): _const5,
-        ('ltr', 'solo'):  _const5,
-        ('ltr', 'ty3'):   _const5,
-        ('ltr', 'unknown'): _const5,
-        ('ltr', 'crm'): _const5,
-        ('ltr', 'trim'): _const5,
-
-        ('dna', 'harbinger'): lambda: 3,
-        ('dna', 'mariner'):   lambda: 2,
-
-        ('dnaauto', 'helitron'): lambda: 0,
-        ('dna',     'helitron'): lambda: 0,
-        ('dnanona', 'helitron'): lambda: 0,
-
-        ('mite', 'stow'):     _tourist_rng,
-        ('mite', 'tourist'):  _tourist_rng,
-        ('sine', 'trna'):     _l1_rng,
-        ('sine', 'unknown'):  _l1_rng,
-        ('line', 'l1'):       _l1_rng,
-        ('line', 'unknown'):  _l1_rng,
-        ('line', 'rte'):      _l1_rng,
-
-        ('dnaauto', 'cacta'): _cacta_rng,
-        ('dna',     'cacta'): _cacta_rng,
-        ('dnanona', 'cacta'): _cacta_rng,
-
-        ('dna',     'hat'):   _hat_rng,
-        ('dnanona', 'hat'):   _hat_rng,
-        ('dnaauto', 'hat'):   _hat_rng,
-
-        ('dnaauto', 'mudr'):  _mule_rng,
-        ('dnanona', 'mule'):  _mule_rng,
-        ('dna',     'mudr'):  _mule_rng,
-        ('dnaauto', 'mule'):  _mule_rng,
-        ('dna', 'mutator'): _mule_rng,
-
-        ('dna',  'dta'): _hat_rng,
-        ('mite', 'dta'): _hat_rng,
-
-        ('dna',  'dtc'): _cacta_rng,
-        ('mite', 'dtc'): _cacta_rng,
-
-        ('dna',  'dth'): _tourist_rng,
-        ('mite', 'dth'): _tourist_rng,
-
-        ('dna',  'dtm'): _mule_rng,
-        ('mite', 'dtm'): _mule_rng,
-
-        ('dna',  'dtt'): _tourist_rng,
-        ('mite', 'dtt'): _tourist_rng,
-
-        ('dnaauto', 'cactg'): _cacta_rng,
-        ('dnanona', 'cactg'): _cacta_rng,
-
-        ('dnaauto', 'mle'): _tourist_rng,
-        ('dnanona', 'mle'): _tourist_rng, 
-
-        ('dnanona', 'muletir'): _mule_rng,
-
-        ('dnanona', 'tourist'): _tourist_rng,
-        ('dna', 'tc1_mariner'): _tourist_rng,
-
-        ('dnaauto', 'pile'): _unknown_tir_rng,
-        ('dnaauto', 'pole'): _unknown_tir_rng,
-        ('dnanona', 'pile'): _unknown_tir_rng,
-        ('dnanona', 'pole'): _unknown_tir_rng,
-        ('dnanona', 'unknown'): _unknown_tir_rng,
-        ('dna', 'unknown'): _unknown_tir_rng,
-    }
-
-    func = tsd_mapping.get((c, s))
-    if func:
-        return func()
-    else:
-        print(f"Warning: TSD length not defined for TE class '{te_class}' and superfamily '{te_superfamily}'. Using default TSD length of 5.")
-        return 5
-
-def reverse_complement(seq):
-    complement = str.maketrans('ACGTacgtNn', 'TGCAtgcaNn')
-    return seq.translate(complement)[::-1]
-
-def compute_allowed_intervals(seq_length, exclusion_intervals):
-    allowed = []
-    if not exclusion_intervals:
-        return [(0, seq_length)]
-    merged = merge_intervals(exclusion_intervals)
-    current = 0
-    for (ex_start, ex_end) in merged:
-        if ex_start > current:
-            allowed.append((current, ex_start))
-        current = max(current, ex_end)
-    if current < seq_length:
-        allowed.append((current, seq_length))
-    return allowed
-
-# ── Fast-path geometry helpers ──────────────────────────────────────────────
-# These accelerate the placement hot loop WITHOUT changing results. The original
-# code re-sorted the whole (growing) exclusion list on every placement attempt
-# and after every insertion via merge_intervals(), giving O(N^2 log N) behavior
-# that dominates at high -p_frag. We instead track the free-space "gaps" (the
-# complement of the exclusions) directly and update them incrementally, so no
-# per-attempt sort or per-insertion list rebuild is ever done.
-# Equivalences (verified byte-for-byte against the originals):
-#   compute_gaps()   == compute_allowed_intervals(), for an already-merged list
-#   sample_position()== compute_allowed() candidate build + the r->position walk
-#   split_gap()      == recomputing the gaps after appending one exclusion
 def compute_gaps(chr_length, exclusion_intervals):
     """Return (gap_lo, gap_hi) int64 arrays = the complement of the (already
-    sorted+merged) exclusion intervals within [0, chr_length]. Equivalent to
-    compute_allowed_intervals() but returned as parallel arrays for vectorized
-    sampling. Used once per chromosome to seed the gaps from the gene exclusions;
-    thereafter the gaps are maintained incrementally by split_gap()."""
+    sorted+merged) exclusion intervals within [0, chr_length]."""
     if not exclusion_intervals:
         return (np.array([0], dtype=np.int64),
                 np.array([chr_length], dtype=np.int64))
@@ -291,17 +182,13 @@ def compute_gaps(chr_length, exclusion_intervals):
     keep = starts < ends
     return starts[keep], ends[keep]
 
-def sample_position(gap_lo, gap_hi, tsd_length, deletion_length, randint):
-    """Vectorized equivalent of the original placement step:
-        candidate_intervals, total = compute_allowed(deletion_length, tsd_length)
-        if total <= 0: return None
-        r = randint(0, total-1); <linear walk over candidate_intervals> -> pos
-    RNG is consumed identically: randint() is called exactly once, with the same
-    `total`, and maps to the same position (searchsorted reproduces the walk).
-    Returns (deletion_start, gap_index) or (None, -1). gap_index is the index of
-    the gap the insertion lands in, used by split_gap()."""
+
+def sample_position(gap_lo, gap_hi, tsd_length, length, randint):
+    """A uniform draw among the positions where a feature of `length` bp with a TSD of
+    tsd_length bp before it fits inside one gap: start in [lo + tsd, hi - length].
+    randint is called once. Returns (start, gap_index) or (None, -1)."""
     lo = gap_lo + tsd_length
-    hi = gap_hi - deletion_length
+    hi = gap_hi - length
     sizes = hi - lo + 1
     if sizes.size:
         np.clip(sizes, 0, None, out=sizes)      # gaps too small -> 0 candidates
@@ -314,12 +201,10 @@ def sample_position(gap_lo, gap_hi, tsd_length, deletion_length, randint):
     prev = int(csum[i - 1]) if i > 0 else 0
     return int(lo[i] + (r - prev)), i
 
+
 def split_gap(gap_lo, gap_hi, i, es, ee):
-    """Update the gap arrays after excluding [es, ee) which falls inside gap i.
-    Returns the new (gap_lo, gap_hi). Equivalent to recomputing the complement
-    after appending exclusion (es, ee): because every exclusion is >= 21 bp wide,
-    the +/-20 footprint can only touch gap i, so gap i splits into its remaining
-    left part (gap_lo[i], es) and/or right part (ee, gap_hi[i])."""
+    """The gap arrays after excluding [es, ee), which reaches at most SPACING bp beyond gap
+    i (neighboring gaps are at least 2 * SPACING apart), so only gap i changes."""
     a = gap_lo[i]
     b = gap_hi[i]
     left = es > a
@@ -336,7 +221,22 @@ def split_gap(gap_lo, gap_hi, i, es, ee):
         gap_hi = np.concatenate((gap_hi[:i], gap_hi[i + 1:]))
     return gap_lo, gap_hi
 
-def mutate_sequence(seq, mutation_rate, ts_tv_ratio):
+
+def room_needed(n_gene_blocks, n_tes, tsd_sum):
+    """Backbone bases that guarantee every one of n_tes TEs (TSD lengths summing to tsd_sum)
+    finds a place, whatever the order and points drawn. Before each placement the gaps hold
+    at least (backbone - 2*SPACING per gene block - (2*SPACING + t) per TE placed) bases in
+    at most (blocks + 1 + TEs placed) gaps; when that total is at least MAX_TSD per gap,
+    some gap fits the next TE. The formula, (2*SPACING + MAX_TSD) * (blocks + TEs) + MAX_TSD
+    + sum of t, asks for that condition after the last placement, not only before it, so it
+    is conservative by at most 2*SPACING + MAX_TSD + t of the last TE."""
+    unit = 2 * SPACING + MAX_TSD
+    return unit * n_gene_blocks + MAX_TSD + unit * n_tes + tsd_sum
+
+
+# ── Mutation ─────────────────────────────────────────────────────────────────
+
+def mutate_sequence(seq, mutation_rate, ts_tv_ratio, rand):
     ts_map = {'A': 'G', 'G': 'A', 'C': 'T', 'T': 'C'}
     tv_map = {
         'A': ['C', 'T'], 'G': ['C', 'T'],
@@ -349,15 +249,15 @@ def mutate_sequence(seq, mutation_rate, ts_tv_ratio):
     mutated = []
 
     for base in seq:
-        if random.random() < mutation_rate:
+        if rand.random() < mutation_rate:
             b = base.upper()
             if b in ts_map:
                 p_ts = ts_tv_ratio / (ts_tv_ratio + 1.0)
-                if random.random() < p_ts:
+                if rand.random() < p_ts:
                     new = ts_map[b]
                     transitioned += 1
                 else:
-                    new = random.choice(tv_map[b])
+                    new = rand.choice(tv_map[b])
                     transverted += 1
                 mutated_bases += 1
                 mutated.append(new if base.isupper() else new.lower())
@@ -368,21 +268,6 @@ def mutate_sequence(seq, mutation_rate, ts_tv_ratio):
 
     return ''.join(mutated), mutated_bases, transitioned, transverted
 
-def plot_decay_function(k, Mmax, pdf_out):
-    M_values = np.linspace(0, Mmax, 500)
-    norm_const = 1 - math.exp(-k)
-    f_values = (k / (Mmax * norm_const)) * np.exp(-k * (M_values / Mmax))
-
-    plt.figure(figsize=(6,4))
-    plt.plot(M_values, f_values, lw=2)
-    plt.xlabel("Mutation Percent (%)", fontsize=12)
-    plt.ylabel("Probability Density", fontsize=12)
-    plt.title("Exponential Decay Function for Mutation Sampling", fontsize=14)
-    plt.grid(True, linestyle='--', alpha=0.6)
-    plt.tight_layout()
-    plt.savefig(pdf_out, format='pdf')
-    plt.close()
-    print(f"Decay function plot saved to {pdf_out}.")
 
 def plot_decay_with_empirical(k, Mmax, mutation_bins, intact_percents, frag_percents, pdf_out):
     # Decide x-range (in percent units)
@@ -434,7 +319,6 @@ def plot_decay_with_empirical(k, Mmax, mutation_bins, intact_percents, frag_perc
         plt.plot(plot_mids, target_density, lw=2, label="Target (bins)")
 
     else:
-        # Original exponential mode (as before)
         M_values = np.linspace(0, xmax, 500)
         norm_const = 1 - math.exp(-k)
         f_values = (k / (xmax * norm_const)) * np.exp(-k * (M_values / xmax))
@@ -487,9 +371,8 @@ def parse_mutation_bins(file_path):
                 end = float(parts[1])
                 freq = float(parts[2])
                 bins.append({'start': start, 'end': end, 'freq': freq})
-    except FileNotFoundError:
-        print(f"Error: Mutation bin file {file_path} not found.")
-        sys.exit(1)
+    except OSError as e:
+        sys.exit(f"Error: cannot read mutation bin file {file_path}: {e.strerror or e}")
 
     if not bins:
         print(f"Error: Mutation bin file {file_path} contained no valid rows.")
@@ -510,7 +393,7 @@ def parse_mutation_bins(file_path):
     return bins
 
 
-def sample_mutation_rate(mutation_bins, k, Mmax):
+def sample_mutation_rate(mutation_bins, k, Mmax, rand):
     """
     Return a mutation RATE (0–1).
 
@@ -518,46 +401,41 @@ def sample_mutation_rate(mutation_bins, k, Mmax):
         1) choose a bin according to its frequency
         2) draw uniformly between [bin_start, bin_end] for that bin
     Else:
-        use the existing exponential approach based on k and Mmax.
+        the exponential decay model with k and Mmax.
     """
-    # Bin-based mode
     if mutation_bins is not None:
-        r = random.random()
+        r = rand.random()
         for b in mutation_bins:
             if r <= b['cum']:
                 if b['start'] == b['end']:
                     return b['start']
-                return random.uniform(b['start'], b['end'])
-        # Fallback, should never really happen
+                return rand.uniform(b['start'], b['end'])
         last = mutation_bins[-1]
         return (last['start'] + last['end']) / 2.0
 
-    # Original exponential mode (unchanged logic)
     if Mmax <= 0:
         return 0.0
-    u = random.random()
+    u = rand.random()
     mutation_percent = - (Mmax / k) * math.log(1 - u * (1 - math.exp(-k)))
     return mutation_percent / 100.0
 
+
 def extract_ltr_length(header):
     """
-    Extract LTR length from TE header metadata like:
-      ...#LTR/Copia~LTRlen:1000~LTRlen:1000
-    Returns an int or None if not found / invalid.
-    If multiple LTRlen values exist, uses the first but warns if they disagree.
+    LTR length from TE header metadata like '...#LTR/Copia~LTRlen:1000'.
+    Returns (int or None, warning or None); with several different values the first is used.
     """
     matches = re.findall(r"LTRlen:(\d+)", header)
     if not matches:
-        return None
-    vals = [int(x) for x in matches if x.isdigit()]
-    if not vals:
-        return None
+        return None, None
+    vals = [int(x) for x in matches]
+    warning = None
     if len(set(vals)) > 1:
-        print(f"Warning: Multiple different LTRlen values in header '{header}'. Using first: {vals[0]}")
-    return vals[0]
+        warning = f"Warning: Multiple different LTRlen values in header '{header}'. Using first: {vals[0]}"
+    return vals[0], warning
 
 
-def mutate_ltr3_from_ltr5(ltr5, target_divergence_percent, ts_tv_ratio):
+def mutate_ltr3_from_ltr5(ltr5, target_divergence_percent, ts_tv_ratio, rand):
     """
     Create a mutated 3' LTR by copying the 5' LTR and mutating EXACTLY
     round(LTRlen * divergence%) positions.
@@ -585,37 +463,29 @@ def mutate_ltr3_from_ltr5(ltr5, target_divergence_percent, ts_tv_ratio):
     transverted = 0
 
     ltr3 = list(ltr5)
-    positions = random.sample(range(L), k=n_mut)
+    positions = rand.sample(range(L), k=n_mut)
 
     p_ts = ts_tv_ratio / (ts_tv_ratio + 1.0) if (ts_tv_ratio is not None) else 0.5
 
     for i in positions:
         b = ltr5[i]
         if b not in ts_map:
-            # For non-ACGT, leave it unchanged (and reduce actual divergence by 1)
-            # Alternatively, you could force-change N to A/C/G/T, but this keeps it conservative.
+            # non-ACGT bases stay as they are, so the divergence can come out slightly lower
             continue
 
-        if random.random() < p_ts:
+        if rand.random() < p_ts:
             new = ts_map[b]
             transitioned += 1
         else:
-            new = random.choice(tv_map[b])
+            new = rand.choice(tv_map[b])
             transverted += 1
-
-        # Ensure we actually change the base (should always be true here)
-        if new == b:
-            # ultra-defensive fallback
-            choices = [x for x in "ACGT" if x != b]
-            new = random.choice(choices)
 
         ltr3[i] = new
 
-    # NOTE: If some chosen positions were non-ACGT, true divergence may be slightly < requested.
-    # If you want to guarantee EXACT divergence even with Ns, we can re-sample positions until n_mut changes occur.
     return ''.join(ltr3), n_mut, transitioned, transverted
 
-def fragment_te(te_sequence_full, te_class=None, ltr_len=None, frag_ltr_solo=False):
+
+def fragment_te(te_sequence_full, rand, te_class=None, ltr_len=None, frag_ltr_solo=False):
     """
     Decide the fragmented subsequence to insert for a FRAGMENTED insertion.
 
@@ -630,9 +500,6 @@ def fragment_te(te_sequence_full, te_class=None, ltr_len=None, frag_ltr_solo=Fal
 
     Anything that is not a well-formed LTR-RT (non-LTR TEs, or LTR headers
     missing/short on LTRlen) falls back to the default chop.
-
-    The default path consumes the RNG in the original order (randint then
-    choice) so seeded runs reproduce byte-for-byte.
     """
     if (frag_ltr_solo
             and (te_class or "").strip().lower() == "ltr"
@@ -642,8 +509,8 @@ def fragment_te(te_sequence_full, te_class=None, ltr_len=None, frag_ltr_solo=Fal
         return te_sequence_full[:ltr_len]
 
     # default: chop between 50% and 90% from one end
-    pct_chop = random.randint(50, 90) / 100.0
-    chop_left = random.choice([True, False])
+    pct_chop = rand.randint(50, 90) / 100.0
+    chop_left = rand.choice([True, False])
     cut = int(round(len(te_sequence_full) * pct_chop))
     if chop_left:
         return te_sequence_full[cut:]
@@ -663,300 +530,225 @@ def add_frag_tag(header):
     else:
         return header + "_FRAG"
 
-def parse_te_ratio_file(path, need_fragmented=False):
-    """
-    Returns two dicts:
-      - intact_weights: {(class, superfamily): weight}
-      - frag_weights: {(class, superfamily): weight} or None if not needed
-    If need_fragmented=True, require a 4-column file with fragmented_frequency.
-    If need_fragmented=False, accept 3-column file (intact only).
-    """
-    try:
-        with open(path) as f:
-            lines = [ln.strip() for ln in f if ln.strip() and not ln.startswith('#')]
-    except FileNotFoundError:
-        print(f"Error: TE ratios file {path} not found.")
-        sys.exit(1)
 
-    intact = {}
-    frag = {}
+# ── Weights ──────────────────────────────────────────────────────────────────
 
-    for line in lines:
-        parts = line.split()
-        if need_fragmented:
-            if len(parts) < 4:
-                print("Error: Fragmented insertions requested but TE_ratio file lacks 'fragmented_frequency' column.")
-                sys.exit(1)
-            te_class, te_superfamily, intact_freq, frag_freq = parts[0], parts[1], float(parts[2]), float(parts[3])
-            intact[(te_class, te_superfamily)] = intact_freq
-            frag[(te_class, te_superfamily)] = frag_freq
-        else:
-            if len(parts) < 3:
-                # ignore malformed
-                continue
-            te_class, te_superfamily, freq = parts[0], parts[1], float(parts[2])
-            intact[(te_class, te_superfamily)] = freq
+def ratio_weights(rows, column, present):
+    """{family: weight} of one ratios column for the families with a member in the library,
+    normalized; later rows replace earlier ones. Returns (weights or None when no present
+    family has a positive weight, families with a positive weight and no member)."""
+    raw = {}
+    for r in rows:
+        raw[r.family] = r.intact if column == "intact" else r.frag
+    missing = sorted(f for f, w in raw.items() if w and f not in present)
+    kept = {f: w for f, w in sorted(raw.items()) if w and f in present}
+    total = sum(kept.values())
+    if total <= 0:
+        return None, missing
+    return {f: w / total for f, w in kept.items()}, missing
 
-    # Normalize
-    def normalize(d):
-        total = sum(d.values())
-        if total <= 0:
-            return {k: 1.0/len(d) for k in d} if d else {}
-        return {k: v/total for k, v in d.items()}
 
-    intact_weights = normalize(intact)
-    frag_weights = normalize(frag) if frag else ({} if need_fragmented else None)
+def library_shares(families):
+    """{family: share of the library's records}."""
+    counts = Counter(families)
+    n = sum(counts.values())
+    return {f: c / n for f, c in sorted(counts.items())}
 
-    return intact_weights, frag_weights
 
-def process_chromosome(task):
-    """
-    Process TE insertions on a single chromosome.
+def fam_str(fam):
+    return f"{fam[0]}/{fam[1]}"
 
-    task is a tuple containing:
-      (chrom, data,
-       mode_intact, target_intact, mode_frag, target_frag,
-       te_headers, te_info_dict, te_dict,
-       te_type_to_headers, intact_weights, frag_weights,
-       k, Mmax, seed_offset, ts_tv_ratio)
-    mode_*: 'n' (count) or 'p' (bp) or None
-    target_*: numeric target (int for n, float/bp for p) or 0
-    """
-    (chrom, data,
-     mode_intact, target_intact, mode_frag, target_frag,
-     te_headers, te_info_dict, te_dict,
-     te_type_to_headers, intact_weights, frag_weights,
-     mutation_bins,
-     k, Mmax, seed_offset, ts_tv_ratio) = task
 
-    if seed_offset is not None:
-        random.seed(seed_offset)
-        np.random.seed(seed_offset)
+# ── One chromosome ───────────────────────────────────────────────────────────
 
-    seq = list(data['seq'])
-    chr_length = data['length']
-    exclusion_intervals = list(data['exclusion'])
-    local_te_bed_entries = []
-    empirical_intact = []
-    empirical_frag = []
+def build_chromosome(task):
+    """Fill one chromosome. Returns a dict with the new sequence, BED entries, totals,
+    family counts, empirical divergences and log lines."""
+    (chrom, seq, genes, mode_intact, target_intact, mode_frag, target_frag,
+     lib, info, by_family, intact_weights, frag_weights, mutation_bins, k, Mmax,
+     master_seed, ts_tv_ratio) = task
+    rand = _rng.py_rng(master_seed, _rng.BURNIN_INSERT, chrom)
+    L = len(seq)
+    blocks = merge_intervals([(g['start'], g['end']) for g in genes])
+    backbone_bp = L - sum(e - s for s, e in blocks)
 
-    total_TE_bp_inserted_intact = 0
-    total_insertions_done_intact = 0
-
-    total_TE_bp_inserted_frag = 0
-    total_insertions_done_frag = 0
-
-    attempts = 0
-    max_global_attempts = 100000
-
-    # helpers
-    def pick_header(weights):
+    def pick_record(weights):
+        """Index of a library record: a family by the weights, then a record within it."""
         if weights:
-            keys = list(weights.keys())
-            wts = [weights[k] for k in keys]
-            chosen_key = random.choices(keys, weights=wts, k=1)[0]
-            # chosen_key from TE_ratio is (class, superfamily).
-            if chosen_key in te_type_to_headers and te_type_to_headers[chosen_key]:
-                return random.choice(te_type_to_headers[chosen_key])
-        # fallback uniform
-        return random.choice(te_headers)
+            keys = list(weights)
+            fam = rand.choices(keys, weights=[weights[f] for f in keys], k=1)[0]
+            return rand.choice(by_family[fam])
+        return rand.randrange(len(lib))
 
-    def remaining_for(mode, target, done_count, done_bp):
+    def remaining(mode, target, n, bp):
         if mode == 'n':
-            return max(0, int(target) - done_count)
-        elif mode == 'p':
-            return max(0.0, float(target) - done_bp)
-        else:
-            return 0
+            return max(0, int(target) - n)
+        if mode == 'p':
+            return max(0.0, float(target) - bp)
+        return 0
+
+    done = {'intact': [0, 0], 'frag': [0, 0]}
 
     def choose_type():
         """Interleave by remaining requirement."""
-        rem_i = remaining_for(mode_intact, target_intact, total_insertions_done_intact, total_TE_bp_inserted_intact)
-        rem_f = remaining_for(mode_frag, target_frag, total_insertions_done_frag, total_TE_bp_inserted_frag)
-        both_zero = (rem_i == 0 and rem_f == 0)
-        if both_zero:
+        ri = remaining(mode_intact, target_intact, *done['intact'])
+        rf = remaining(mode_frag, target_frag, *done['frag'])
+        if ri == 0 and rf == 0:
             return None
-        if rem_i == 0:
+        if ri == 0:
             return 'frag'
-        if rem_f == 0:
+        if rf == 0:
             return 'intact'
-        # Weight by remaining requirement
-        wi = rem_i
-        wf = rem_f
-        # If percent mode, they are bp (floats); if count, ints. Both ok for weights.
-        return random.choices(['intact', 'frag'], weights=[wi, wf], k=1)[0]
+        return rand.choices(['intact', 'frag'], weights=[ri, rf], k=1)[0]
 
-    # Free-space "gaps" = complement of the exclusions. Seeded once from the gene
-    # exclusions, then maintained incrementally by split_gap() as TEs are inserted
-    # (exclusions only ever grow, so gaps only shrink/split -- never merge).
-    gap_lo, gap_hi = compute_gaps(chr_length, exclusion_intervals)
-
-    def try_insertion(which):
-        nonlocal seq, gap_lo, gap_hi
-        max_attempts_local = 10
-        for _ in range(max_attempts_local):
-            if which == 'intact':
-                selected_te = pick_header(intact_weights)
-                te_class = te_info_dict[selected_te]['class']
-                te_superfamily = te_info_dict[selected_te]['superfamily']
-                tsd_length = get_tsd_length(te_class, te_superfamily)
-                te_sequence = te_dict[selected_te]
-                # mutation
-                random.random()
-                # mutation_percent = - (Mmax / k) * math.log(1 - u * (1 - math.exp(-k))) if Mmax > 0 else 0.0
-                # mutation (rate is 0–1)
-                mutation_rate = sample_mutation_rate(mutation_bins, k, Mmax)
-
-                te_sequence_before = te_sequence
-
-                # NEW: LTRlen-aware mutation for intact LTRs
-                ltr_len = None
-                if (te_class or "").strip().lower() == "ltr":
-                    ltr_len = extract_ltr_length(selected_te)
-
-                if ltr_len is not None and ltr_len > 0 and len(te_sequence_before) >= 2 * ltr_len:
-                    five_ltr = te_sequence_before[:ltr_len]
-                    internal = te_sequence_before[ltr_len:len(te_sequence_before) - ltr_len]
-
-                    # target divergence percent comes from the SAME distribution you already use
-                    target_div_pct = mutation_rate * 100.0
-
-                    three_ltr_mut, n_mut, n_ts, n_tv = mutate_ltr3_from_ltr5(
-                        five_ltr, target_div_pct, ts_tv_ratio
-                    )
-
-                    te_sequence = five_ltr + internal + three_ltr_mut
-
-                    # empirical percent: divergence within the 3' LTR relative to 5' LTR
-                    emp_pct = (n_mut / float(ltr_len)) * 100.0 if ltr_len > 0 else 0.0
-                    empirical_intact.append(emp_pct)
-
-                else:
-                    # fallback: original behavior (mutate entire TE)
-                    te_sequence, n_mut, n_ts, n_tv = mutate_sequence(te_sequence_before, mutation_rate, ts_tv_ratio)
-
-                    emp_pct = (n_mut / len(te_sequence_before) * 100.0) if len(te_sequence_before) > 0 else 0.0
-                    empirical_intact.append(emp_pct)
-
-                TE_length = len(te_sequence)
-                deletion_length = TE_length + tsd_length
-
-                deletion_start, gap_idx = sample_position(gap_lo, gap_hi, tsd_length, deletion_length, random.randint)
-                if deletion_start is None:
-                    continue
-
-                tsd_seq = ''.join(seq[deletion_start - tsd_length: deletion_start]) if tsd_length > 0 else ''
-
-                strand = random.choice(['+', '-'])
-                te_seq_final = reverse_complement(te_sequence) if strand == '-' else te_sequence
-
-                replacement = te_seq_final + tsd_seq
-                seq[deletion_start : deletion_start + deletion_length] = list(replacement)
-
-                name_for_bed = selected_te
-                local_te_bed_entries.append({
-                    'chromosome': chrom,
-                    'start': deletion_start,
-                    'end': deletion_start + len(te_seq_final),
-                    'name': name_for_bed,
-                    'strand': strand,
-                    'tsd': tsd_seq if tsd_length > 0 else 'NA'
-                })
-
-                # expand exclusion ±20 bp around the full deletion footprint
-                new_excl_start = max(0, deletion_start - 20)
-                new_excl_end = min(chr_length, deletion_start + deletion_length + 20)
-                gap_lo, gap_hi = split_gap(gap_lo, gap_hi, gap_idx, new_excl_start, new_excl_end)
-
-                return TE_length, len(te_seq_final), 'intact'  # (deleted TE len, inserted len, type)
-
-            else:  # 'frag'
-                selected_te = pick_header(frag_weights if frag_weights is not None else None)
-                te_sequence_full = te_dict[selected_te]
-                # fragmenting: default chops 50–90% off one end; with the
-                # FRAG_LTR_SOLO developer toggle, LTR-RTs are chopped to their
-                # 5' LTR only (see fragment_te()).
-                te_class = te_info_dict[selected_te]['class']
-                ltr_len = extract_ltr_length(selected_te)
-                te_sequence = fragment_te(te_sequence_full, te_class, ltr_len, FRAG_LTR_SOLO)
-                if len(te_sequence) <= 0:
-                    continue  # extremely unlikely with 50–90 range, but guard anyway
-
-                # mutation
-                random.random()
-                # mutation_percent = - (Mmax / k) * math.log(1 - u * (1 - math.exp(-k))) if Mmax > 0 else 0.0
-                # mutation (rate is 0–1)
-                mutation_rate = sample_mutation_rate(mutation_bins, k, Mmax)
-                te_sequence_before = te_sequence
-                te_sequence, n_mut, n_ts, n_tv = mutate_sequence(te_sequence_before, mutation_rate, ts_tv_ratio)
-
-                emp_pct = (n_mut / len(te_sequence_before) * 100.0) if len(te_sequence_before) > 0 else 0.0
-                empirical_frag.append(emp_pct)
-
-                tsd_length = 0
-                TE_length = len(te_sequence)  # no TSD
-                deletion_length = TE_length
-
-                deletion_start, gap_idx = sample_position(gap_lo, gap_hi, tsd_length, deletion_length, random.randint)
-                if deletion_start is None:
-                    continue
-
-                strand = random.choice(['+', '-'])
-                te_seq_final = reverse_complement(te_sequence) if strand == '-' else te_sequence
-
-                replacement = te_seq_final  # no TSD
-                seq[deletion_start : deletion_start + deletion_length] = list(replacement)
-
-                name_for_bed = add_frag_tag(selected_te)
-                local_te_bed_entries.append({
-                    'chromosome': chrom,
-                    'start': deletion_start,
-                    'end': deletion_start + len(te_seq_final),
-                    'name': name_for_bed,
-                    'strand': strand,
-                    'tsd': 'NA'
-                })
-
-                new_excl_start = max(0, deletion_start - 20)
-                new_excl_end = min(chr_length, deletion_start + deletion_length + 20)
-                gap_lo, gap_hi = split_gap(gap_lo, gap_hi, gap_idx, new_excl_start, new_excl_end)
-
-                return TE_length, len(te_seq_final), 'frag'
-
-        return 0, 0, None
-
-    def target_met():
-        ri = remaining_for(mode_intact, target_intact, total_insertions_done_intact, total_TE_bp_inserted_intact)
-        rf = remaining_for(mode_frag, target_frag, total_insertions_done_frag, total_TE_bp_inserted_frag)
-        return (ri == 0 and rf == 0)
-
-    # main loop
-    while attempts < max_global_attempts:
-        if target_met():
-            break
+    tes, emp_intact, emp_frag, lines = [], [], [], []
+    inserted = tsd_sum = 0
+    stopped = None
+    empty_frags = 0
+    while True:
         which = choose_type()
         if which is None:
             break
-        deleted_len, ins_len, typ = try_insertion(which)
-        if ins_len > 0 and typ == 'intact':
-            total_TE_bp_inserted_intact += ins_len
-            total_insertions_done_intact += 1
-        elif ins_len > 0 and typ == 'frag':
-            total_TE_bp_inserted_frag += ins_len
-            total_insertions_done_frag += 1
-        attempts += 1
+        if which == 'intact':
+            i = pick_record(intact_weights)
+            name, full = lib[i]
+            fam, ltr_len = info[i]
+            tsd_length = _cc.tsd_length(fam, rand)
+            rate = sample_mutation_rate(mutation_bins, k, Mmax, rand)
+            if fam[0].strip().lower() == "ltr" and ltr_len and len(full) >= 2 * ltr_len:
+                ltr3, n_mut, _, _ = mutate_ltr3_from_ltr5(full[:ltr_len], rate * 100.0, ts_tv_ratio, rand)
+                te_seq = full[:len(full) - ltr_len] + ltr3
+                emp_intact.append(100.0 * n_mut / ltr_len)
+            else:
+                te_seq, n_mut, _, _ = mutate_sequence(full, rate, ts_tv_ratio, rand)
+                emp_intact.append(100.0 * n_mut / len(full))
+            bed_name = name
+        else:
+            i = pick_record(frag_weights)
+            name, full = lib[i]
+            fam, ltr_len = info[i]
+            piece = fragment_te(full, rand, fam[0], ltr_len, FRAG_LTR_SOLO)
+            if not piece:
+                empty_frags += 1
+                if empty_frags > MAX_EMPTY_FRAGMENTS:
+                    stopped = "fragments of the library come out empty"
+                    break
+                continue
+            rate = sample_mutation_rate(mutation_bins, k, Mmax, rand)
+            te_seq, n_mut, _, _ = mutate_sequence(piece, rate, ts_tv_ratio, rand)
+            emp_frag.append(100.0 * n_mut / len(piece))
+            tsd_length = 0
+            bed_name = add_frag_tag(name)
+        strand = rand.choice(['+', '-'])
+        cost = len(te_seq) + tsd_length
+        need = room_needed(len(blocks), len(tes) + 1, tsd_sum + tsd_length)
+        if backbone_bp - inserted - cost < need:
+            stopped = f"the backbone left would be too short to keep {SPACING} bp between features"
+            break
+        inserted += cost
+        tsd_sum += tsd_length
+        if strand == '-':
+            te_seq = _cc.reverse_complement(te_seq)
+        tes.append((which, bed_name, te_seq, tsd_length, strand, fam))
+        done[which][0] += 1
+        done[which][1] += len(te_seq)
 
-    modified_seq = ''.join(seq)
-    return (chrom, modified_seq, local_te_bed_entries,
-            total_insertions_done_intact, total_TE_bp_inserted_intact,
-            total_insertions_done_frag, total_TE_bp_inserted_frag,
-            empirical_intact, empirical_frag)
+    # shrink the backbone between gene blocks, keeping the chromosome length: a stretch
+    # between two genes keeps up to SPACING bp; the excess shrinks in proportion
+    keep = backbone_bp - inserted
+    regions, prev = [], 0
+    for s, e in blocks:
+        regions.append((prev, s))
+        prev = e
+    regions.append((prev, L))
+    sizes = [b - a for a, b in regions]
+    floors = [0 if j in (0, len(sizes) - 1) else min(n, SPACING) for j, n in enumerate(sizes)]
+    close = sum(1 for j, n in enumerate(sizes) if 0 < j < len(sizes) - 1 and n < SPACING)
+    if close:
+        lines.append(f"warning: {chrom}: {close} pair(s) of genes closer than {SPACING} bp in the "
+                     f"gene BED keep their distance.")
+    excess = [n - f for n, f in zip(sizes, floors)]
+    total_excess = sum(excess)
+    shrink = backbone_bp - keep
+    if shrink > total_excess:
+        raise RuntimeError(f"{chrom}: {shrink} bp to remove but {total_excess} bp to spare")
+    new = list(sizes)
+    if shrink and total_excess:
+        exact = [x * (total_excess - shrink) / total_excess for x in excess]
+        new = [f + int(x) for f, x in zip(floors, exact)]
+        order = sorted(range(len(new)), key=lambda j: (int(exact[j]) - exact[j], j))
+        for j in order[:keep - sum(new)]:
+            new[j] += 1
+    parts, gene_shift, at = [], [], 0      # gene_shift[j]: block j's start in the new backbone
+    for j, (a, _b) in enumerate(regions):
+        parts.append(seq[a:a + new[j]])
+        at += new[j]
+        if j < len(blocks):
+            s, e = blocks[j]
+            gene_shift.append(at - s)
+            parts.append(seq[s:e])
+            at += e - s
+    bb = "".join(parts)
 
-def main():
+    # place the TEs at random points of the free backbone
+    excl = merge_intervals([(max(0, s + d - SPACING), min(len(bb), e + d + SPACING))
+                            for (s, e), d in zip(blocks, gene_shift)])
+    gap_lo, gap_hi = compute_gaps(len(bb), excl)
+    placed = []
+    for which, bed_name, te_seq, t, strand, fam in tes:
+        q, gi = sample_position(gap_lo, gap_hi, t, 0, rand.randint)
+        if q is None:
+            raise RuntimeError(f"{chrom}: no room for a TE although room_needed was met")
+        gap_lo, gap_hi = split_gap(gap_lo, gap_hi, gi, q - t - SPACING, q + SPACING)
+        placed.append((q, which, bed_name, te_seq, t, strand, fam))
+    placed.sort(key=lambda x: x[0])
+
+    # assemble
+    out, entries, pos, shift = [], [], 0, 0
+    q_list, shifts = [], []
+    for q, _which, bed_name, te_seq, t, strand, _fam in placed:
+        out.append(bb[pos:q])
+        tsd = bb[q - t:q]
+        out.append(te_seq)
+        out.append(tsd)
+        entries.append({'chromosome': chrom, 'start': q + shift, 'end': q + shift + len(te_seq),
+                        'name': bed_name, 'strand': strand, 'tsd': tsd if t else 'NA'})
+        shift += len(te_seq) + t
+        pos = q
+        q_list.append(q)
+        shifts.append(shift)
+    out.append(bb[pos:])
+    new_seq = "".join(out)
+    assert len(new_seq) == L, (chrom, len(new_seq), L)
+    block_starts = [s for s, _ in blocks]
+    for g in genes:
+        b = bisect_right(block_starts, g['start']) - 1
+        s = g['start'] + gene_shift[b]
+        i = bisect_right(q_list, s)
+        d = shifts[i - 1] if i else 0
+        entries.append({'chromosome': chrom, 'start': s + d, 'end': g['end'] + gene_shift[b] + d,
+                        'name': g['name'], 'strand': '+', 'tsd': 'NA'})
+    entries.sort(key=lambda e: (e['start'], e['end']))
+    for k, e in enumerate(entries):
+        e['eid'] = f"e0.{k}"
+    if stopped:
+        lines.append(f"warning: {chrom}: burn-in target not reached ({stopped}); placed "
+                     f"{done['intact'][0]} intact TEs ({done['intact'][1]} bp) and "
+                     f"{done['frag'][0]} fragments ({done['frag'][1]} bp) on {L} bp.")
+    counts = Counter((which, fam) for which, _n, _s, _t, _st, fam in tes)
+    return dict(chrom=chrom, seq=new_seq, entries=entries, n_intact=done['intact'][0],
+                bp_intact=done['intact'][1], n_frag=done['frag'][0], bp_frag=done['frag'][1],
+                counts=counts, emp_intact=emp_intact, emp_frag=emp_frag, lines=lines,
+                stopped=stopped)
+
+
+# ── Main ─────────────────────────────────────────────────────────────────────
+
+def main(argv=None):
     parser = argparse.ArgumentParser(
-        description=("Randomly replace backbone sequence with TE sequences (with or without TSDs). "
-                     "Supports intact insertions (with TSD) and fragmented insertions (no TSD). "
-                     "Mutation percents drawn from an exponential decay distribution.")
+        description=("Fill a backbone genome with intact TEs (with TSDs) and fragmented TEs "
+                     "(without), keeping its genes whole and its length; mutation percents "
+                     "from an exponential decay distribution or -mutation_bins.")
     )
     parser.add_argument('-genome', required=True, help='Path to the genome FASTA file (genome.fa)')
     parser.add_argument('-TE', required=True, help='Path to the TE FASTA file (TE.fa)')
@@ -972,8 +764,8 @@ def main():
     group_frag.add_argument('-p_frag', type=float, help='Target percent of genome to be FRAGMENTED TE bp per chromosome (e.g. 5 for 5%%)')
 
     parser.add_argument('-bed', required=True, help='Path to the gene BED file')
-    parser.add_argument('-output', required=True, help='Prefix for output files (will create prefix.fa and prefix.bed)')
-    parser.add_argument('-seed', type=int, default=None, help='Seed for the random number generator (optional)')
+    parser.add_argument('-output', required=True, help='Prefix for output files (will create prefix.fasta and prefix.bed)')
+    parser.add_argument('-seed', type=int, default=None, help='Seed for the random streams (drawn and printed when not given)')
     parser.add_argument('-TE_ratio', help='Path to TE ratios file (see docs below)', default=None)
     parser.add_argument('-stat_out', help='File to output statistics (optional)', default=None)
 
@@ -985,7 +777,7 @@ def main():
     parser.add_argument(
         '-mutation_bins',
         help='Optional file of mutation bins: <bin_start> <bin_end> <frequency> per line. '
-             'If provided, overrides -k and -Mmax and disables the decay plot.',
+             'If provided, overrides -k and -Mmax.',
         default=None
     )
 
@@ -995,140 +787,125 @@ def main():
     parser.add_argument('-TsTv', type=float, default=1.0,
                         help='Transition/transversion ratio (default 1.0: Ts and Tv equally likely)')
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
-    # Sanity: require at least one target among the four to be provided and >0
-    provided = [
-        ('n_intact', args.n_intact),
-        ('p_intact', args.p_intact),
-        ('n_frag', args.n_frag),
-        ('p_frag', args.p_frag),
-    ]
-    if not any(v for _, v in provided):
+    provided = [args.n_intact, args.p_intact, args.n_frag, args.p_frag]
+    if not any(v for v in provided):
         print("Error: You must provide at least one of -n_intact, -p_intact, -n_frag, or -p_frag.")
         sys.exit(1)
+    if any(v is not None and v < 0 for v in provided):
+        sys.exit("Error: -n_intact, -p_intact, -n_frag and -p_frag must be >= 0.")
+    if args.m < 1:
+        sys.exit("Error: -m must be >= 1.")
 
-    # Set seed
-    if args.seed is not None:
-        random.seed(args.seed)
-        np.random.seed(args.seed)
-        print(f"Global random seed set to {args.seed}.")
+    master_seed = args.seed
+    if master_seed is None:
+        master_seed = int.from_bytes(os.urandom(4), "little")
+        print(f"No -seed given; using seed {master_seed}.")
     else:
-        print("No random seed provided. Results will be non-reproducible.")
+        print(f"Random seed: {master_seed}.")
 
     if FRAG_LTR_SOLO:
         print("[dev] FRAG_LTR_SOLO enabled: fragmented LTR-RTs chopped to 5' LTR only.")
 
-    # Mutation bins: override k/Mmax if provided
     mutation_bins = None
     if args.mutation_bins:
         print(f"Reading mutation bin file: {args.mutation_bins}")
         mutation_bins = parse_mutation_bins(args.mutation_bins)
 
-    # Plot decay function only if we're using the exponential mode
-    # Do NOT plot yet; empirical lists are only available after insertions.
-
-    genome_path = args.genome
-    te_path = args.TE
-    bed_path = args.bed
-    output_prefix = args.output
-    k = args.k
-    Mmax = args.Mmax
-
     print("Reading genome FASTA file...")
-    genome_dict = parse_fasta(genome_path)
+    genome_dict = parse_fasta(args.genome, "-genome")
     if not genome_dict:
         print("Error: Genome FASTA file is empty or improperly formatted.")
         sys.exit(1)
     print(f"Loaded {len(genome_dict)} chromosome(s) from genome.")
 
     print("Reading TE FASTA file...")
-    te_dict = parse_fasta(te_path)
-    if not te_dict:
+    te_records = []
+    skipped = Counter()
+    for name, seq in parse_fasta_records(args.TE, "-TE"):
+        if not name or ";" in name:
+            skipped["a name that is empty or contains ';'"] += 1
+        elif not seq:
+            skipped["no sequence"] += 1
+        else:
+            te_records.append((name, seq))
+    for why, n in sorted(skipped.items()):
+        print(f"warning: {args.TE}: skipped {n} record(s) with {why}", file=sys.stderr)
+    if not te_records:
         print("Error: TE FASTA file is empty or improperly formatted.")
         sys.exit(1)
-    te_headers = list(te_dict.keys())
-    print(f"Loaded {len(te_headers)} TE sequence(s).")
+    print(f"Loaded {len(te_records)} TE sequence(s).")
 
-    # Map each TE header to its class and superfamily.
-    te_info_dict = {}
-    for header in te_headers:
-        te_class, te_superfamily = extract_te_info(header)
-        te_info_dict[header] = {'class': te_class, 'superfamily': te_superfamily}
+    info, by_family, warned = [], {}, set()
+    for i, (header, _seq) in enumerate(te_records):
+        fam = _cc.parse_family(header)
+        ltr_len, warning = extract_ltr_length(header)
+        if warning and header not in warned:
+            warned.add(header)
+            print(warning)
+        info.append((fam, ltr_len))
+        by_family.setdefault(fam, []).append(i)
+    for fam in sorted(by_family):
+        if not _cc.has_tsd_rule(fam):
+            print(f"Warning: TSD length not defined for TE class '{fam[0]}' and superfamily "
+                  f"'{fam[1]}'. Using default TSD length of {_cc.DEFAULT_TSD}.")
 
-    # Build a lookup from (TE_class, TE_superfamily) to list of TE headers.
-    te_type_to_headers = {}
-    for header, info in te_info_dict.items():
-        key_tuple = (info['class'], info['superfamily'])
-        te_type_to_headers.setdefault(key_tuple, []).append(header)
-
-    # TE ratios (weights)
-    need_fragmented = (args.n_frag and args.n_frag > 0) or (args.p_frag and args.p_frag > 0)
-    intact_weights = None
-    frag_weights = None
+    need_fragmented = bool(args.n_frag or args.p_frag)
+    intact_weights = frag_weights = None
     if args.TE_ratio:
-        intact_weights, frag_weights = parse_te_ratio_file(args.TE_ratio, need_fragmented=bool(need_fragmented))
+        try:
+            rows = _cc.read_ratios(args.TE_ratio)
+        except (OSError, _cc.RatiosError) as e:
+            sys.exit(f"Error reading TE ratios file: {e}")
+        if need_fragmented and any(r.frag is None for r in rows):
+            print("Error: Fragmented insertions requested but TE_ratio file lacks 'fragmented_frequency' column.")
+            sys.exit(1)
+        intact_weights, miss_i = ratio_weights(rows, "intact", by_family)
+        missing = set(miss_i)
+        if need_fragmented:
+            frag_weights, miss_f = ratio_weights(rows, "frag", by_family)
+            missing |= set(miss_f)
+        if missing:
+            print(f"warning: TE_ratio families with no member in the TE library (weights "
+                  f"renormalized over the others): {', '.join(fam_str(f) for f in sorted(missing))}",
+                  file=sys.stderr)
+        for kind, w in (("intact", intact_weights), ("fragmented", frag_weights)):
+            if w is None and (kind == "intact" or need_fragmented):
+                print(f"warning: no TE_ratio family with a positive {kind} weight has a member in "
+                      f"the TE library; {kind} TEs are drawn uniformly from the library.",
+                      file=sys.stderr)
         print("TE ratio weights (normalized):")
         for key, weight in (intact_weights or {}).items():
             print(f"  intact {key[0]} {key[1]}: {weight:.4f}")
         if need_fragmented:
             for key, weight in (frag_weights or {}).items():
                 print(f"  frag   {key[0]} {key[1]}: {weight:.4f}")
-    else:
-        # If no TE_ratio provided, sampling is uniform.
-        intact_weights = None
-        frag_weights = None
-        if need_fragmented:
-            print("Warning: Fragmented insertions requested but no TE_ratio provided. Sampling uniformly for both intact and fragmented.")
+    elif need_fragmented:
+        print("Warning: Fragmented insertions requested but no TE_ratio provided. Sampling uniformly for both intact and fragmented.")
 
     print("Reading gene BED file...")
-    parse_bed(bed_path)
-    original_genes = parse_gene_bed(bed_path)
-    # Prepare gene BED entries for output.
-    gene_bed_entries = []
-    for gene in original_genes:
-        gene_bed_entries.append({
-            'chromosome': gene['chromosome'],
-            'start': gene['start'],
-            'end': gene['end'],
-            'name': gene['name'],
-            'strand': '+',
-            'tsd': 'NA'
-        })
+    lengths = {c: len(s) for c, s in genome_dict.items()}
+    original_genes = parse_gene_bed(args.bed, lengths)
+    genes_by_chrom = {c: [] for c in genome_dict}
+    for g in original_genes:
+        genes_by_chrom[g['chromosome']].append(g)
+    names = sorted(genome_dict)
+    total_genome_bp = sum(lengths.values())
 
-    # Prepare per-chromosome data.
-    chromosomes = list(genome_dict.keys())
-    chrom_data = {}
-    total_genome_bp = 0
-    for chrom in chromosomes:
-        seq = genome_dict[chrom]
-        chr_length = len(seq)
-        total_genome_bp += chr_length
-        exclusion_intervals = []
-        for gene in [g for g in original_genes if g['chromosome'] == chrom]:
-            start = max(0, gene['start'] - 20)
-            end = min(chr_length, gene['end'] + 20)
-            exclusion_intervals.append((start, end))
-        exclusion_intervals = merge_intervals(exclusion_intervals)
-        chrom_data[chrom] = {'seq': seq, 'length': chr_length, 'exclusion': exclusion_intervals}
-
-    # Determine per-chromosome targets
-    tasks = []
-
-    # helpers for distributing targets proportional to chromosome length
     def dist_counts(total_count):
-        # proportional, ensure sum equals requested; guarantee at least 1 for non-empty chromosomes
+        """Counts in proportion to chromosome length (sorted names), at least 1 per
+        non-empty chromosome, summing to total_count."""
         alloc = []
         running = 0
-        for chrom in chromosomes:
-            chr_len = chrom_data[chrom]['length']
+        for chrom in names:
+            chr_len = lengths[chrom]
             n = int(round(total_count * (chr_len / total_genome_bp))) if total_genome_bp > 0 else 0
             if chr_len > 0 and total_count > 0 and n == 0:
                 n = 1
             alloc.append(n)
             running += n
-        # Adjust if rounding drifted
-        delta = running - (total_count if total_count is not None else 0)
+        delta = running - total_count
         i = 0
         while delta > 0 and any(a > 0 for a in alloc):
             if alloc[i % len(alloc)] > 0:
@@ -1139,137 +916,109 @@ def main():
             alloc[i % len(alloc)] += 1
             delta += 1
             i += 1
-        return {chromosomes[i]: alloc[i] for i in range(len(chromosomes))}
+        return dict(zip(names, alloc))
 
     def dist_bp(percent):
-        # percent is e.g. 20 meaning "20% of chr bp"
-        return {chrom: chrom_data[chrom]['length'] * (percent / 100.0) for chrom in chromosomes}
+        return {chrom: lengths[chrom] * (percent / 100.0) for chrom in names}
 
-    # Build per-chromosome targets for intact
-    if args.n_intact is not None and args.n_intact > 0:
-        perchr_n_intact = dist_counts(args.n_intact)
-        mode_intact = 'n'
-        perchr_t_intact = perchr_n_intact
-        print(f"Performing a total of {args.n_intact} INTACT insertions distributed across chromosomes.")
-    elif args.p_intact is not None and args.p_intact > 0:
-        perchr_t_intact = dist_bp(args.p_intact)
-        mode_intact = 'p'
-        print(f"Performing INTACT insertions on each chromosome until ~{args.p_intact}% TE content is reached.")
+    def targets(n_arg, p_arg, label):
+        if n_arg:
+            print(f"Performing a total of {n_arg} {label} insertions distributed across chromosomes.")
+            return 'n', dist_counts(n_arg)
+        if p_arg:
+            print(f"Performing {label} insertions on each chromosome until ~{p_arg}% TE content is reached.")
+            return 'p', dist_bp(p_arg)
+        return None, dict.fromkeys(names, 0)
+
+    mode_intact, t_intact = targets(args.n_intact, args.p_intact, "INTACT")
+    mode_frag, t_frag = targets(args.n_frag, args.p_frag, "FRAGMENTED")
+
+    tasks = [(chrom, genome_dict[chrom], sorted(genes_by_chrom[chrom], key=lambda g: (g['start'], g['end'])),
+              mode_intact, t_intact[chrom], mode_frag, t_frag[chrom],
+              te_records, info, by_family, intact_weights, frag_weights, mutation_bins,
+              args.k, args.Mmax, master_seed, args.TsTv)
+             for chrom in genome_dict]
+    if args.m > 1 and len(tasks) > 1:
+        with multiprocessing.Pool(processes=min(args.m, len(tasks))) as pool:
+            results = pool.map(build_chromosome, tasks)
     else:
-        perchr_t_intact = {chrom: 0 for chrom in chromosomes}
-        mode_intact = None
+        results = [build_chromosome(t) for t in tasks]
+    by_name = {r['chrom']: r for r in results}
 
-    # Build per-chromosome targets for fragmented
-    if args.n_frag is not None and args.n_frag > 0:
-        perchr_n_frag = dist_counts(args.n_frag)
-        mode_frag = 'n'
-        perchr_t_frag = perchr_n_frag
-        print(f"Performing a total of {args.n_frag} FRAGMENTED insertions distributed across chromosomes.")
-    elif args.p_frag is not None and args.p_frag > 0:
-        perchr_t_frag = dist_bp(args.p_frag)
-        mode_frag = 'p'
-        print(f"Performing FRAGMENTED insertions on each chromosome until ~{args.p_frag}% TE content is reached.")
-    else:
-        perchr_t_frag = {chrom: 0 for chrom in chromosomes}
-        mode_frag = None
+    for chrom in names:
+        for line in by_name[chrom]['lines']:
+            print(line, file=sys.stderr if line.startswith("warning") else sys.stdout)
 
-    # Compose tasks
-    for idx, chrom in enumerate(chromosomes):
-        t_intact = perchr_t_intact[chrom]
-        t_frag = perchr_t_frag[chrom]
-        tasks.append(
-            (chrom, chrom_data[chrom],
-             mode_intact, t_intact,
-             mode_frag, t_frag,
-             te_headers, te_info_dict, te_dict,
-             te_type_to_headers, intact_weights, frag_weights,
-             mutation_bins,
-             k, Mmax,
-             (args.seed + idx) if args.seed is not None else None,
-             args.TsTv)
-        )
-
-    # Process chromosomes concurrently
-    pool = multiprocessing.Pool(processes=args.m)
-    results = pool.map(process_chromosome, tasks)
-    pool.close()
-    pool.join()
-
-    # Collect modified sequences and TE BED entries.
-    modified_genome = {}
-    te_bed_entries = []
-    total_insertions_done_intact_global = 0
-    total_TE_bp_inserted_intact_global = 0
-    total_insertions_done_frag_global = 0
-    total_TE_bp_inserted_frag_global = 0
-    
-    empirical_intact_all = []
-    empirical_frag_all = []
-
-    for res in results:
-        (chrom, mod_seq, chrom_te_entries,
-         ins_done_intact, te_bp_intact,
-         ins_done_frag, te_bp_frag,
-         emp_i, emp_f) = res
-
-        modified_genome[chrom] = mod_seq
-        te_bed_entries.extend(chrom_te_entries)
-        total_insertions_done_intact_global += ins_done_intact
-        total_TE_bp_inserted_intact_global += te_bp_intact
-        total_insertions_done_frag_global += ins_done_frag
-        total_TE_bp_inserted_frag_global += te_bp_frag
-
-        empirical_intact_all.extend(emp_i)
-        empirical_frag_all.extend(emp_f)
-
-    print(f"Empirical counts: intact={len(empirical_intact_all)} frag={len(empirical_frag_all)}")
-
+    emp_i = [x for c in names for x in by_name[c]['emp_intact']]
+    emp_f = [x for c in names for x in by_name[c]['emp_frag']]
+    print(f"Empirical counts: intact={len(emp_i)} frag={len(emp_f)}")
     if args.Mmax > 0 or mutation_bins is not None:
-        plot_decay_with_empirical(args.k, args.Mmax, mutation_bins,
-                                  empirical_intact_all, empirical_frag_all,
-                                  args.pdf_out)
+        plot_decay_with_empirical(args.k, args.Mmax, mutation_bins, emp_i, emp_f, args.pdf_out)
     else:
         print("Mmax is 0 and no mutation bins provided. Skipping mutation plot.")
 
-    # Combine gene BED entries and TE BED entries.
-    output_bed_entries = gene_bed_entries + te_bed_entries
-    output_bed_entries_sorted = sorted(output_bed_entries, key=lambda x: (x['chromosome'], x['start']))
-
-    output_genome_path = f"{output_prefix}.fasta"
-    output_bed_path = f"{output_prefix}.bed"
-
+    output_bed = sorted((e for r in results for e in r['entries']),
+                        key=lambda x: (x['chromosome'], x['start'], x['end']))
+    output_genome_path = f"{args.output}.fasta"
+    output_bed_path = f"{args.output}.bed"
     print(f"Writing modified genome to {output_genome_path}...")
-    write_fasta(output_genome_path, modified_genome)
-
+    write_fasta(output_genome_path, {r['chrom']: r['seq'] for r in results})
     print(f"Writing BED file to {output_bed_path}...")
-    write_bed(output_bed_path, output_bed_entries_sorted)
+    write_bed(output_bed_path, output_bed)
 
-    genome_length = sum(len(seq) for seq in modified_genome.values())
-    gene_total_bp = sum(gene['end'] - gene['start'] for gene in original_genes)
+    genome_length = sum(len(r['seq']) for r in results)
+    gene_total_bp = sum(g['end'] - g['start'] for g in original_genes)
+    n_i = sum(r['n_intact'] for r in results)
+    bp_i = sum(r['bp_intact'] for r in results)
+    n_f = sum(r['n_frag'] for r in results)
+    bp_f = sum(r['bp_frag'] for r in results)
+    TE_total_bp = bp_i + bp_f
 
-    # Compute TE-only stats from entries (intact+frag already mixed in entries)
-    TE_total_bp = sum(entry['end'] - entry['start'] for entry in te_bed_entries)
+    def pct(x):
+        return (x / genome_length) * 100 if genome_length > 0 else 0
 
-    # Percentages
-    gene_percent = (gene_total_bp / genome_length) * 100 if genome_length > 0 else 0
-    TE_percent_total = (TE_total_bp / genome_length) * 100 if genome_length > 0 else 0
+    reasons = sorted({by_name[c]['stopped'] for c in names if by_name[c]['stopped']})
 
-    # Split intact vs frag percentages using the tracked bp totals
-    TE_percent_intact = (total_TE_bp_inserted_intact_global / genome_length) * 100 if genome_length > 0 else 0
-    TE_percent_frag = (total_TE_bp_inserted_frag_global / genome_length) * 100 if genome_length > 0 else 0
+    def requested(n_arg, p_arg, label):
+        if n_arg:
+            return f"{label} {n_arg} insertions"
+        if p_arg:
+            return f"{label} {p_arg:.2f}% of genome"
+        return f"{label} none"
 
-    gene_count = len(original_genes)
-    TE_count_intact = total_insertions_done_intact_global
-    TE_count_frag = total_insertions_done_frag_global
-    TE_count_total = TE_count_intact + TE_count_frag
+    req = (f"Requested: {requested(args.n_intact, args.p_intact, 'INTACT')}, "
+           f"{requested(args.n_frag, args.p_frag, 'FRAG')} "
+           + (f"(not reached: {'; '.join(reasons)}; see the warning)" if reasons else "(reached)"))
+    if reasons:
+        print(f"warning: burn-in targets not reached: INTACT {pct(bp_i):.2f}% and FRAG "
+              f"{pct(bp_f):.2f}% of the genome placed; {req[len('Requested: '):]}", file=sys.stderr)
+
+    counts = Counter()
+    for r in results:
+        counts.update(r['counts'])
+    shares = library_shares(fam for fam, _ltr in info)
+    want_i = (intact_weights or shares) if (args.n_intact or args.p_intact) else {}
+    want_f = (frag_weights or shares) if need_fragmented else {}
+    fams = sorted(set(want_i) | set(want_f) | {f for _k, f in counts})
+    rows_out = []
+    for fam in fams:
+        ci, cf = counts[('intact', fam)], counts[('frag', fam)]
+        rows_out.append(f"{fam[0]}\t{fam[1]}\t{want_i.get(fam, 0):.4f}\t"
+                        f"{(ci / n_i if n_i else 0):.4f}\t{ci}\t{want_f.get(fam, 0):.4f}\t"
+                        f"{(cf / n_f if n_f else 0):.4f}\t{cf}")
 
     stat_message = (
-        f"The burn-in genome is {genome_length}bp in length with {gene_count} genes "
-        f"({gene_percent:.2f}%) and {TE_count_total} TEs ({TE_percent_total:.2f}%).\n"
-        f"  INTACT:  insertions={TE_count_intact}, TE bp inserted={total_TE_bp_inserted_intact_global}, "
-        f"({TE_percent_intact:.2f}% of genome)\n"
-        f"  FRAG   : insertions={TE_count_frag}, TE bp inserted={total_TE_bp_inserted_frag_global}, "
-        f"({TE_percent_frag:.2f}% of genome)"
+        f"The burn-in genome is {genome_length}bp in length with {len(original_genes)} genes "
+        f"({pct(gene_total_bp):.2f}%) and {n_i + n_f} TEs ({pct(TE_total_bp):.2f}%).\n"
+        f"  INTACT:  insertions={n_i}, TE bp inserted={bp_i}, ({pct(bp_i):.2f}% of genome)\n"
+        f"  FRAG   : insertions={n_f}, TE bp inserted={bp_f}, ({pct(bp_f):.2f}% of genome)\n"
+        f"{req}\n"
+        "Composition by superfamily (requested = TE_ratio weight, renormalized over the "
+        "superfamilies in the TE library, or their share of the library without TE_ratio; "
+        "achieved = share of the insertions):\n"
+        "class\tsuperfamily\tintact_requested\tintact_achieved\tintact_n\t"
+        "frag_requested\tfrag_achieved\tfrag_n\n"
+        + "\n".join(rows_out)
     )
 
     print("Replacement process completed successfully.")
@@ -1280,8 +1029,10 @@ def main():
             with open(args.stat_out, 'w') as stat_file:
                 stat_file.write(stat_message + "\n")
             print(f"Statistics also written to {args.stat_out}.")
-        except Exception as e:
+        except OSError as e:
             print(f"Error writing statistics to {args.stat_out}: {e}")
+    return 0
+
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

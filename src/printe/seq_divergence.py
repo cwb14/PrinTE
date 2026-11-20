@@ -48,7 +48,8 @@ def parse_arguments():
     )
     parser.add_argument(
         "--miu", type=float, default=3e-8,
-        help="Mutation rate per bp per year. Default is 3e-8."
+        help="Substitution rate per bp per generation (or per year); the *_T columns are "
+             "d/(2*miu) in the same unit. Default is 3e-8."
     )
     parser.add_argument(
         "--blast_outfmt", type=str, default="6 qseqid sseqid sstart send slen qstart qend qlen length nident btop",
@@ -109,10 +110,10 @@ def calculate_divergence(n_transition: int, n_transversion: int, nident: int, ql
     if tot_len == 0:
         return (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
     raw_d = (n_transition + n_transversion) / tot_len
-    if raw_d < 0.66:
+    if raw_d < 0.75:
         JC69_d = -3/4 * math.log(1 - 4 * raw_d / 3)
     else:
-        JC69_d = raw_d
+        JC69_d = raw_d  # saturated: JC69 is undefined from p = 0.75 on
     P = n_transition / tot_len
     Q = n_transversion / tot_len
     try:

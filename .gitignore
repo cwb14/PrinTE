@@ -15,6 +15,7 @@ __pycache__/
 work/
 .nextflow*
 results/
+nf_results/
 
 # Cloned or downloaded at runtime, and built images
 Kmer2LTR/
@@ -36,8 +37,27 @@ lib_clean.fa
 lib.fa
 lib.txt
 backbone.*
+gene_selection.tsv
+cutpaste_debt.tsv
+gen*_cutpaste_debt.tsv
+gen*_nest.*
+gen*_newte.*
+gen0_start.bed
+printe_state.tsv
+# a run's temporary folder, left behind only when the run is killed outright
+printe_tmp.*/
+# bundled inputs, decompressed for a run that uses the defaults
+TAIR10.cds.fa
+maize_rice_arab_curated_TE.lib
+# plots, statistics and the dated LTR-RTs of post-processing
+*.pdf
+stat_*.tsv
+*_LTR.tsv
+*_LTR.fasta.key.tsv
 
 # Tracked files the patterns above would otherwise hide.
 !nf/modules/burnin.nf
 !tests/data/*.gff
 !examples/arabidopsis/expected/burnin.stat
+!manuscript_figures/*.pdf
+!nf/bin/

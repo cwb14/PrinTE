@@ -1,9 +1,14 @@
 # PrinTE build and check targets. Nothing here needs root.
 
-PREFIX  ?= $(CURDIR)
+# The mutator goes in bin/ of this checkout unless PREFIX is given on the make command
+# line. A PREFIX in the environment is ignored, so it cannot move the build, or what
+# `make clean` removes, outside the checkout.
+PREFIX  := $(CURDIR)
 BIN     := $(PREFIX)/bin
 MUTATOR := $(BIN)/ltr_mutator
 SRC     := src/printe/cpp/ltr_mutator.cpp
+SHELL_SCRIPTS := PrinTE.sh scripts/*.sh conda/build.sh containers/*.sh nf/bin/* \
+                 examples/arabidopsis/*.sh examples/arabidopsis/steps/*.sh
 VERSION := $(shell sed -n 's/^__version__ = "\(.*\)"/\1/p' src/printe/__init__.py)
 
 UNAME := $(shell uname -s)
@@ -37,12 +42,14 @@ all: ltr-mutator
 
 ltr-mutator: $(MUTATOR)
 
+# Built under a temporary name and renamed into place, so runs that share the binary and
+# build it at the same time never execute one that is still being written.
 $(MUTATOR): $(SRC)
 	@mkdir -p $(dir $@)
 ifeq ($(UNAME),Darwin)
 	@test -n "$(OMP_PREFIX)" || { echo "libomp not found. Run: brew install libomp"; exit 1; }
 endif
-	$(CXX) -std=c++17 -O3 $(OMPFLAGS) $< -o $@ $(OMPLIBS)
+	$(CXX) -std=c++17 -O3 $(OMPFLAGS) $< -o $@.tmp$$$$ $(OMPLIBS) && mv -f $@.tmp$$$$ $@
 
 test: ltr-mutator
 	PYTHONPATH=src python -m pytest tests -v
@@ -52,20 +59,35 @@ test-fast: ltr-mutator
 
 lint:
 	ruff check src tests
-	shellcheck -S warning PrinTE.sh scripts/*.sh
+	shellcheck -S warning -x $(SHELL_SCRIPTS)
 
-# Next to the bundled libraries, where printe.paths looks.
+# Next to the bundled libraries, where printe.paths looks. The database is attached to
+# the v1.0.0 release only (38,009,345 bytes). It is downloaded beside the target and
+# kept only if its checksum matches, so a failed or partial download never replaces it.
+LTRDB_URL    := https://github.com/cwb14/PrinTE/releases/download/v1.0.0/ltr-db.fa.gz
+LTRDB_SHA256 := 6d653594ca08c78b3433d940bdd47c36e3fdd335352daecdb5a77c9c10cfa91e
+SHA256SUM    := $(shell command -v sha256sum 2>/dev/null || \
+                  { command -v shasum > /dev/null 2>&1 && echo shasum -a 256; })
 fetch-data:
-	curl -fsSL -o data/ltr-db.fa.gz \
-	  https://github.com/cwb14/PrinTE/releases/download/v$(VERSION)/ltr-db.fa.gz
+	@test -n "$(SHA256SUM)" || { \
+	  echo "Error: fetch-data checks the download with sha256sum or shasum, and neither is on PATH." >&2; \
+	  exit 1; }
+	curl -fsSL -o data/ltr-db.fa.gz.part $(LTRDB_URL) || { rm -f data/ltr-db.fa.gz.part; exit 1; }
+	@echo "$(LTRDB_SHA256)  data/ltr-db.fa.gz.part" | $(SHA256SUM) -c - > /dev/null 2>&1 || { \
+	  rm -f data/ltr-db.fa.gz.part; \
+	  echo "Error: the download from $(LTRDB_URL) failed its checksum; nothing was kept." >&2; \
+	  exit 1; }
+	mv -f data/ltr-db.fa.gz.part data/ltr-db.fa.gz
 	@echo "Fetched data/ltr-db.fa.gz"
 
 docker:
 	docker build -t printe:$(VERSION) -t printe:latest .
 
 apptainer:
-	apptainer build printe_$(VERSION).sif containers/printe.def
+	apptainer build --build-arg VERSION=$(VERSION) printe_$(VERSION).sif containers/printe.def
 
 clean:
-	rm -rf $(BIN) build dist src/*.egg-info .pytest_cache .ruff_cache
+	rm -f $(MUTATOR)
+	rmdir $(BIN) 2>/dev/null || true
+	rm -rf build dist src/*.egg-info .pytest_cache .ruff_cache
 	find . -name __pycache__ -type d -prune -exec rm -rf {} +

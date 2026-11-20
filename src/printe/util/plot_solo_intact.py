@@ -2,90 +2,33 @@
 import argparse
 import os
 import re
+import sys
 
 import matplotlib
 
 matplotlib.use("Agg")  # for non-interactive / cluster use
 import matplotlib.pyplot as plt
 
+from .. import te_classify as tc
 from ._figure import add_title_args, resolve_title
+from .solo_intact_count import count_bed
 
-
-def parse_line(line):
-    """Parse a BED line into its columns."""
-    parts = line.strip().split("\t")
-    if len(parts) < 6:
-        return None
-    chrom, start, end, name, tsd, strand = parts[:6]
-    return {
-        'chrom': chrom,
-        'start': start,
-        'end': end,
-        'name': name,
-        'tsd': tsd,
-        'strand': strand
-    }
-
-def parse_attributes(name):
-    """Split the NAME into feature_ID and additional attributes."""
-    if ";" in name:
-        parts = name.split(";")
-        feature_id = parts[0]
-        additional = parts[1:]
-    else:
-        feature_id = name
-        additional = []
-    return feature_id, additional
-
-def extract_TE_info(feature_id):
-    """Extract TE information from feature_ID."""
-    try:
-        te_name, rest = feature_id.split("#", 1)
-        te_class, te_superfamily = rest.split("/", 1)
-        te_superfamily = te_superfamily.split("~")[0]  # Remove junk
-        return te_name, te_class, te_superfamily
-    except Exception:
-        return None, None, None
 
 def process_bed_file(bed_file):
-    """Process a BED file to count SoloLTRs and IntactLTRs."""
-    overall_counts = {"SoloLTR": 0, "Intact TE": 0}
-    intact_TE_counts = {}
+    """Count SoloLTRs and intact LTR-RTs of a BED (printe.te_classify categories).
 
-    with open(bed_file) as f:
-        for line in f:
-            if line.startswith("#") or line.strip() == "":
-                continue
-            record = parse_line(line)
-            if not record:
-                continue
-            feature_id, additional = parse_attributes(record['name'])
-
-            # Exclude fragments
-            if "_FRAG" in feature_id:
-                continue
-
-            _, te_class, te_superfamily = extract_TE_info(feature_id)
-
-            # Count SoloLTRs
-            if "_SOLO" in feature_id:
-                overall_counts["SoloLTR"] += 1
-
-            # Count IntactLTRs (where TE_class is "LTR")
-            elif te_class == "LTR":
-                overall_counts["Intact TE"] += 1
-                key = f"{te_class}/{te_superfamily}"
-                intact_TE_counts[key] = intact_TE_counts.get(key, 0) + 1
-
+    Returns (overall_counts, intact_TE_counts); the latter maps "LTR/<superfamily>"
+    to the number of intact LTR-RTs.
+    """
+    c = count_bed(bed_file)
+    overall_counts = {"SoloLTR": c["solo"], "Intact TE": c["intact"]}
+    intact_TE_counts = {f"LTR/{k}": v for k, v in c["intact_by_super"].items()}
     return overall_counts, intact_TE_counts
 
 def extract_generation(filename):
-    """Extract the generation number from a filename."""
-    base = os.path.basename(filename)
-    if base.lower() == "burnin.bed":
-        return 0
-    match = re.search(r"gen(\d+)_final", base)
-    return int(match.group(1)) if match else None
+    """Generation N from a gen<N>_ file name; any other start file is generation 0."""
+    match = re.match(r"gen(\d+)_", os.path.basename(filename))
+    return int(match.group(1)) if match else 0
 
 def main():
     parser = argparse.ArgumentParser(
@@ -104,7 +47,10 @@ def main():
             print(f"Warning: Could not extract generation from {bed_file}. Skipping.")
             continue
 
-        overall_counts, intact_TE_counts = process_bed_file(bed_file)
+        try:
+            overall_counts, intact_TE_counts = process_bed_file(bed_file)
+        except tc.BedFormatError as e:
+            sys.exit(f"ERROR: {e}")
         solo_count = overall_counts["SoloLTR"]
         intact_ltr_count = overall_counts["Intact TE"]
 

@@ -6,7 +6,6 @@ include { BURNIN    } from './nf/modules/burnin'
 include { EMIT_GRID } from './nf/modules/emit_grid'
 include { SIMULATE  } from './nf/modules/simulate'
 include { SCORE     } from './nf/modules/score'
-include { AGGREGATE } from './nf/modules/aggregate'
 include { CONTOUR   } from './nf/modules/contour'
 
 def helpMessage() {
@@ -19,7 +18,7 @@ def helpMessage() {
     Modes:
       --mode simulate   one parameter set, burn-in through evolve   (default)
       --mode sweep      scatter over a parameter grid, then score every run
-                        against a reference genome and aggregate
+                        against a reference genome in one table
 
     Starting genome (pick one):
       --fasta, --bed        your own genome and PrinTE-format BED
@@ -70,19 +69,22 @@ workflow SWEEP {
     // annotation step (see docs/ltr-annotation.md). The sweep therefore scores only the
     // simulations whose table is already present, and skips the rest. Annotate, then
     // re-run the same command with -resume to pick up scoring without re-simulating.
-    scored = SIMULATE.out.final_gen
-        .map { d, i, dl, s, k, fa, bed, lb ->
-            [d, i, dl, s, k, fa, bed, lb,
-             file("${params.outdir}/simulations/${d}/${params.exp_tsv_name}")]
+    // All annotated runs are scored together, so that a run printe-score cannot score
+    // is ranked worst against the others instead of stopping the sweep. They are sorted
+    // by name, so SCORE's inputs, and -resume, do not depend on the order runs finish.
+    annotated = SIMULATE.out.final_gen
+        .map { d, _ins, _del, _sr, _k, fa, _bed, _lib ->
+            [d, fa, file("${params.outdir}/simulations/${d}/${params.exp_tsv_name}")]
         }
-        .filter { row -> row[8].exists() }
+        .filter { row -> row[2].exists() }
+        .collect(flat: false, sort: { a, b -> a[0] <=> b[0] })
+        .map { rows -> [rows.collect { r -> r[0] }, rows.collect { r -> r[1] }, rows.collect { r -> r[2] }] }
 
-    SCORE(scored, file(params.ref_tsv), file(params.ref_fasta))
-    AGGREGATE(SCORE.out.collect())
-    CONTOUR(AGGREGATE.out)
+    SCORE(annotated, file(params.ref_tsv), file(params.ref_fasta))
+    CONTOUR(SCORE.out)
 
     emit:
-    AGGREGATE.out
+    SCORE.out
 }
 
 workflow {
@@ -91,8 +93,14 @@ workflow {
         exit 0
     }
 
+    if (!(params.mode in ['simulate', 'sweep'])) {
+        error("--mode must be simulate or sweep, not '${params.mode}'")
+    }
     if (!params.clean_lib && !params.te_lib) {
         error("Provide --clean_lib or --te_lib")
+    }
+    if ((params.fasta && !params.bed) || (params.bed && !params.fasta)) {
+        error("--fasta and --bed go together: give both, or neither to build a burn-in")
     }
     lib = file(params.clean_lib ?: params.te_lib)
 

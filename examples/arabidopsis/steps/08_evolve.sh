@@ -20,6 +20,7 @@ MNGS=$(awk -v bp=$BP -v tol=$SIZE_TOL 'BEGIN {printf "%.0f", bp * (1 - tol)}')
 MXGS=$(awk -v bp=$BP -v tol=$SIZE_TOL 'BEGIN {printf "%.0f", bp * (1 + tol)}')
 echo "On target = finished with a genome of $MNGS to $MXGS bp"
 
+# shellcheck disable=SC2206  # the range settings are space-separated words, split on purpose
 if [[ $FULL == 1 ]]; then INS=($FULL_INS) DEL=($FULL_DEL) SR=($FULL_SR) K=($FULL_K)
 else INS=($DEMO_INS) DEL=($DEMO_DEL) SR=($DEMO_SR) K=($DEMO_K); fi
 # Runs in round 0: N_RUNS, but with FULL=1 at least 30, the fewest the search learns from
@@ -49,9 +50,20 @@ if [[ ! -s search_state.json ]]; then
 fi
 [[ -s round0_combos.tsv ]] || cp slurm_grid/combos.tsv round0_combos.tsv    # a record of round 0: later rounds overwrite combos.tsv
 
-# A run cut short (no "Pipeline completed" in its log) starts again from scratch
+# A run cut short starts again from scratch. A run's status comes from its pipeline.log after
+# the last "=== Resumed" line (the whole log if there is none), as printe-grid reads it:
+# "Stopping at generation" or "Stopping at iteration" = stopped early (it still prints
+# "Pipeline completed" after), else "Pipeline completed at" = completed, else cut short.
+run_status() {
+  awk '/^=== Resumed/ { stop = 0; done = 0; next }
+       /Stopping at (generation|iteration)/ { stop = 1 }
+       /Pipeline completed at/ { done = 1 }
+       END { print stop ? "stopped_early" : (done ? "completed" : "running_or_failed") }' "$1"
+}
 for run in insertion_rates_*; do
-  if [[ -d $run ]] && ! grep -qs "Pipeline completed at" $run/pipeline.log; then rm -rf $run; fi
+  [[ -d $run ]] || continue
+  status=$(run_status "$run/pipeline.log" 2>/dev/null) || status=running_or_failed   # no log yet
+  if [[ $status == running_or_failed ]]; then rm -rf "$run"; fi
 done
 # Run all settings at once, THREADS shared between them (runs that already finished are skipped)
 $PRINTE bash slurm_grid/submit_array.sh

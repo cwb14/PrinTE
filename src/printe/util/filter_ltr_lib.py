@@ -10,8 +10,11 @@ geometry envelope. Named clades (Copia/Gypsy/...) are kept regardless of LTR
 length by default, since a recognizable protein-coding internal region lets the
 detector anchor them even with a short LTR.
 
-Header format expected:
+Header format expected (start-end is 1-based closed, so the length is end - start + 1):
   >acc:start-end#LTR/superfamily/clade~LTRlen:NNN
+Records of another class (MITE, DNA, LINE, ...) are not LTR-RTs: they are dropped
+and counted as not_ltr. An LTR-class header that does not match the format is
+dropped and counted as unparsed.
 
 Usage:
   python filter_ltr_lib.py -i LTR_RT_lib.fa -o LTR_RT_lib.filt.fa \
@@ -24,13 +27,14 @@ import re
 import sys
 
 HDR = re.compile(r':(\d+)-(\d+)#([^/]+)/([^/]+)/([^~]+)~LTRlen:(\d+)')
+CLASS = re.compile(r'#([^/~\s]+)')
 
 
 def parse_header(h):
     m = HDR.search(h)
     if not m:
         return None
-    total = abs(int(m.group(2)) - int(m.group(1)))
+    total = abs(int(m.group(2)) - int(m.group(1))) + 1
     return dict(total=total, superfamily=m.group(4), clade=m.group(5),
                ltrlen=int(m.group(6)), internal=total - 2*int(m.group(6)))
 
@@ -58,7 +62,7 @@ def main():
 
     kept = dropped = 0
     reasons = {"short_ltr": 0, "long_ltr": 0, "short_internal": 0,
-               "small_total": 0, "unknown": 0, "unparsed": 0}
+               "small_total": 0, "unknown": 0, "not_ltr": 0, "unparsed": 0}
 
     def keep(rec):
         named = rec["superfamily"].lower() not in ("unknown", "na")
@@ -87,7 +91,8 @@ def main():
                 if rec is None:
                     write = False
                     dropped += 1
-                    reasons["unparsed"] += 1
+                    cls = CLASS.search(ln)
+                    reasons["unparsed" if cls and cls.group(1) == "LTR" else "not_ltr"] += 1
                 elif keep(rec):
                     write = True
                     kept += 1
@@ -98,7 +103,8 @@ def main():
                 fo.write(ln)
 
     tot = kept + dropped
-    print(f"kept {kept}/{tot} ({100*kept/tot:.1f}%)   dropped {dropped}", file=sys.stderr)
+    pct = 100 * kept / tot if tot else 0.0
+    print(f"kept {kept}/{tot} ({pct:.1f}%)   dropped {dropped}", file=sys.stderr)
     for k, v in reasons.items():
         if v:
             print(f"  dropped[{k}] = {v}", file=sys.stderr)

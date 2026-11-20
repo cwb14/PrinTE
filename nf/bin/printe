@@ -1,0 +1,4 @@
+#!/bin/bash
+# `printe` for the conda profile: runs the PrinTE.sh of the checkout this file sits in,
+# which puts that checkout's src/ on PYTHONPATH itself.
+exec bash "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." &>/dev/null && pwd)/PrinTE.sh" "$@"

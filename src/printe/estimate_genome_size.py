@@ -16,10 +16,12 @@ prediction: still observe-only, still no decisions.
 import argparse
 import gzip
 import io
-import re
 from pathlib import Path
 
 import numpy as np
+
+from . import cutpaste_common as _cc
+from . import te_classify as tc
 
 BYTES_PER_BP = 61.0 / 60.0  # Biopython SeqIO "fasta" wraps at 60 chars (+1 newline)
 
@@ -27,8 +29,6 @@ BYTES_PER_BP = 61.0 / 60.0  # Biopython SeqIO "fasta" wraps at 60 chars (+1 newl
 # grid sims by minimizing terminal-size error; the objective is flat over
 # s in [3.5, 4.5], so 4.0 is used as a stable round value. 0/None disables.
 RATE_SAT_DEFAULT = 4.0
-
-_LTRLEN_RE = re.compile(r"LTRlen:(\d+)")
 
 _EST_COLS = ["ins", "del", "sr", "k", "ge", "step", "iterations",
              "g0_bp", "e_lins", "e_lrem", "r", "bytes_factor",
@@ -123,37 +123,11 @@ def _key_from_classsf(classsf: str) -> tuple[str, str]:
 
 
 def expected_tsd_length(te_class: str, te_superfamily: str) -> float:
-    """Expected TSD length (bp) added per insertion. Mirrors get_tsd_length in
-    nest_inserter.get_tsd_length with the *means* of its random ranges."""
-    c = (te_class or "").strip().lower()
-    s = (te_superfamily or "").strip().lower()
-    const5, l1, cacta, hat, mule, tourist = 5.0, 12.5, 3.0, 6.5, 8.5, 6.0
-    table = {
-        ("ltr", "copia"): const5, ("ltr", "gypsy"): const5, ("ltr", "solo"): const5,
-        ("ltr", "ty3"): const5, ("ltr", "unknown"): const5, ("ltr", "crm"): const5,
-        ("ltr", "trim"): const5,
-        ("dna", "harbinger"): 3.0, ("dna", "mariner"): 2.0,
-        ("dnaauto", "helitron"): 0.0, ("dna", "helitron"): 0.0, ("dnanona", "helitron"): 0.0,
-        ("mite", "stow"): tourist, ("mite", "tourist"): tourist,
-        ("sine", "trna"): l1, ("sine", "unknown"): l1,
-        ("line", "l1"): l1, ("line", "unknown"): l1, ("line", "rte"): l1,
-        ("dnaauto", "cacta"): cacta, ("dna", "cacta"): cacta, ("dnanona", "cacta"): cacta,
-        ("dna", "hat"): hat, ("dnanona", "hat"): hat, ("dnaauto", "hat"): hat,
-        ("dnaauto", "mudr"): mule, ("dnanona", "mule"): mule, ("dna", "mudr"): mule,
-        ("dnaauto", "mule"): mule,
-        ("dna", "dta"): hat, ("mite", "dta"): hat,
-        ("dna", "dtc"): cacta, ("mite", "dtc"): cacta,
-        ("dna", "dth"): tourist, ("mite", "dth"): tourist,
-        ("dna", "dtm"): mule, ("mite", "dtm"): mule,
-        ("dna", "dtt"): tourist, ("mite", "dtt"): tourist,
-        ("dnaauto", "cactg"): cacta, ("dnaauto", "mle"): tourist,
-        ("dnaauto", "pile"): tourist, ("dnaauto", "pole"): tourist,
-        ("dnanona", "cactg"): cacta, ("dnanona", "mle"): tourist, ("dnanona", "muletir"): mule,
-        ("dnanona", "pile"): tourist, ("dnanona", "pole"): tourist,
-        ("dnanona", "tourist"): tourist, ("dnanona", "unknown"): tourist,
-        ("dna", "mutator"): mule, ("dna", "tc1_mariner"): tourist, ("dna", "unknown"): tourist,
-    }
-    return table.get((c, s), 5.0)
+    """Expected TSD length (bp) added per insertion: the midpoint of the inserter's TSD
+    length range for this class and superfamily (cutpaste_common.TSD_RULES, any case), or
+    its default length for a family the table does not know."""
+    rule = _cc.TSD_RULES.get(((te_class or "").strip().lower(), (te_superfamily or "").strip().lower()))
+    return float(_cc.DEFAULT_TSD) if rule is None else (rule[0] + rule[1]) / 2
 
 
 def expected_insertion_length(ratios: dict[tuple[str, str], float],
@@ -173,35 +147,26 @@ def expected_insertion_length(ratios: dict[tuple[str, str], float],
 
 
 def parse_bed_elements(path) -> list[dict]:
-    """Read a PrinTE BED. Keep TE features (feature_id contains '#'); drop genes.
+    """Read a PrinTE BED. Keep TE features (printe.te_classify; genes dropped).
     Returns dicts with: length, ltrlen, tsd_len, solo_qualifies.
 
-    solo_qualifies mirrors the test in TE_exciser.simulate_excision: feature_id
-    contains 'LTRlen' and not '_SOLO' and not '_FRAG'.
+    solo_qualifies mirrors TE_exciser: an intact LTR-RT with ~LTRlen:N and length >= 2N.
     """
     out = []
-    with _open_text(path) as fh:
-        for line in fh:
-            line = line.rstrip("\n")
-            if not line.strip():
-                continue
-            f = line.split("\t")
-            if len(f) < 6:
-                continue
-            start, end, fid, tsd = int(f[1]), int(f[2]), f[3], f[4]
-            if "#" not in fid:  # gene or non-TE
-                continue
-            primary = fid.split(";", 1)[0]  # element annotation before nesting markers
-            m = _LTRLEN_RE.search(primary)
-            ltrlen = int(m.group(1)) if m else 0
-            tsd_len = 0 if tsd.strip().upper() == "NA" else len(tsd.strip())
-            solo_q = ("LTRlen" in fid) and ("_SOLO" not in fid) and ("_FRAG" not in fid)
-            out.append({
-                "length": end - start,
-                "ltrlen": ltrlen,
-                "tsd_len": tsd_len,
-                "solo_qualifies": solo_q,
-            })
+    for f in tc.classify(tc.read_bed(path)):
+        nm = f.parsed
+        if nm.is_gene:
+            continue
+        ltrlen = nm.ltr_len or 0
+        tsd = f.tsd.strip()
+        solo_q = (f.category is tc.Category.INTACT and nm.family is not None
+                  and nm.family[0] == "LTR" and ltrlen > 0 and f.length >= 2 * ltrlen)
+        out.append({
+            "length": f.length,
+            "ltrlen": ltrlen,
+            "tsd_len": 0 if tsd.upper() == "NA" else len(tsd),
+            "solo_qualifies": solo_q,
+        })
     return out
 
 
@@ -243,19 +208,22 @@ def expected_removal_length(elements: list[dict], k: float, solo_rate: float) ->
 
 
 def genome_size_bp(fasta_path) -> int:
-    """Total sequence length (bp). Prefers a FASTA `.fai` index (instant); if
-    absent, creates one with pysam so repeat runs on the same genome are fast,
-    then reads it. Falls back to a streaming scan if indexing is unavailable
-    (e.g. pysam missing, or a gzipped FASTA that samtools cannot faidx)."""
+    """Total sequence length (bp). Prefers a FASTA `.fai` index (instant). An index older
+    than the FASTA is ignored (never deleted) and the FASTA is read instead. With no index,
+    creates one with pysam so repeat runs on the same genome are fast, then reads it. Falls
+    back to a streaming scan if indexing is unavailable (e.g. pysam missing, a read-only
+    directory, or a gzipped FASTA that samtools cannot faidx)."""
     fasta_path = str(fasta_path)
-    fai = fasta_path + ".fai"
-    if not Path(fai).exists() and not fasta_path.endswith(".gz"):
+    fai = Path(fasta_path + ".fai")
+    if fai.exists() and fai.stat().st_mtime < Path(fasta_path).stat().st_mtime:
+        return _stream_genome_size_bp(fasta_path)   # stale index: left alone, not read
+    if not fai.exists() and not fasta_path.endswith(".gz"):
         try:
             import pysam
             pysam.faidx(fasta_path)  # writes <fasta>.fai
         except Exception:
             pass  # fall through to streaming
-    if Path(fai).exists():
+    if fai.exists():
         total = 0
         with open(fai) as fh:
             for line in fh:
@@ -387,8 +355,10 @@ def main():
     p.add_argument("--bed", help="PrinTE-format annotation BED")
     p.add_argument("--lib", help="TE library FASTA")
     p.add_argument("--ratios", help="Per-superfamily weights TSV")
-    p.add_argument("--ins", type=float, help="Insertions per intact TE per generation")
-    p.add_argument("--del", dest="dele", type=float, help="Deletions per intact TE per generation")
+    p.add_argument("--ins", type=float,
+                   help="Insertion rate per bp per generation (PrinTE passes -F)")
+    p.add_argument("--del", dest="dele", type=float,
+                   help="Deletion rate per bp per generation (PrinTE passes -F)")
     p.add_argument("--step", type=int, help="Generations per step")
     p.add_argument("--ge", type=int, help="Total generations")
     p.add_argument("--solo-rate", type=float, default=95.0,
@@ -424,7 +394,11 @@ def main():
     ratios = parse_ratios(args.ratios)
     libm = library_mean_lengths(args.lib)
     e_lins = expected_insertion_length(ratios, libm)
-    e_lrem = expected_removal_length(parse_bed_elements(args.bed), args.k, args.solo_rate)
+    try:
+        elements = parse_bed_elements(args.bed)
+    except (OSError, tc.BedFormatError) as e:
+        p.exit(1, f"Error: {e}\n")
+    e_lrem = expected_removal_length(elements, args.k, args.solo_rate)
     iterations = args.ge // args.step
     rows, r, r_raw = project_trajectory(g0, args.ins, args.dele, args.step, iterations,
                                         e_lins, e_lrem, rate_sat=args.rate_sat)

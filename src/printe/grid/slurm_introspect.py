@@ -87,7 +87,11 @@ def _to_int(s: str | None) -> int | None:
 
 
 def _time_to_minutes(s: str | None) -> tuple[int | None, bool]:
-    """Return (minutes, unlimited). minutes None if unparseable/unlimited/none."""
+    """Return (minutes, unlimited). minutes None if unparseable/unlimited/none.
+
+    SLURM's time formats: minutes, minutes:seconds, hours:minutes:seconds, days-hours,
+    days-hours:minutes, days-hours:minutes:seconds. Leftover seconds round up to a minute.
+    """
     if s is None:
         return None, False
     t = s.strip()
@@ -100,15 +104,20 @@ def _time_to_minutes(s: str | None) -> tuple[int | None, bool]:
         if "-" in t:
             d, t = t.split("-", 1)
             days = int(d)
-        parts = [int(p) for p in t.split(":")]
-        if len(parts) == 3:
-            h, m, sec = parts
-        elif len(parts) == 2:
-            h, m, sec = 0, parts[0], parts[1]
-        elif len(parts) == 1:
-            h, m, sec = 0, parts[0], 0
+            parts = [int(p) for p in t.split(":")]
+            if len(parts) > 3:
+                return None, False
+            h, m, sec = (parts + [0, 0])[:3]          # days-hours[:minutes[:seconds]]
         else:
-            return None, False
+            parts = [int(p) for p in t.split(":")]
+            if len(parts) == 3:
+                h, m, sec = parts
+            elif len(parts) == 2:
+                h, m, sec = 0, parts[0], parts[1]
+            elif len(parts) == 1:
+                h, m, sec = 0, parts[0], 0
+            else:
+                return None, False
         return days * 1440 + h * 60 + m + (1 if sec else 0), False
     except (ValueError, TypeError):
         return None, False
@@ -152,6 +161,9 @@ def _detect_default_partition(timeout_s: int) -> str | None:
 
 
 def _discover_accounts(profile: "ClusterProfile", timeout_s: int) -> None:
+    """The user's associations (sacctmgr). The account is set only when they all name one
+    account, and the QOS only from that account's DefaultQOS (never the first allowed QOS);
+    otherwise SLURM applies its own defaults. MaxSubmitJobs is the lowest one set."""
     user = os.environ.get("USER", "")
     if not user:
         return
@@ -159,20 +171,24 @@ def _discover_accounts(profile: "ClusterProfile", timeout_s: int) -> None:
                 "format=Account,QOS,DefaultQOS,MaxSubmitJobs"], timeout_s)
     if not out:
         return
-    first = out.splitlines()[0].split("|")
-    # format=Account,QOS,DefaultQOS,MaxSubmitJobs
-    if len(first) >= 1 and first[0].strip():
-        profile.account = first[0].strip()
-        profile.provenance["account"] = "sacctmgr show assoc"
-    if len(first) >= 3 and first[2].strip():
-        profile.qos = first[2].strip()
-    elif len(first) >= 2 and first[1].strip():
-        profile.qos = first[1].split(",")[0].strip()
-    if len(first) >= 4:
-        msj = _to_int(first[3])
-        if msj:
-            profile.max_submit_jobs = msj
-            profile.provenance["max_submit_jobs"] = "sacctmgr show assoc"
+    # format=Account,QOS,DefaultQOS,MaxSubmitJobs; one row per association
+    rows = [(ln.split("|") + ["", "", "", ""])[:4] for ln in out.splitlines() if ln.strip()]
+    accounts = sorted({r[0].strip() for r in rows if r[0].strip()})
+    if len(accounts) == 1:
+        profile.account = accounts[0]
+        profile.provenance["account"] = "sacctmgr show assoc (the user's only account)"
+        default_qos = {r[2].strip() for r in rows if r[2].strip()}
+        if len(default_qos) == 1:
+            profile.qos = default_qos.pop()
+            profile.provenance["qos"] = "sacctmgr show assoc (DefaultQOS)"
+    elif len(accounts) > 1:
+        profile.warnings.append(
+            f"{len(accounts)} accounts ({', '.join(accounts)}): --account and --qos left to "
+            "SLURM's defaults; pass --slurm-account to choose one.")
+    limits = [v for v in (_to_int(r[3]) for r in rows) if v]
+    if limits:
+        profile.max_submit_jobs = min(limits)
+        profile.provenance["max_submit_jobs"] = "sacctmgr show assoc"
 
 
 def probe_cluster(requested_partition: str | None, *, timeout_s: int = 8,

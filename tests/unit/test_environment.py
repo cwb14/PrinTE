@@ -41,6 +41,17 @@ def test_environment_declares_every_r_package():
     assert not missing, f"R/ loads packages that environment.yml does not install: {missing}"
 
 
+def test_environment_installs_what_post_processing_runs():
+    # Kmer2LTR aligns with mafft and trims with trimal; it counts k-mers itself, so
+    # nothing in PrinTE runs jellyfish.
+    declared = declared_packages()
+    assert {"mafft", "trimal"} <= declared
+    assert "kmer-jellyfish" not in declared
+    text = (REPO / "environment.yml").read_text()
+    assert "synLTR" not in text and "--no_postproc" not in text
+    assert "Kmer2LTR" in text and "--postproc" in text
+
+
 @pytest.mark.needs_r
 @pytest.mark.skipif(shutil.which("Rscript") is None, reason="needs Rscript on PATH")
 def test_every_r_package_loads():

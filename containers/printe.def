@@ -1,9 +1,13 @@
 Bootstrap: docker
-From: ghcr.io/cwb14/printe:latest
+From: ghcr.io/cwb14/printe:{{ VERSION }}
 
+# Needs Apptainer >= 1.2 or SingularityCE >= 4 for %arguments and {{ VERSION }}.
 # Apptainer needs no daemon and no root to pull or run this, which is what shared
 # clusters allow. Build a local .sif with:  make apptainer
-# Or skip the build entirely:  apptainer pull docker://ghcr.io/cwb14/printe:latest
+# Or skip the build entirely:  apptainer pull docker://ghcr.io/cwb14/printe:1.0.4
+
+%arguments
+    VERSION=1.0.4
 
 %labels
     Maintainer Chris Benson
@@ -17,10 +21,10 @@ From: ghcr.io/cwb14/printe:latest
     export PATH=/opt/conda/bin:$PATH
 
 %runscript
-    exec printe "$@"
+    exec /usr/local/bin/printe-entrypoint.sh "$@"
 
 %test
     printe --version
     printe --help > /dev/null
-    ltr_mutator 2>&1 | head -1
+    test "$(ltr_mutator -version)" = "ltr_mutator api 3"
     python /opt/printe/Kmer2LTR/Kmer2LTR.py --help > /dev/null

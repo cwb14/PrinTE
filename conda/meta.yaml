@@ -22,9 +22,11 @@ requirements:
   host:
     - python >=3.10
     - pip
-    - setuptools >=68
+    - setuptools >=77
+    - llvm-openmp  # [osx]
   run:
     - python >=3.10
+    - llvm-openmp  # [osx]
     - biopython >=1.80
     - matplotlib-base >=3.7
     - numpy >=1.24
@@ -36,14 +38,27 @@ requirements:
     - blast
     - samtools
     - minimap2
+    # Post-processing: Kmer2LTR aligns with mafft and trims with trimal, and PrinTE
+    # fetches Kmer2LTR with git on first use.
+    - mafft
+    - trimal
+    - git
 
 test:
+  source_files:
+    - tests/data/tiny_TE.lib
+    - tests/data/tiny_cds.fa
+    - tests/data/tiny_ratios.tsv
   commands:
     - printe --version
     - printe --help > /dev/null
     - printe-benchmark --help > /dev/null
     - printe-score --help > /dev/null
-    - ltr_mutator 2>&1 | head -1
+    - test "$(ltr_mutator -version)" = "ltr_mutator api 3"
+    # Activation points PRINTE_DATA at the bundled libraries.
+    - test -f "$(python -m printe.paths maize_rice_arab_curated_TE.lib.gz)"
+    - printe --burnin_only -sz 60kb -cn 1 -P 4 -itp 10 -cl tests/data/tiny_TE.lib -c tests/data/tiny_cds.fa -r tests/data/tiny_ratios.tsv -t 1 -s 42
+    - test -s burnin.fasta
 
 about:
   home: https://github.com/cwb14/PrinTE

@@ -1,6 +1,6 @@
 #!/usr/bin/env Rscript
 
-# Plot an LTR-RT tree with tips coloured by whether their label is prefixed
+# Plot an LTR-RT tree with tips colored by whether their label is prefixed
 # 'uniq' or 'shared'. Tips matching neither prefix are pruned.
 
 suppressPackageStartupMessages({
@@ -28,9 +28,13 @@ if (length(opt$args) == 0) stop("You must provide a Newick tree as a positional 
 
 layout <- match.arg(opt$options$layout, c("rectangular", "circular"))
 treefile <- opt$args[1]
-outfig <- if (!is.null(opt$options$out)) opt$options$out
-          else if (length(opt$args) >= 2) opt$args[2]
-          else sub("\\.nwk$", ".pdf", treefile)
+outfig <- if (!is.null(opt$options$out)) {
+  opt$options$out
+} else if (length(opt$args) >= 2) {
+  opt$args[2]
+} else {
+  sub("\\.nwk$", ".pdf", treefile)
+}
 
 # Read the tree
 tree <- read.tree(treefile)
