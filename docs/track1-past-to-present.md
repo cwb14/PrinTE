@@ -1,142 +1,154 @@
-## Track 1 - Past → present
+# Ancestor → present: estimate past TE activity in your clade
 
-Reconstruct a clade's common ancestor, build it as a burn-in, and evolve it
-forward until the simulation looks like the real present-day genome.
+Rebuild the common ancestor of your species, evolve it forward to a living species, and find
+the TE insertion and deletion rates that reproduce that species' genome, as the paper did.
+PrinTE's docs and its `printe-track1` command call this Track 1.
 
-A worked example you can run end to end: the [Arabidopsis tutorial](../examples/arabidopsis/).
+The [Arabidopsis tutorial](../examples/arabidopsis/) runs every step on five species in about
+2.5 hours, unattended, and is built to be copied for your own species. This page tells you what
+to gather, how to adapt the tutorial and how to read your result.
 
 [Back to the README](../README.md)
 
 ---
 
-**Goal:** reconstruct the genome and TE state of a clade's common ancestor, build it as a
-burn-in, and evolve it forward until the simulation resembles the **real** present-day genome.
-Because the real genome is ground truth, you can score the fit and ask whether TE activity
-**increased or decreased** along the branch.
+## What you get
 
-You should already have a **time-scaled Newick tree** (`tree.nwk`) and **each tip's genome
-FASTA** (`<tip>.fa`, where `<tip>` is the exact tip name in the tree). First check that the
-tree and the genomes agree: `printe-track1 check --newick tree.nwk --fasta-dir .` stops and
-names every tree tip without a `<tip>.fa` and every `.fa` without a tip. It counts every `.fa`
-in the folder, so run it while the folder holds only the genomes. Then run
-[LTR_peel](ltr-annotation.md) on each tip's genome with `--out_prefix <tip>` to produce, per
-tip, an LTR-RT table `<tip>_depth0_clean_ltr.tsv` (age = the `p_dist` column, read by name) and
-an LTR-RT FASTA `<tip>_depth0_clean_ltr.fa`. So each tip has three files (genome, table, LTR-RT
-FASTA) which drive the three reconstructions below. (Distance trees can be time-scaled with a
-tool such as [PATHd8](https://www2.math.su.se/PATHd8/).)
+![The tutorial's result: the dated tree colored by genome size, with the rebuilt ancestor circled (a); the ancestor's LTR-RT ages (b); the fit score over insertion and deletion rate (c); the LTR-RT ages of the living species and of the best fit (d); the settings of the best fit and of the best 5% of runs (e–h)](../examples/arabidopsis/img/fit.png)
 
-### Step 1 - reconstruct the ancestor
+- **The ancestor** (a, b): its genome size with a 95% interval, how much of it was intact LTR
+  retrotransposons (LTR-RTs), and their age profile.
+- **The rates** (c, e–h): the TE insertion and deletion rates (per bp per generation), the
+  solo-LTR % (the share of deleted LTR-RTs that leave one LTR behind) and the length bias (how
+  much more often long TEs are deleted) whose simulations end closest to your living species,
+  and how tightly the data pin each one down.
+- **A check of the fit** (d): the LTR-RT ages of the best simulation next to the real genome's.
 
-Two R scripts run `phytools::fastAnc` over the tree; the `PrinTE` environment has R and every
-package they need. From the container, run them as
-`apptainer exec printe.sif Rscript /opt/printe/R/<script>.R ...`. **File-naming/placement matters:**
+The figure is the tutorial's result, drawn by its last step as in the paper's Fig. 7.
 
-- `ancestral_reconstruction_gs.R` looks for each tip's file as `<tip_label><suffix>` **in the
-  same directory as the Newick** (`<tip>` is the exact tip string in the tree).
-- `ancestral_reconstruction_ltr_age.R` looks for `<tip_label><suffix>` **in the current working
-  directory** - so run it from where those files live.
+## What you need
 
-```bash
-# (a) Ancestral GENOME size  -> needs one genome FASTA per tip, named <tip>.fa, next to tree.nwk.
-Rscript R/ancestral_reconstruction_gs.R \
-    --newick tree.nwk --suffix .fa --out ancestral_genome_size --label_nodes
+| | |
+|---|---|
+| **Genomes** | One FASTA per species, for several related species including the living one you fit to (the tutorial uses 5). Whole genomes, or the same matching chromosomes in every species. More species, especially ones that branch off near the ancestor, pin the ancestor down better. |
+| **A dated tree** | Newick, with branch lengths in millions of years and tip names equal to your FASTA names (`Chis` for `Chis.fa`). No tree yet? See [No dated tree yet?](#no-dated-tree-yet) |
+| **Proteins** | A protein FASTA of your species or a close relative, so genes are not called LTR-RTs. The *A. thaliana* proteins bundled with PrinTE work for most plants. |
+| **Five numbers** | From the literature or your own annotation: the mutation rate (per bp per generation), the generation time (years), the transition/transversion ratio, the % of the genome in genes and the % in TE fragments ([how to work them out](../examples/arabidopsis/README.md#step-6-build-the-ancestor-genome-the-burn-in)). |
+| **A computer** | Linux with [Apptainer](https://apptainer.org). For the tutorial: 16 cores, 10 GB of memory and 12 GB of disk. |
 
-# (b) Ancestral LTR-RT size  -> needs each tip's LTR-RT FASTA (LTR_peel's <tip>_depth0_clean_ltr.fa)
-#     next to tree.nwk; the script sums their bp.
-Rscript R/ancestral_reconstruction_gs.R \
-    --newick tree.nwk --suffix _depth0_clean_ltr.fa --out ancestral_ltrrt_size --label_nodes \
-    --legend_title "Intact LTR-RT Size (Mb)"
+## Time, memory and disk
 
-# (c) Ancestral LTR-RT AGE distribution  -> run from the dir holding each tip's LTR table
-#     (LTR_peel's <tip>_depth0_clean_ltr.tsv; the age, 0-1, is in the column named p_dist,
-#     which the script finds by name; change it with --pdist_col).
-Rscript R/ancestral_reconstruction_ltr_age.R \
-    --newick tree.nwk --suffix _depth0_clean_ltr.tsv
-```
+- **The tutorial:** about 2.5 hours on 16 cores, nearly all unattended. It uses one chromosome
+  per species and 10 trial simulations.
+- **Your own clade:** days on a server. The tutorial's full search, 900 simulations of a 45 Mb
+  ancestor over 8.9 million years, took 1.5 hours on 100 threads. Finding the LTR-RTs in the
+  ~200 simulated genomes that end at the right size takes about two more days on 16 cores
+  (LTR_peel took a median of 25 min per genome on 8 threads).
+  Both grow with genome size and repeat content, and the simulations also with the number of
+  generations.
+- **Memory and disk for the search:** each round starts all its simulations at once on your
+  machine, each needing about 4 times your genome's size in memory, so budget
+  `N_RUNS` × 4 × genome size (100 runs of a 400 Mb genome: about 160 GB). Each run also saves
+  its genome every `ST` generations until the round ends, about `N_RUNS` × (generations ÷ `ST`)
+  × genome size of disk (the tutorial's 10 small runs, 20 saves each, used 7.9 GB). For a big
+  genome, run fewer simulations per round (`N_RUNS`) or save less often (a larger `ST`).
+- **Big genomes:** the ancestor's genes come from the 28.6 Mb of *A. thaliana* coding sequence
+  bundled with PrinTE. Above about 143 Mb at the tutorial's 20% genes, the ancestor gets a
+  smaller gene share than you asked for, and only `pipeline.log` says so (`Using all available
+  CDS`).
 
-(`gs.R` needs `samtools` on PATH and builds `<file>.fai` automatically. `ltr_age.R` runs
-`python -m printe.grid.summary_stats`, so run it in the `PrinTE` environment (or pass
-`--summary_path` to another copy), and bins ages with defaults `--bins 50 --bin_max 0.15`.)
+## The easy way: copy the tutorial
 
-**Find your node.** `gs.R` writes `ancestral_genome_size.contMap.pdf` (node numbers show only
-with `--label_nodes`) and `ancestral_genome_size.ancestral_genome_sizes.tsv`. `ltr_age.R` writes
-`tree_with_node_ids.pdf` and `node_map.tsv` (each internal node → its full set of descendant
-tips). Open a PDF to look at the tree, or let the helper find the smallest clade that holds your
-tips, and **use that node number consistently below**:
+1. **Run the tutorial once**, as it is. It proves that every tool runs on your machine and shows
+   you what each step's output looks like ([Run it](../examples/arabidopsis/README.md#run-it)):
 
-```bash
-NODE=$(printe-track1 node --node-map node_map.tsv --tips Chis Atha)
-```
+   ```bash
+   git clone --depth 1 --branch v1.0.4 https://github.com/cwb14/PrinTE.git
+   cd PrinTE/examples/arabidopsis
+   bash run_all.sh
+   ```
 
-### Step 2 - turn the reconstruction into PrinTE inputs
+2. **Start a folder for your species.** Make a new folder that holds the tutorial's scripts but
+   not its results, with the commands in the tutorial's
+   [Use your own species](../examples/arabidopsis/README.md#use-your-own-species). Do not copy
+   the tutorial's `work/` folder, and do not rerun the tutorial's own folder with a new
+   `config.sh`: every step skips itself when its output exists, so you would silently keep the
+   *Arabidopsis* tree, ancestor and fit. Put your FASTAs in `work/genomes/` and edit
+   `config.sh`, the only file you change: your species, tree, proteins, five numbers and
+   `THREADS`. Add every folder that holds your input files to `BINDS`, since a container sees
+   only the folders you list. Each step's **For your species** part says what to supply.
+3. **Check the annotator.** Run Steps 0–7 (`bash run_all.sh --until 07`). Step 7 scores LTR_peel
+   on your simulated ancestor, where every LTR-RT is known; go on only if its F1 is about 0.9 or
+   more ([Step 7](../examples/arabidopsis/README.md#step-7-check-ltr_peel-on-the-simulated-ancestor)).
+4. **Run the search with `FULL=1`.** Set `FULL=1` in `config.sh` *before* Step 8 runs, then run
+   `bash run_all.sh --from 08`. Step 8 evolves the ancestor under many candidate rates, in
+   rounds, until 200 simulations end at your species' size; Steps 9 and 10 annotate and score
+   them. With the default `FULL=0`, Step 8 searches the tutorial's narrow ranges, which were set
+   for *C. hispida*, and its "best fit" means nothing for your species. If that happened,
+   delete `work/search` and `work/score`, set `FULL=1` and run `--from 08` again.
+5. **Read your result** ([below](#reading-your-result)).
 
-`printe-track1 burnin-args` reads the two `gs.R` tables and the age bins for your node. It writes
-the `-mb` file (age bins as `bin_start`, `bin_end`, `frequency`) and prints the burn-in size and
-intact-LTR-RT percent as shell lines:
+## The steps at a glance
 
-```bash
-printe-track1 burnin-args \
-    --sizes ancestral_genome_size.ancestral_genome_sizes.tsv \
-    --ltr-sizes ancestral_ltrrt_size.ancestral_genome_sizes.tsv \
-    --bins ancestral_summary_bins.tsv --node "$NODE" \
-    --out-bins ancestral.LTR.bins.freq
-# SIZE=180.27Mb            -> -sz   (genome size, with the Mb suffix -sz needs)
-# ITP=16.629               -> -itp  (intact-LTR-RT percent of the genome)
-# SIZE_CI_BP=170000000-190000000   (confidence interval of the ancestral size, in bp)
-```
+| | What happens | Tool | Tutorial step |
+|---|---|---|---|
+| 1 | Find the intact LTR-RTs in each genome and measure their ages | LTR_peel | [Step 3](../examples/arabidopsis/README.md#step-3-find-the-ltr-rts-in-each-genome) |
+| 2 | Rebuild the ancestor: its genome size, LTR-RT content and age profile | R (phytools), `printe-track1` | [Step 4](../examples/arabidopsis/README.md#step-4-rebuild-the-ancestor) |
+| 3 | Build a TE library from your species' own LTR-RTs | Kmer2LTR, `printe-track1 ratios` | [Step 5](../examples/arabidopsis/README.md#step-5-build-the-te-library) |
+| 4 | Build the ancestor as a simulated genome | `printe --burnin_only` | [Step 6](../examples/arabidopsis/README.md#step-6-build-the-ancestor-genome-the-burn-in) |
+| 5 | Check that LTR_peel finds the LTR-RTs of the simulated ancestor | `printe-benchmark` | [Step 7](../examples/arabidopsis/README.md#step-7-check-ltr_peel-on-the-simulated-ancestor) |
+| 6 | Evolve the ancestor under many candidate rates | `printe-grid` | [Step 8](../examples/arabidopsis/README.md#step-8-evolve-the-ancestor-toward-chis) |
+| 7 | Find the LTR-RTs in the simulated genomes that ended at the right size | LTR_peel | [Step 9](../examples/arabidopsis/README.md#step-9-find-the-ltr-rts-in-the-evolved-genomes) |
+| 8 | Score each simulation against the real genome, and plot the fit | `printe-score` | [Step 10](../examples/arabidopsis/README.md#step-10-score-the-fit) |
 
-Put the `SIZE=` and `ITP=` lines into shell variables (`eval "$(printe-track1 burnin-args ...)"`
-does it). Optionally, replace the bundled ratios file (Step 3) with one built from your tips' own LTR
-superfamilies: `printe-track1 ratios --ltr-tables <tip>_depth0_clean_ltr.tsv ... --filler
-MITE/DTA -o ratios.tsv` pools the tables (they must have LTR_peel's header; the
-command refuses a table without one), weights each superfamily (the `class/superfamily` after `#`
-in `seq_id`) by its share of elements (table rows) and adds a row for a fragmented-only filler
-superfamily. The weights are per-insertion draw probabilities (PrinTE draws one superfamily per new
-insertion, then a random library member of that superfamily), so element-count shares make the
-simulated mix match the real one; `--weights bp` gives bp shares instead, which over-weight
-long superfamilies. Use these ratios only with a library that holds every superfamily they
-name, the filler included: PrinTE gives a superfamily with no member in the library no
-insertions, with a warning, and its weight goes to the others. So build the library from the
-same LTR_peel runs (their `<tip>_depth0_clean_ltr.fa`, see
-[Annotating LTR-RTs](ltr-annotation.md)) and add the
-filler's sequences, as the [tutorial](../examples/arabidopsis/) does in its Step 5; the bundled
-library, for one, has no `mixture` superfamily, which LTR_peel tables can name.
+Before these, the tutorial downloads the tools and genomes and checks the tree (Steps 0–2).
 
-The time the simulation must cover is the sum of branch lengths from the ancestor down to the
-tip you want to match: `printe-track1 branch --newick tree.nwk --ancestor Chis Atha --target
-Chis` prints it in Myr.
+## Reading your result
 
-### Step 3 - build the ancestor as a burn-in
+Step 10 writes its tables and figures to `work/score/` and prints a summary.
 
-```bash
-# the bundled ratios file, wherever PrinTE was installed
-RATIOS=$(python -m printe.paths ratios_ltr_only.tsv)
+- **The best-fit rates** are the top row of `composite_full.tsv` sorted by its `Composite`
+  column, the distance from your species (lower is closer): insertion rate, deletion rate,
+  solo-LTR % and length bias.
+- **How tightly each is pinned down.** In the fit map (`fit.png` panel c, and
+  `contour_full.pdf`) and the best-5% panels (e–h), a setting that the best runs share is
+  constrained; one spread across its whole range is not. In the tutorial, genome size alone
+  pinned the insertion rate, and the other three settings stayed open.
+- **Compare content, not just size.** Check the LTR-RT count, bp and ages of the best fits
+  against your species (Step 10's summary, and panel d). In the tutorial the simulations matched
+  *C. hispida*'s size but carried 2.7 times its intact LTR-RTs; if yours do the same, the rate
+  describes the model rather than the plant.
+- **State your judgment calls** when you report: generation time, mutation rate, gene and
+  fragment %, the size band, and the ancestor's size, which is one estimate inside a wide
+  interval. The rates scale with the tree's dates.
 
-printe --burnin_only \
-    -sz "$SIZE" -itp "$ITP" -ftp 50 \
-    -mb ancestral.LTR.bins.freq \
-    -m 2e-9 -TsTv 2.0 --ex_LTR \
-    -cl lib_clean.fa -r "$RATIOS" -t 200
-```
+The tutorial's [What the fit tells you](../examples/arabidopsis/README.md#what-the-fit-tells-you)
+reads a real result in full, with its caveats.
 
-`-sz`, `-itp`, and `-mb` come from Step 2 (`$SIZE`, `$ITP`, `ancestral.LTR.bins.freq`). `-ftp` is the **fragmented**-TE percent - it is *not*
-reconstructed above (the gs.R/ltr_age.R steps cover intact LTR-RTs only), so estimate it from
-your clade's present-day fragment + solo load, or use it as filler/deletion substrate. `-cl
-lib_clean.fa` is the cleaned TE library; for a more realistic ancestor, build a
-**species-specific** LTR-RT library from a close present-day relative
-(see [Annotating LTR-RTs](ltr-annotation.md)) and pass it here.
+## No dated tree yet?
 
-### Step 4 - benchmark, evolve, and fit
+PrinTE does not build trees. This is how we built the tutorial's
+([details](../examples/arabidopsis/README.md#step-2-check-the-dated-tree)):
 
-Optionally [benchmark](benchmarking.md) the burn-in (run your LTR pipeline on
-`burnin.fasta`; a high recall on a genome with a known TE landscape means later mismatches reflect
-**biology**, not annotation error). Then use the [grid search](grid-search.md)
-to find the insertion/deletion rates (and `sr`, `k`) whose terminal genome best matches the real
-one. Give the search the real genome's size in bp (a `.fai` index of the FASTA works for the
-scorer); only runs whose final genome falls inside your size band count as hits.
+1. **Find single-copy genes.** [compleasm](https://github.com/huangnengCSU/compleasm) finds the
+   BUSCO genes of your lineage (genes expected once per genome) in each genome; keep those found
+   once in every species.
+2. **Align** each gene's proteins with [MAFFT](https://mafft.cbrc.jp/alignment/software/) and
+   trim the alignments with [trimAl](https://trimal.readthedocs.io/).
+3. **Build one maximum-likelihood tree** from all the alignments with
+   [IQ-TREE](https://iqtree.github.io/), a substitution model for each gene, and root it on the
+   species that branched off first.
+4. **Date it** with [PATHd8](https://www2.math.su.se/PATHd8/), fixing at least one split of known
+   age, such as a fossil or a published divergence time. Our input and output:
+   [arab_At4.pathd8.in](../examples/arabidopsis/data/arab_At4.pathd8.in) and
+   [arab_At4.time.nwk](../examples/arabidopsis/data/arab_At4.time.nwk).
 
-**Interpret.** The best-fit rates are your estimate of TE turnover along the branch. Compare them
-to the ancestral and present-day TE loads to decide whether activity rose or fell - and use the
-ancestral reconstruction to motivate which hypothesis (increasing vs decreasing rate) to test.
+Name the tips as your FASTAs are named. Step 2 of the tutorial checks that they match and
+measures the branch to your living species.
 
----
+## Do it by hand
+
+To run the steps without the tutorial's scripts, on your own cluster or with LTR-RT tables you
+already have: [Ancestor → present, by hand](track1-by-hand.md). The search on its own, with
+local and SLURM launchers, is in [Grid search](grid-search.md); LTR_peel and species-specific
+libraries are in [Annotating LTR-RTs](ltr-annotation.md).

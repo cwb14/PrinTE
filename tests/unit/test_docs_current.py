@@ -12,6 +12,8 @@ from printe.te_classify import is_eid
 
 ROOT = Path(__file__).resolve().parents[2]
 README = ROOT / "README.md"
+# The page that describes the simulator, its options, outputs and start from your own genome
+SIMULATOR = ROOT / "docs" / "simulator.md"
 DOCS = sorted((ROOT / "docs").glob("*.md"))
 # The pages that describe PrinTE as it is. CHANGELOG.md is history and names what was.
 CURRENT = [README, *DOCS, ROOT / "CONTRIBUTING.md", ROOT / "data" / "README.md",
@@ -55,7 +57,8 @@ def test_grid_doc_alpha_order():
 
 
 def test_docs_name_ltr_peel_outputs():
-    text = (ROOT / "docs" / "track1-past-to-present.md").read_text()
+    # the page with the ancestor -> present commands, which read LTR_peel's tables
+    text = (ROOT / "docs" / "track1-by-hand.md").read_text()
     assert "_depth0_clean_ltr.tsv" in text
     assert "p_dist" in text
 
@@ -126,15 +129,16 @@ def test_doc_pages_named_in_the_text_exist():
     assert not bad, bad
 
 
-# --- what the README says the simulator does -----------------------------------------
+# --- what docs/simulator.md says the simulator does ----------------------------------
 
-def test_readme_bed_example_has_the_seven_columns_printe_writes():
-    text = README.read_text()
+def test_simulator_doc_bed_example_has_the_seven_columns_printe_writes():
+    text = SIMULATOR.read_text()
     block = re.search(r"The \*\*BED\*\* has.*?```text\n(.*?)```", text, re.S).group(1)
     rows = [r.split() for r in block.splitlines() if r.strip()]
     assert rows
     assert all(len(r) == 7 and is_eid(r[6]) for r in rows), rows
-    assert "six tab-separated columns" not in _flat(README)
+    bad = [p.name for p in CURRENT if "six tab-separated columns" in _flat(p)]
+    assert not bad, bad
 
 
 def test_every_printe_option_the_docs_use_is_in_the_help():
@@ -145,16 +149,16 @@ def test_every_printe_option_the_docs_use_is_in_the_help():
         for cmd in _commands(page, ("printe ", "bash PrinTE.sh ")):
             for opt in re.findall(OPTION, cmd):
                 used.setdefault(opt, page.name)
-    core = README.read_text().split("## The core simulator", 1)[1].split("\n## ", 1)[0]
-    for m in re.finditer(r"^\s*(?:-|\d+\.) \*\*(.+?)\*\*", core, re.M):
+    # the option bullets of the simulator page, - **`--opt`** - ...
+    for m in re.finditer(r"^\s*(?:-|\d+\.) \*\*(.+?)\*\*", SIMULATOR.read_text(), re.M):
         for opt in re.findall(r"`(--?[A-Za-z][\w-]*)`", m.group(1)):
-            used.setdefault(opt, README.name)
+            used.setdefault(opt, SIMULATOR.name)
     assert len(used) > 40
     unknown = {o: p for o, p in used.items() if o not in known}
     assert not unknown, f"not in printe -h: {unknown}"
 
 
-def _bullet(label, page=README):
+def _bullet(label, page=SIMULATOR):
     """The text of the page's bullet that opens with **label**."""
     m = re.search(rf"\*\*{re.escape(label)}\*\*(.*?)(?= - \*\*`|$)", _flat(page))
     assert m, f"no {page.name} bullet for {label}"
@@ -162,7 +166,8 @@ def _bullet(label, page=README):
 
 
 def test_variable_rates_are_described_as_the_model_draws_them():
-    assert "converted internally" not in _flat(README)
+    bad = [p.name for p in CURRENT if "converted internally" in _flat(p)]
+    assert not bad, bad
     bullet = _bullet("`--delete_rate`")
     assert "disrupted" in bullet and "per intact TE" not in bullet, bullet
 
@@ -183,7 +188,7 @@ def _help_text(option):
 
 
 @pytest.mark.parametrize("option", ["--insert_rate", "--delete_rate", "--birth_rate"])
-def test_readme_rate_options_say_what_printe_h_says(option):
+def test_simulator_doc_rate_options_say_what_printe_h_says(option):
     said = _help_text(option)
     assert said.lower() in _bullet(f"`{option}`").lower(), (option, said)
 
@@ -213,9 +218,9 @@ def test_docs_say_every_steps_debt_file_stays():
     assert "every step's file stays" in kept.lower(), kept
 
 
-def test_readme_says_when_a_cut_and_paste_excision_is_not_repaid():
+def test_simulator_doc_says_when_a_cut_and_paste_excision_is_not_repaid():
     # the inserter drops the debt of a family with no member left in the step's library
-    text = _flat(README)
+    text = _flat(SIMULATOR)
     assert "1.0 (the default) conserves copy number" not in text
     assert "its debt is dropped, with a log line" in text
 
@@ -246,7 +251,7 @@ def test_docs_describe_continue_at_ge_as_the_driver_runs_it():
         assert line in src, line
     assert ("To add post-processing to a finished run, rerun its command with `--continue "
             "--postproc` and the same `-ge`: PrinTE runs only the post-processing and leaves the "
-            "simulated generations as they are.") in _flat(README)
+            "simulated generations as they are.") in _flat(SIMULATOR)
     page = _flat(ROOT / "docs" / "run-folder.md")
     for said in ("nothing to do", "`post-processing only`", "stays completed",
                  "stays stopped early", "stays unfinished, with a warning", "is refused"):
@@ -268,7 +273,7 @@ def test_docs_quote_the_start_check_as_it_reports(tmp_path):
     assert "`gen100_final.bed` say, is labeled `start_gen100_final`" in page
 
 
-def test_readme_states_the_seeds_the_driver_accepts():
+def test_simulator_doc_states_the_seeds_the_driver_accepts():
     assert "must be below 2^64" in (ROOT / "PrinTE.sh").read_text()
     assert "a whole number from 0 to 2^64 - 1" in _bullet("`--seed` / `--threads`")
 

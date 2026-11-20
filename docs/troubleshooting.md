@@ -1,4 +1,4 @@
-## Troubleshooting
+# Troubleshooting
 
 Common problems, in roughly the order people hit them.
 
@@ -74,7 +74,7 @@ You can always skip the launcher entirely and run the image directly as
 
 ### Building the Apptainer image yourself
 
-`apptainer pull printe.sif docker://ghcr.io/cwb14/printe:1.0.4` (the README's route 1) needs no
+`apptainer pull printe.sif docker://ghcr.io/cwb14/printe:1.0.4` (route 1 of [Install](install.md)) needs no
 build, once version 1.0.4 is released: each version's image is built when it is released.
 `make apptainer` builds the same image from `containers/printe.def`, which starts from the
 published image of the same version, `ghcr.io/cwb14/printe:<version>`, so it too works only

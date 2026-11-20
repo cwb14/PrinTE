@@ -1,4 +1,4 @@
-## The run folder
+# The run folder
 
 What a run writes, how `--continue` resumes or extends it, and how a run starts from your
 own genome instead of a burn-in.
@@ -11,7 +11,7 @@ own genome instead of a burn-in.
 
 Every sampled generation N leaves its genome and annotation, `gen<N>_final.fasta` and
 `gen<N>_final.bed`, and the last one also its TE library, `gen<N>_final.lib`; the
-[README](../README.md#outputs) describes these and the BED's columns. Beside them:
+[simulator page](simulator.md#outputs) describes these and the BED's columns. Beside them:
 
 - **`gen<N>_mut.txt`** - the mutation report of step N's whole-genome mutation (mutations
   introduced, and the substitution distance accumulated since the starting genome).
@@ -86,7 +86,7 @@ reuses N0 and the starting files.
 ### Starting from your own genome
 
 `--fasta genome.fasta --bed genome.bed` starts from your genome instead of a burn-in. The
-[README](../README.md#bringing-your-own-genome) lists what the BED's columns must hold; your
+[simulator page](simulator.md#starting-from-your-own-genome) lists what the BED's columns must hold; your
 FASTA and BED may be gzipped.
 
 **Checks.** Before any work, PrinTE reads the BED strictly and checks it against the FASTA:

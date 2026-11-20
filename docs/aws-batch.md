@@ -1,4 +1,4 @@
-## Running on AWS Batch
+# Running on AWS Batch
 
 The `awsbatch` profile runs the same pipeline on AWS with an S3 work directory. A sweep is
 embarrassingly parallel, so Batch scales it about as well as anything will.

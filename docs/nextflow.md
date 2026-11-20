@@ -1,4 +1,4 @@
-## The Nextflow pipeline
+# The Nextflow pipeline
 
 Runs PrinTE on a laptop, a Slurm cluster, or AWS Batch from the same command, and
 scatters a parameter sweep across whatever the executor gives it.

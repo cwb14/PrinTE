@@ -22,7 +22,9 @@ intact LTR-RTs as Chis, and older ones (d), as does every run on target (2.5 to 
 to 1.8 times the bp). See [What the fit tells you](#what-the-fit-tells-you).
 
 To use your own species, see [Use your own species](#use-your-own-species): you supply FASTAs,
-a dated tree and a protein file, and edit config.sh.
+a dated tree and a protein file, and edit config.sh. The
+[Ancestor → present guide](../../docs/track1-past-to-present.md) lists what to gather, how long
+it takes and how to read your result.
 
 ## What you need
 

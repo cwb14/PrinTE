@@ -1,4 +1,4 @@
-## Grid search: finding parameters without bias
+# Grid search: finding parameters without bias
 
 Finding the insertion and deletion rates that make a simulation match a
 target genome, without hand-tuning by eye.
@@ -7,8 +7,9 @@ target genome, without hand-tuning by eye.
 
 ---
 
-Both tracks need the same thing: the TE insertion/deletion rates (and solo-LTR and length-bias
-settings) that make a simulation match a target. Rather than guess, PrinTE's `grid/` tools
+[Ancestor → present](track1-past-to-present.md) and
+[Present → future](track2-present-to-future.md) need the same thing: the TE insertion/deletion
+rates (and solo-LTR and length-bias settings) that make a simulation match a target. Rather than guess, PrinTE's `grid/` tools
 **search the parameter space reproducibly** and score every simulation against a reference.
 
 The search space is four dimensions: **insertion rate × deletion rate × solo ratio (`sr`) ×

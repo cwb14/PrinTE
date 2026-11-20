@@ -17,6 +17,7 @@ from 1.0.3 for the same seed; see [Results change for existing seeds](#results-c
 - A `--fasta`/`--bed` start is checked strictly before any work ([Changed](#changed)).
 - `printe-benchmark` is about 40 times faster on large inputs ([Changed](#changed)).
 - A worked Arabidopsis tutorial, a page on the run folder, and the paper's citation ([Added](#added)).
+- The README is a short landing page that sends each reader to a guide for their goal ([Changed](#changed)).
 
 ### Added
 
@@ -131,6 +132,19 @@ from 1.0.3 for the same seed; see [Results change for existing seeds](#results-c
 - The container runs a command that starts with `bash`, `sh`, `env` or a program's absolute
   path as given, as Nextflow's executors start tasks (Fusion's as `/usr/bin/fusion bash ...`);
   it ran every command as options of `printe`.
+- The documentation is organized by goal. The README is now a short landing page: what PrinTE
+  does, a table of four goals (fit your clade's TE rates as in the paper, benchmark a TE
+  annotation tool, project a genome forward, run your own simulation), install, a one-minute
+  check and an index of every page. Each goal has a guide that opens with what you get, what
+  you need and how long it takes: `docs/track1-past-to-present.md` (now a guide into the
+  tutorial, with how to build a dated tree), `docs/benchmarking.md` (with how to turn GFF3 or
+  BED calls into the list `printe-benchmark` reads, an evolved test genome with nested TEs and
+  solo-LTRs, and other TE classes), `docs/track2-present-to-future.md` and the new
+  `docs/simulator.md`. The README's install routes moved to the new `docs/install.md`; its
+  simulator reference (rate models, every option, outputs, the BED format, starting from your
+  own genome) to `docs/simulator.md`; and the former Track 1 page's commands to the new
+  `docs/track1-by-hand.md`. Page names are unchanged, so existing links still work. Processing
+  the bundled TE library on a first run takes seconds, not the several minutes the README said.
 
 ### Fixed
 

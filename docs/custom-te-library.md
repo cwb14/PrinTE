@@ -1,4 +1,4 @@
-## Preparing a custom TE library
+# Preparing a custom TE library
 
 Assembling a TE library by hand, and the helpers that normalize headers and
 sequence characters.

@@ -1,4 +1,4 @@
-## Annotating LTR-RTs and building a species-specific library
+# Annotating LTR-RTs and building a species-specific library
 
 Annotating LTR-RTs in a genome, and building a species-specific LTR-RT
 library so simulated insertions resemble your own elements.
@@ -30,6 +30,10 @@ re-check where each element ends:
     --max-rounds 1 --no-plots \
     --threads 64 --out_prefix mygenome
 ```
+
+`data/TAIR10.pep.fa.gz` is in your PrinTE clone. With the PrinTE container instead, copy it out
+of the image first:
+`apptainer exec printe.sif cat "$(apptainer exec printe.sif python -m printe.paths TAIR10.pep.fa.gz)" > TAIR10.pep.fa.gz`.
 
 (If you installed LTR_peel instead of pulling the image, use the same flags with `ltr_peel` in
 place of `./ltr_peel.sif`. Apptainer only sees the current directory and `$HOME`; for files
