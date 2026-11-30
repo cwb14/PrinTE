@@ -97,7 +97,8 @@ above).
 
 This builds a 100 Mb test genome (one chromosome, 4% genes, 10% intact TEs), then evolves it
 for 10,000 generations. The very first run takes about a minute, as it compiles a small
-helper program; later runs take about 25 s (0.6 GB of memory, 2023 MacBook Pro). `burnin.stat`
+helper program; later runs take about 25 s on a 2023 MacBook Pro and up to 2 minutes on a
+busy cluster login node (0.6 GB of memory). `burnin.stat`
 describes the starting genome:
 
 ```

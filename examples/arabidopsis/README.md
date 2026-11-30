@@ -154,9 +154,7 @@ LTR_peel commit: fa364825c8a7310e97aa607aabdc5795ddd4e26a
 
 - `printe.sif` and `ltr_peel.sif`, about 1.1 GB each, now sit in this folder; a rerun keeps
   them.
-- LTR_peel is pinned by its commit, `fa36482`, because that version still reports 1.0.1, like
-  an older release that cannot run this tutorial. LTR_peel was called LTRquest until this
-  commit, which changed only its name, so older logs, ours included, say LTRquest.
+- LTR_peel is pinned by its commit, `fa36482`, so you run exactly the code we tested.
 - Lines from Apptainer that start with `INFO:`, such as `fuse2fs not found`, are harmless.
 
 **For your species**
