@@ -2264,7 +2264,7 @@ if [[ "$have_gen0" -eq 1 ]]; then
   gens+=(0)
   labels+=("burnin")
 fi
-for g in ${run_gens[@]+"${run_gens[@]}"}; do
+for g in "${run_gens[@]}"; do
   gens+=("$g")
   labels+=("gen${g}_final")
 done
