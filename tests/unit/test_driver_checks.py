@@ -126,7 +126,7 @@ def test_a_seed_the_mutator_cannot_take_is_refused_in_one_line(rundir):
     # the largest seed it takes passes this check (and fails the next, -ge/-st missing)
     for seed in (str(2**64 - 1), "00" + str(2**64 - 1)):
         p = printe(rundir, *TINY, "-s", seed)
-        assert "2^64" not in p.out and "--step and --generation_end" in p.out, p.out
+        assert "2^64" not in p.out and "give -ge" in p.out, p.out
 
 
 # --- --continue with nothing left to run ------------------------------------------------------

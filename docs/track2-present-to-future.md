@@ -19,6 +19,9 @@ and the rates that make it expand or erode.
 - PrinTE ([install](install.md)). The commands below run from a clone; for the container, see
   [Grid search](grid-search.md).
 
+**Runs on** a Linux server or cluster: building the replica runs LTR_peel or
+TEgenomeSimulator, which need Linux, and the search runs 100 or more simulations.
+
 **Time and compute:** the replica (LTR_peel on your genome, about 25 min per 50–77 Mb genome on 8
 threads, for PrinTE's; a RepeatMasker run for TEgenomeSimulator's), then a grid search of 100 or
 more simulations on a server or cluster. For scale, the tutorial's search ran 900
@@ -127,7 +130,7 @@ the file and line, and nothing is written.
 Either way, one short step from the replica should run cleanly:
 
 ```bash
-printe -f replica.fa -b replica.bed -cl lib_clean.fa -ge 100000 -st 100000 -t 20
+printe -f replica.fa -b replica.bed -cl lib_clean.fa -ge 100000 -st 100000 -t 8
 ```
 
 ## 2. Scan for the stability regime
@@ -144,27 +147,27 @@ file and edit it, so that its rows are your library's `#class/superfamily` names
 their share of your genome's intact TEs (its format:
 [the TE ratios file](simulator.md#phase-1---the-burn-in-genome)).
 
-Then start the search. For example, with a current genome of ~180,000,000 bp:
+Then start the search in a folder of its own, next to the replica's. For example, with a
+current genome of ~180,000,000 bp:
 
 ```bash
+mkdir search && cd search
 # PrinTE's replica: its ratios.tsv. TEgenomeSimulator's: a ratios file whose superfamilies
 # match your library; to start from the bundled one:
 #   cp "$(python -m printe.paths ratios.tsv)" my_ratios.tsv
-RATIOS=ratios.tsv
+RATIOS=../ratios.tsv
 
 python -m printe.grid.guided_search init --samples 100 --seed 7 \
     --ins-start 1e-10 --ins-end 1e-13 --del-start 1e-10 --del-end 1e-13 \
     --sr-start 5 --sr-end 95 --sr-step 10 --k-start 0 --k-end 10 --k-step 2 \
-    --printe-script /path/to/PrinTE/PrinTE.sh --ge 1000000 --st 100000 --mut 1.3e-8 --tstv 2.0 \
+    --ge 1000000 --st 100000 --mut 1.3e-8 --tstv 2.0 \
     --mxgs 181800000 --mngs 178200000 \
-    --bed replica.bed --fasta replica.fa \
-    --clean-lib lib_clean.fa --ratios "$RATIOS" --threads 64
+    --bed ../replica.bed --fasta ../replica.fa \
+    --clean-lib ../lib_clean.fa --ratios "$RATIOS" --threads 64
 ```
 
-`--printe-script` is the `PrinTE.sh` of your clone, given in full so that you can run the
-search from a folder of its own (from the container, `/opt/printe/PrinTE.sh`). `init` prints the
-command that launches the round; [Grid search](grid-search.md) explains how to run the rounds,
-locally or on SLURM.
+`--threads` is shared by all the runs of a round. `init` prints the command that launches
+the round; [Grid search](grid-search.md) explains how to run the rounds, locally or on SLURM.
 
 By default `init` lets runs go past the band before stopping them early: PrinTE stops a run only
 once it is confidently outside the band widened by 10% on each side (`--stop-margin 0.10`), here

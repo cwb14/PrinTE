@@ -3,6 +3,8 @@
 Annotating LTR-RTs in a genome, and building a species-specific LTR-RT
 library so simulated insertions resemble your own elements.
 
+**Runs on** Linux with [Apptainer](https://apptainer.org) (LTR_peel's container image).
+
 [Back to the README](../README.md)
 
 ---

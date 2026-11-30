@@ -8,6 +8,10 @@ The [Arabidopsis tutorial](../examples/arabidopsis/) runs every step on five spe
 2.5 hours, unattended, and is built to be copied for your own species. This page tells you what
 to gather, how to adapt the tutorial and how to read your result.
 
+**Runs on** a Linux server or cluster with [Apptainer](https://apptainer.org), not a laptop:
+its tools come as Linux container images, and the tutorial keeps 16 cores busy for 2.5 hours
+(your own clade: days).
+
 [Back to the README](../README.md)
 
 ---

@@ -277,3 +277,22 @@ def test_next_refuses_a_saved_walltime_slurm_cannot_read_before_writing_anything
     assert r.stderr.strip().splitlines() == [
         f"printe-grid next: error: search_state.json: {SLURM_TIME_ERROR}"]
     assert sorted(p.name for p in (tmp_path / "slurm_grid").iterdir()) == before
+
+
+def test_init_without_printe_script_uses_the_one_printe_runs(tmp_path):
+    # Users rarely know where PrinTE.sh lives; init finds the one the printe command runs.
+    from pathlib import Path
+
+    from printe._cli import _pipeline
+
+    root = tmp_path / "search"
+    root.mkdir()
+    for name in INPUTS:
+        (root / name).write_text("")
+    r = _grid(root, "init", "--samples", "6", "--ge", "20", "--st", "10", "--mut", "7e-9",
+              "--mxgs", "1100", "--mngs", "900", "--tstv", "2", "--threads", "2",
+              "--bed", "b.bed", "--fasta", "g.fa", "--clean-lib", "lib.fa",
+              "--ratios", "r.tsv", "--seed", "7")
+    assert r.returncode == 0, r.stderr
+    recorded = Path(_state(root)["printe_args"]["printe_script"])
+    assert recorded.resolve() == _pipeline().resolve()

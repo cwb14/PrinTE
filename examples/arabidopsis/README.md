@@ -28,10 +28,11 @@ it takes and how to read your result.
 
 ## What you need
 
-- **Linux with [Apptainer](https://apptainer.org)**, which runs the two container images
-  (single files that hold a program and all it needs): PrinTE, with R and samtools, and
-  LTR_peel, which finds LTR-RTs. Otherwise the steps use standard Linux tools: bash, curl, awk,
-  gzip, md5sum and tar. They do not run on macOS or Windows.
+- **A Linux server or cluster with [Apptainer](https://apptainer.org)** (or Singularity),
+  which runs the two container images (single files that hold a program and all it needs):
+  PrinTE, with R and samtools, and LTR_peel, which finds LTR-RTs. On a cluster you may need
+  `module load apptainer` first. The tutorial does not run on macOS or Windows; `run_all.sh`
+  checks this first and stops, changing nothing, if something is missing.
 - **16 or more cores and about 10 GB of memory** (LTR_peel peaked at 8.7 GB in our tests).
 - **About 12 GB of free disk**: 2.2 GB for the images, 1.7 GB for Steps 0–7, and about 8 GB
   more while Step 8 runs, which it deletes when it ends. Afterwards `work/` holds 2.1 GB.
@@ -137,8 +138,8 @@ bash steps/00_get_tools.sh
 It runs the following, keeping each image under a temporary name until it is complete:
 
 ```bash
-apptainer pull --force "$PRINTE_SIF.tmp" "docker://$PRINTE_IMAGE"
-apptainer pull --force "$LTR_PEEL_SIF.tmp" "docker://$LTR_PEEL_IMAGE"
+$APPTAINER pull --force "$PRINTE_SIF.tmp" "docker://$PRINTE_IMAGE"
+$APPTAINER pull --force "$LTR_PEEL_SIF.tmp" "docker://$LTR_PEEL_IMAGE"
 $PRINTE printe --version
 ```
 
@@ -160,7 +161,8 @@ LTR_peel commit: fa364825c8a7310e97aa607aabdc5795ddd4e26a
 
 **For your species**
 
-Nothing changes. On a cluster you may need `module load apptainer` first.
+Nothing changes. If Apptainer is installed off your `PATH` (e.g. in a conda environment),
+give its full path: `APPTAINER=/path/to/apptainer bash run_all.sh`.
 
 ## Step 1: Get the genomes
 

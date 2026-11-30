@@ -71,17 +71,61 @@ LTR_PEEL_SIF=${LTR_PEEL_SIF:-$EXAMPLE_DIR/ltr_peel.sif}
 # BINDS adds this tutorial's folder; add every folder that holds your own input
 # files, comma-separated, e.g. BINDS=$EXAMPLE_DIR,/data/genomes
 BINDS=${BINDS:-$EXAMPLE_DIR}
-PRINTE="apptainer exec -B $BINDS $PRINTE_SIF"
-LTR_PEEL="apptainer exec -B $BINDS $LTR_PEEL_SIF"
-KMER2LTR="apptainer exec -B $BINDS $LTR_PEEL_SIF env PYTHONPATH=/opt/ltr_peel/tools/Kmer2LTR/src python -m kmer2ltr"
+# The program that runs the images: apptainer, or singularity where only that is
+# installed. If it is not on your PATH (e.g. it sits in a conda environment), give its
+# full path: APPTAINER=/path/to/apptainer bash run_all.sh
+if [[ -z ${APPTAINER:-} ]]; then
+  APPTAINER=apptainer
+  if ! command -v apptainer > /dev/null 2>&1 && command -v singularity > /dev/null 2>&1; then
+    APPTAINER=singularity
+  fi
+fi
+PRINTE="$APPTAINER exec -B $BINDS $PRINTE_SIF"
+LTR_PEEL="$APPTAINER exec -B $BINDS $LTR_PEEL_SIF"
+KMER2LTR="$APPTAINER exec -B $BINDS $LTR_PEEL_SIF env PYTHONPATH=/opt/ltr_peel/tools/Kmer2LTR/src python -m kmer2ltr"
 
 # ---- Used by the step scripts; no need to edit --------------------------------
-for path in "$EXAMPLE_DIR" "$BINDS" "$PRINTE_SIF" "$LTR_PEEL_SIF"; do
+for path in "$EXAMPLE_DIR" "$BINDS" "$PRINTE_SIF" "$LTR_PEEL_SIF" "$APPTAINER"; do
   if [[ $path == *" "* ]]; then
     echo "ERROR: '$path' contains a space; the tutorial folder, BINDS and the images need paths without spaces" >&2
     exit 1
   fi
 done
+
+# check_platform: stop before anything is written if this computer cannot run the
+# tutorial. It needs Linux, Apptainer (or Singularity) and a few standard tools. Only bash
+# builtins and uname are used here, so the check itself cannot fail on a missing tool.
+check_platform() {
+  local os t missing=()
+  os=$(uname -s)
+  if [[ $os != Linux ]]; then
+    [[ $os == Darwin ]] && os=macOS
+    printf '%s\n' >&2 \
+      "This tutorial runs on a Linux server or cluster (with Apptainer, 16 cores, about 2.5 hours)," \
+      "not on $os. Nothing was changed." \
+      "- To run it: copy or clone PrinTE on a Linux server and run 'bash run_all.sh' there." \
+      "- On this computer you can still install and use PrinTE itself: see 'Install' in README.md."
+    exit 1
+  fi
+  if ! command -v "$APPTAINER" > /dev/null 2>&1; then
+    printf '%s\n' >&2 \
+      "Apptainer was not found ('$APPTAINER'). The tutorial runs its tools inside Apptainer images." \
+      "Nothing was changed." \
+      "- On a cluster, load it first:  module load apptainer   (if that fails: module spider apptainer)" \
+      "- If it is installed off your PATH, e.g. in a conda environment, give its full path:" \
+      "    APPTAINER=/path/to/apptainer bash run_all.sh" \
+      "- If your server has neither Apptainer nor Singularity, ask its administrators for Apptainer."
+    exit 1
+  fi
+  for t in curl awk gzip md5sum sha256sum tar; do
+    command -v "$t" > /dev/null 2>&1 || missing+=("$t")
+  done
+  if (( ${#missing[@]} )); then
+    echo "This tutorial needs these standard Linux tools, which are not installed here: ${missing[*]}." \
+         "Nothing was changed." >&2
+    exit 1
+  fi
+}
 
 # fit_snapshots GE ST: make the GE generations a whole number of snapshots of about ST
 # generations each: n = round(GE / ST) (at least 1), then ST = round(GE / n) and

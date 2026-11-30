@@ -653,7 +653,7 @@ def test_continue_postproc_on_a_finished_run_adds_only_the_postprocessing(
     assert run_status(rundir / "pipeline.log") == "completed"
     ran = commands(resumed)
     assert not [c for c in ran if re.search(r"ltr_mutator|nest_inserter|TE_exciser|te_classify", c)], ran
-    for setup in ("Resuming from generation", "Backfilling genome size", "Back-of-napkin",
+    for setup in ("Continuing from generation", "Backfilling genome size", "Back-of-napkin",
                   "Napkin check", "Hard-breach anchor", "TEs in the starting genome",
                   "Mutator binary OK", "Building ltr_mutator"):
         assert setup not in resumed, setup

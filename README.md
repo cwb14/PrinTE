@@ -12,10 +12,11 @@
 transposable elements (TEs) and deletes old ones, and it records exactly where every TE is.
 Use it to estimate how fast TEs were gained and lost in your clade's past, to test a TE
 annotation tool against a known answer, or to project a genome into the future. It handles
-plant-genome-scale data, on a laptop or a cluster.
+plant-genome-scale data, on a laptop or a cluster. Published in
+[*Nature Communications* (2026)](https://doi.org/10.1038/s41467-026-78884-0).
 
-New here? The [Arabidopsis tutorial](examples/arabidopsis/) runs the paper's analysis from
-start to finish in an afternoon.
+New here? [Install it](#install) and [check that it works](#check-that-it-works): a few
+minutes, on a Mac or Linux. Then pick your goal below.
 
 ```
                  Present
@@ -28,14 +29,15 @@ Ancestor        ╭─▶▬▶─▶▬▶─▶▬◀─▶─▶▬▶─▶�
 
 ## What do you want to do?
 
-Pick your goal. Each guide starts with what you get, what you need and how long it takes.
+Pick your goal. Each guide starts with what you get, what you need, where it runs and how
+long it takes.
 
-| I want to... | Go to | You need | Time |
-|---|---|---|---|
-| **Estimate past TE activity in my clade**, as in the paper: rebuild the common ancestor of my species, evolve it to a living species, and find the TE insertion and deletion rates that fit | [**Ancestor → present**](docs/track1-past-to-present.md) | genome assemblies of several related species, and a dated tree | tutorial: 2.5 h on 16 cores; your own clade: days on a server |
-| **Benchmark my TE annotation tool** on a genome where every TE position is known | [**Benchmark an annotator**](docs/benchmarking.md) | your tool | 1 min to simulate, plus your tool's own run time |
-| **Project a present-day genome into the future**, and ask which TE rates keep it stable | [**Present → future**](docs/track2-present-to-future.md) | one genome, rebuilt as a digital replica by PrinTE or [TEgenomeSimulator](https://github.com/Plant-Food-Research-Open/TEgenomeSimulator) | a grid search: hours to days on a server |
-| **Run my own simulation**: fixed or variable rates, my own genome or TE library | [**Run your own simulation**](docs/simulator.md) | nothing; defaults ship with PrinTE | seconds to minutes |
+| I want to... | Go to | Runs on | You need | Time |
+|---|---|---|---|---|
+| **Estimate past TE activity in my clade**, as in the paper: rebuild the common ancestor of my species, evolve it to a living species, and find the TE insertion and deletion rates that fit | [**Ancestor → present**](docs/track1-past-to-present.md) | a Linux server or cluster with Apptainer | genome assemblies of several related species, and a dated tree | [tutorial](examples/arabidopsis/): 2.5 h on 16 cores; your own clade: days |
+| **Benchmark my TE annotation tool** on a genome where every TE position is known | [**Benchmark an annotator**](docs/benchmarking.md) | Mac or Linux, a laptop is enough (your tool: wherever it runs) | your tool | 1 min to simulate, plus your tool's own run time |
+| **Project a present-day genome into the future**, and ask which TE rates keep it stable | [**Present → future**](docs/track2-present-to-future.md) | a Linux server or cluster | one genome, rebuilt as a digital replica by PrinTE or [TEgenomeSimulator](https://github.com/Plant-Food-Research-Open/TEgenomeSimulator) | a grid search: hours to days |
+| **Run my own simulation**: fixed or variable rates, my own genome or TE library | [**Run your own simulation**](docs/simulator.md) | Mac or Linux, a laptop is enough | nothing; defaults ship with PrinTE | seconds to minutes; dating LTR-RTs (`--postproc`) adds tens of minutes |
 
 > **Good to know.** PrinTE simulates every TE class, but its fitting and scoring follow LTR
 > retrotransposons (LTR-RTs), the main drivers of plant genome size. Its answers are only as
@@ -45,22 +47,12 @@ Pick your goal. Each guide starts with what you get, what you need and how long 
 
 ## Install
 
-On a Linux server or cluster with [Apptainer](https://apptainer.org) (check with
-`apptainer --version`), download the container image, a single file that holds PrinTE and
-everything it needs:
+**On a Mac, or on Linux without Apptainer**, install with conda: about 2 minutes and 3 GB of
+disk. No `mamba` yet? Install [Miniforge](https://conda-forge.org/download/) first (no admin
+rights needed), then open a new terminal.
 
 ```bash
-apptainer pull printe.sif docker://ghcr.io/cwb14/printe:1.0.4
-./printe.sif --version
-```
-
-You should see `PrinTE 1.0.4`. Wherever these pages say `printe`, type `./printe.sif`.
-
-<details>
-<summary><b>On macOS, or to read and change the code:</b> install from source</summary>
-
-```bash
-git clone https://github.com/cwb14/PrinTE.git
+git clone --depth 1 https://github.com/cwb14/PrinTE.git
 cd PrinTE
 mamba env create -f environment.yml
 conda activate PrinTE
@@ -69,33 +61,54 @@ pip install -e .
 printe --version
 ```
 
-Run `conda activate PrinTE` in every new terminal.
+You should see `PrinTE 1.0.4`. Run `conda activate PrinTE` in every new terminal.
 
-</details>
+**On a Linux server or cluster with [Apptainer](https://apptainer.org)** (check with
+`apptainer --version`; on a cluster, run `module load apptainer` first), download the
+container image instead, a single file that holds PrinTE and everything it needs:
+
+```bash
+apptainer pull printe.sif docker://ghcr.io/cwb14/printe:1.0.4
+./printe.sif --version
+```
+
+You should see `PrinTE 1.0.4`. Wherever these pages say `printe`, type the image's path
+(`./printe.sif` here); PrinTE's other commands run as
+`apptainer exec printe.sif printe-benchmark ...`.
 
 Nextflow, a shortcut that lets you type `printe` instead of `./printe.sif`, and the systems
-we test on: [Install](docs/install.md). PrinTE runs on Linux and macOS, from a laptop (2 GB
-of memory) to a cluster. Budget about four times your genome's size in memory
+we test on: [Install](docs/install.md). Budget about four times your genome's size in memory
 ([details](docs/troubleshooting.md#how-much-memory-do-i-need)).
 
 ## Check that it works
 
-In an empty folder (with the container, type the image's path, such as `../printe.sif`, in
-place of `printe`):
+In a new, empty folder (PrinTE writes its results into the folder you run it from):
 
 ```bash
-printe --burnin_only -sz 100Mb -cn 1 -P 4 -itp 10
+mkdir printe_check && cd printe_check
+printe -sz 100Mb -cn 1 -P 4 -itp 10 -F 1e-9,1e-9 -ge 10000 -st 10000
 ```
 
-This builds a 100 Mb test genome: one chromosome, 4% genes, 10% intact TEs. It takes under a
-minute (16 s on a 2023 MacBook Pro, 600 MB of memory) and writes three files: `burnin.fasta`
-(the genome), `burnin.bed` (where every gene and TE is) and `burnin.stat`, which starts with
+With the container, type `../printe.sif` in place of `printe`.
+
+This builds a 100 Mb test genome (one chromosome, 4% genes, 10% intact TEs), then evolves it
+for 10,000 generations. The very first run takes about a minute, as it compiles a small
+helper program; later runs take 26 s (0.6 GB of memory, 2023 MacBook Pro). `burnin.stat`
+describes the starting genome:
 
 ```
 The burn-in genome is 100002225bp in length with 2732 genes (4.00%) and 3588 TEs (10.01%).
 ```
 
-Run `printe` alone for a short menu of options, or `printe -h` for all of them.
+and `pipeline.report` shows how many TEs were inserted and deleted:
+
+```
+Generation  TE_inserts(nest/nonnest)  Calculated_TE_deletions  Actual_TE_deletions
+10000       1069(185/884)             1084                     1084
+```
+
+`gen10000_final.fasta` is the evolved genome, and `gen10000_final.bed` says where every gene
+and TE in it is. Run `printe` alone for a short menu of options, or `printe -h` for all of them.
 
 **If something fails**, read `pipeline.error` in the folder you ran from. On a run that worked
 it holds only banners, warnings and notes, so an error message there is the real problem. A

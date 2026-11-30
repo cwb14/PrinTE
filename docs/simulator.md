@@ -7,6 +7,17 @@ simulator works, every option, and what a run writes.
 
 ---
 
+**You get** a simulated genome (FASTA) at every step you ask for, a BED of where every gene
+and TE is in it, and a table of the TEs inserted and deleted per step.
+
+**You need** PrinTE ([install](install.md)) and nothing else: it ships a TE library and genes.
+Your own genome or TE library are optional.
+
+**Runs on** a Mac or Linux; a laptop is enough.
+
+**Time:** each recipe below takes 5-50 s on a laptop (Apple M2 Pro), using under 1 GB of
+memory. Dating the LTR-RTs (`--postproc`, the last recipe) takes far longer: tens of minutes.
+
 ## Common recipes
 
 Run these in a directory you can write to: PrinTE writes everything into the directory you
@@ -23,17 +34,20 @@ start it from. Run `printe` on its own for a short menu, or `printe -h` for ever
   ([Variable rates](#variable-rates)), for 30,000 generations, saving it every 10,000:
 
   ```bash
-  printe -sz 135Mb -cn 5 -P 20 -itp 21 -ir 1e-6 -dr 4e-6 -ge 30000 -st 10000 -t 20
+  printe -sz 135Mb -cn 5 -P 20 -itp 21 -ir 1e-6 -dr 4e-6 -ge 30000 -st 10000 -t 8
   ```
+
+  `-t` is the number of CPU threads; up to your computer's number of cores helps.
 
 - **Evolve a genome with fixed rates**, constant insertions and deletions per bp per
   generation ([Fixed rates](#fixed-rates)):
 
   ```bash
-  printe -sz 113Mb -cn 20 -P 20 -itn 6000 -F 3e-11,5e-11 -ge 300000 -st 100000 -t 10
+  printe -sz 113Mb -cn 20 -P 20 -itn 6000 -F 3e-11,5e-11 -ge 300000 -st 100000 -t 8
   ```
 
-- **Extend a finished run**, here with new rates: in the same directory, give a larger `-ge`,
+- **Extend a finished run**, here the fixed-rate run above with new rates: in that run's
+  folder, give a larger `-ge`,
   the run's own `-st` (and `--seed`, if you set one) and `--continue`. Options you leave out,
   such as the library and ratios, keep the run's values
   ([Resuming and extending a run](run-folder.md#resuming-and-extending-a-run)):
@@ -44,10 +58,10 @@ start it from. Run `printe` on its own for a short menu, or `printe -h` for ever
 
 - **Start from your own genome** instead of a simulated one. The BED must be in PrinTE's
   format ([Starting from your own genome](#starting-from-your-own-genome)), and `-i` should be
-  your clade's TE library:
+  your clade's TE library. Give rates: the defaults make almost no events in a short run.
 
   ```bash
-  printe -f genome.fasta -b genome.bed -i my_TE.lib -ge 20000 -st 10000
+  printe -f genome.fasta -b genome.bed -i my_TE.lib -F 1e-9,1e-9 -ge 20000 -st 10000
   ```
 
 - **Reuse the processed TE library.** The first run in a directory processes the TE library
@@ -55,20 +69,25 @@ start it from. Run `printe` on its own for a short menu, or `printe -h` for ever
   itself to work out how old each one is, and it only has to do that once. For the bundled
   library this takes seconds: the whole first recipe took 16 s on an Apple M2 Pro laptop (peak
   memory 0.6 GB) and 46-47 s on AMD EPYC Linux servers. A large library of your own can take
-  minutes. PrinTE writes the result as `lib_clean.fa` in your working directory, so pass that
-  back on every later run and the step is skipped entirely:
+  minutes. PrinTE writes the result as `lib_clean.fa` in the run's folder, so pass that
+  back on every later run (copy it, or give its path) and the step is skipped entirely:
 
   ```bash
   printe --burnin_only -sz 100Mb -cn 1 -P 4 -itp 10 -cl lib_clean.fa
   ```
 
-- **Add the LTR-RT dating and the plots to a finished run**: rerun its command with
-  `--continue --postproc` and the same `-ge` (`--postproc` under
+- **Add the LTR-RT dating and the plots to a finished run**: in its folder, rerun its
+  command with `--continue --postproc` and the same `-ge` (`--postproc` under
   [General options](#general-options)):
 
   ```bash
-  printe -sz 135Mb -cn 5 -P 20 -itp 21 -ir 1e-6 -dr 4e-6 -ge 30000 -st 10000 -t 20 --continue --postproc
+  printe -sz 135Mb -cn 5 -P 20 -itp 21 -ir 1e-6 -dr 4e-6 -ge 30000 -st 10000 -t 8 --continue --postproc
   ```
+
+  Dating is slow: each intact LTR-RT is aligned on its own, in the starting genome and the
+  last one. For the variable-rate run above (about 3,800 intact LTR-RTs in each) it took
+  37 min on a 10-core laptop; the terminal counts down as it goes, and its first estimate
+  is high. The first time, it downloads a dating tool (Kmer2LTR), so it needs internet.
 
 **If something fails,** look at `pipeline.error` in the directory you ran from. On a
 successful run it holds only banners, warnings and notes, so an error message or a traceback
@@ -375,7 +394,7 @@ straight away:
 
 ```bash
 less "$(python -m printe.paths ratios.tsv)"
-zcat "$(python -m printe.paths TAIR10.cds.fa.gz)" | head
+gzip -dc "$(python -m printe.paths TAIR10.cds.fa.gz)" | head
 ```
 
 **To edit one**, copy it out first, change your copy, and pass it back:

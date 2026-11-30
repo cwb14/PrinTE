@@ -769,27 +769,36 @@ def _stop_margin(text: str) -> float:
 
 def add_printe_args(parser):
     """Add PrinTE pass-through arguments."""
-    parser.add_argument("--printe-script", required=True)
-    parser.add_argument("--ge", type=int, required=True)
-    parser.add_argument("--st", type=int, required=True)
-    parser.add_argument("--mut", required=True)
-    parser.add_argument("--mxgs", type=int, required=True)
-    parser.add_argument("--mngs", type=int, required=True)
+    parser.add_argument("--printe-script", default=None, metavar="PATH",
+        help="PrinTE.sh to run. Default: the one the printe command runs.")
+    parser.add_argument("--ge", type=int, required=True,
+                        help="Generations each simulation runs (PrinTE -ge).")
+    parser.add_argument("--st", type=int, required=True,
+                        help="Generations between saved genomes (PrinTE -st).")
+    parser.add_argument("--mut", required=True,
+                        help="Mutation rate, per bp per generation (PrinTE -m).")
+    parser.add_argument("--mxgs", type=int, required=True,
+                        help="Largest final genome size, in bp, that counts as on target.")
+    parser.add_argument("--mngs", type=int, required=True,
+                        help="Smallest final genome size, in bp, that counts as on target.")
     parser.add_argument("--stop-margin", type=_stop_margin, default=0.10, metavar="FRAC",
         help="Widen the early-stop band given to PrinTE by FRAC on each side "
              "(-mxgs = mxgs*(1+FRAC), -mngs = mngs*(1-FRAC)); hits are still judged on "
              "[mngs, mxgs]. Early projections overshoot the final size (up to +8%% at "
              "15%% of a run), so a tight band stops good runs. 0 = no margin; must be "
              "below 1. Default: 0.10.")
-    parser.add_argument("--tstv", type=float, required=True)
-    parser.add_argument("--threads", "-t", type=int, required=True)
-    parser.add_argument("--bed", required=True)
-    parser.add_argument("--fasta", required=True)
+    parser.add_argument("--tstv", type=float, required=True,
+                        help="Transition/transversion ratio (PrinTE -TsTv).")
+    parser.add_argument("--threads", "-t", type=int, required=True,
+                        help="CPU threads for a whole round, shared by its simulations.")
+    parser.add_argument("--bed", required=True, help="BED of the starting genome (PrinTE -b).")
+    parser.add_argument("--fasta", required=True, help="FASTA of the starting genome (PrinTE -f).")
     lib_grp = parser.add_mutually_exclusive_group(required=True)
-    lib_grp.add_argument("--te-lib")
+    lib_grp.add_argument("--te-lib", help="TE library to process (PrinTE -i).")
     lib_grp.add_argument("--clean-lib",
                          help="Pre-built cleaned TE library; skips library processing in PrinTE.sh")
-    parser.add_argument("--ratios", required=True)
+    parser.add_argument("--ratios", required=True,
+                        help="TE superfamily ratios file (PrinTE -r).")
 
 
 def add_slurm_args(parser):
@@ -843,16 +852,24 @@ def add_slurm_args(parser):
 
 def add_param_range_args(parser):
     """Add parameter range arguments for the 4D search space."""
-    parser.add_argument("--ins-start", type=float, default=1e-12)
-    parser.add_argument("--ins-end", type=float, default=5e-12)
-    parser.add_argument("--del-start", type=float, default=1e-11)
-    parser.add_argument("--del-end", type=float, default=6e-11)
-    parser.add_argument("--sr-start", type=int, default=5)
-    parser.add_argument("--sr-end", type=int, default=95)
-    parser.add_argument("--sr-step", type=int, default=5)
-    parser.add_argument("--k-start", type=int, default=0)
-    parser.add_argument("--k-end", type=int, default=20)
-    parser.add_argument("--k-step", type=int, default=2)
+    parser.add_argument("--ins-start", type=float, default=1e-12,
+                        help="Insertion rate range, per bp per generation: one end (default 1e-12).")
+    parser.add_argument("--ins-end", type=float, default=5e-12,
+                        help="Insertion rate range: the other end (default 5e-12).")
+    parser.add_argument("--del-start", type=float, default=1e-11,
+                        help="Deletion rate range, per bp per generation: one end (default 1e-11).")
+    parser.add_argument("--del-end", type=float, default=6e-11,
+                        help="Deletion rate range: the other end (default 6e-11).")
+    parser.add_argument("--sr-start", type=int, default=5,
+                        help="Solo-LTR %% (PrinTE -sr): first value (default 5).")
+    parser.add_argument("--sr-end", type=int, default=95,
+                        help="Solo-LTR %%: last value (default 95).")
+    parser.add_argument("--sr-step", type=int, default=5, help="Solo-LTR %%: step (default 5).")
+    parser.add_argument("--k-start", type=int, default=0,
+                        help="Length bias of deletions (PrinTE -k): first value (default 0).")
+    parser.add_argument("--k-end", type=int, default=20,
+                        help="Length bias: last value (default 20).")
+    parser.add_argument("--k-step", type=int, default=2, help="Length bias: step (default 2).")
 
 
 def parse_args():
@@ -866,30 +883,40 @@ def parse_args():
 
     # init
     init_p = sub.add_parser("init", help="Round 0: LHS exploration")
-    init_p.add_argument("--samples", "-n", type=int, default=200)
+    init_p.add_argument("--samples", "-n", type=int, default=200,
+                        help="Simulations in round 0 (default 200).")
     init_p.add_argument("--seed", type=int, default=None,
                         help="Seed of the search: round 0's Latin hypercube, and every later "
                              "round's draw. Default: drawn at random. Saved in "
                              "search_state.json either way, so the search can be repeated.")
-    init_p.add_argument("--alpha", type=float, default=0.5)
+    init_p.add_argument("--alpha", type=float, default=0.5,
+                        help="Weight of the model's uncertainty when later rounds pick "
+                             "settings: higher explores more (default 0.5).")
     add_param_range_args(init_p)
     add_printe_args(init_p)
     add_slurm_args(init_p)
 
     # harvest
     harv_p = sub.add_parser("harvest", help="Parse simulation results")
-    harv_p.add_argument("--run-dir", default=".")
-    harv_p.add_argument("--ge", type=int, default=None)
-    harv_p.add_argument("--mngs", type=int, default=None)
-    harv_p.add_argument("--mxgs", type=int, default=None)
+    harv_p.add_argument("--run-dir", default=".", help="Folder of the search (default: here).")
+    harv_p.add_argument("--ge", type=int, default=None, help="Default: the value init saved.")
+    harv_p.add_argument("--mngs", type=int, default=None, help="Default: the value init saved.")
+    harv_p.add_argument("--mxgs", type=int, default=None, help="Default: the value init saved.")
 
     # next
     next_p = sub.add_parser("next", help="Guided round using surrogate model")
-    next_p.add_argument("--samples", "-n", type=int, default=150)
-    next_p.add_argument("--explore-frac", type=float, default=0.15)
-    next_p.add_argument("--alpha", type=float, default=None)
-    next_p.add_argument("--alpha-decay", type=float, default=0.7)
-    next_p.add_argument("--candidate-pool", type=int, default=10000)
+    next_p.add_argument("--samples", "-n", type=int, default=150,
+                        help="Simulations in this round (default 150).")
+    next_p.add_argument("--explore-frac", type=float, default=0.15,
+                        help="Share of them drawn at random rather than chosen by the model "
+                             "(default 0.15).")
+    next_p.add_argument("--alpha", type=float, default=None,
+                        help="Weight of the model's uncertainty; higher explores more "
+                             "(default: the search's current value).")
+    next_p.add_argument("--alpha-decay", type=float, default=0.7,
+                        help="Factor applied to alpha after this round (default 0.7).")
+    next_p.add_argument("--candidate-pool", type=int, default=10000,
+                        help="Random settings the model scores to choose from (default 10000).")
     next_p.add_argument("--seed", type=int, default=None,
                         help="Seed this round's candidate draw derives from, with the round "
                              "number. Default: the seed saved by init (0 when none was "

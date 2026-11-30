@@ -93,13 +93,17 @@ def test_fetch_data_names_the_missing_checksum_tool(checkout, tmp_path):
 
 def _can_build_mutator():
     """What the Makefile's ltr_mutator rule needs: g++ (make's default C++ compiler)
-    with OpenMP, and on macOS Homebrew's libomp."""
+    with OpenMP, and on macOS an OpenMP library: the conda environment's, else
+    Homebrew's libomp."""
     if sys.platform == "darwin":
+        conda = os.environ.get("CONDA_PREFIX")
+        if conda and (Path(conda) / "include" / "omp.h").is_file():
+            return True
         brew = shutil.which("brew")
         if brew is None:
             return False
         r = subprocess.run([brew, "--prefix", "libomp"], capture_output=True, text=True)
-        return r.returncode == 0 and (Path(r.stdout.strip()) / "lib" / "libomp.a").is_file()
+        return r.returncode == 0 and (Path(r.stdout.strip()) / "include" / "omp.h").is_file()
     return shutil.which("g++") is not None
 
 

@@ -14,6 +14,9 @@ missed and the calls it made up.
 **You need** PrinTE ([install](install.md)) and your tool. PrinTE ships with a TE library and
 genes, so you supply nothing else.
 
+**Runs on** a Mac or Linux; a laptop is enough to simulate and score. Your tool runs wherever
+it normally does: LTR_peel, EDTA and LTR_retriever, for example, need Linux.
+
 **Time and compute:** under a minute and under 1 GB of memory to simulate a 100 Mb genome on a
 laptop, plus your tool's own run time. LTR_peel, for one, took 31 min with 16 threads on a
 45 Mb simulated genome.
@@ -141,4 +144,6 @@ printe-benchmark -pass_scn calls.pass -bed truth_helitron.bed -r 0.9
 ```
 
 The class names are those of the TE library's headers, listed in `ratios.tsv`
-([Bundled files](simulator.md#bundled-files)).
+([Bundled files](simulator.md#bundled-files)). Score other classes on a fresh genome
+(step 1): in an evolved one, a TE line also names the TE it sits in (`...;NESTED_IN:...`), so
+this `grep` catches TEs nested inside the class as well.

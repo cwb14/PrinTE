@@ -166,6 +166,11 @@ def validate_inputs(args):
     Light validation: ensure required script/files exist (as typed),
     so tab-completion helps users catch mistakes early.
     """
+    if getattr(args, "printe_script", "") is None:
+        # The PrinTE.sh the printe command runs: this checkout's, an installed one, or
+        # the container's. It exits with where it looked when there is none.
+        from printe._cli import _pipeline
+        args.printe_script = str(_pipeline())
     te_lib = getattr(args, "te_lib", None)
     clean_lib = getattr(args, "clean_lib", None)
     lib_label = "--clean-lib" if clean_lib else "--te-lib"

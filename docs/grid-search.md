@@ -3,6 +3,9 @@
 Finding the insertion and deletion rates that make a simulation match a
 target genome, without hand-tuning by eye.
 
+**Runs on** a Linux server or cluster, with or without Slurm. It runs on a Mac too, but a
+search runs hundreds of simulations, more than a laptop can finish in reasonable time.
+
 [Back to the README](../README.md)
 
 ---
@@ -54,7 +57,6 @@ python -m printe.grid.guided_search init \
     --samples 100 --seed 7 \
     --ins-start 1e-9 --ins-end 1e-17 --del-start 1e-9 --del-end 1e-17 \
     --sr-start 5 --sr-end 95 --sr-step 5 --k-start 0 --k-end 10 --k-step 1 \
-    --printe-script ./PrinTE.sh \
     --ge 5400000 --st 54000 --mut 2e-9 --tstv 2.0 \
     --mxgs 215863286 --mngs 207398060 \
     --bed burnin.bed --fasta burnin.fasta \
@@ -103,7 +105,7 @@ in a new folder. **Choose local or SLURM:**
   directory (and `$HOME`); add `-B /path` for files elsewhere:
 
   ```bash
-  apptainer exec printe.sif printe-grid init ... --printe-script /opt/printe/PrinTE.sh
+  apptainer exec printe.sif printe-grid init ...
   apptainer exec printe.sif bash slurm_grid/submit_array.sh
   apptainer exec printe.sif printe-grid harvest      # then: printe-grid next
   # or the whole loop:

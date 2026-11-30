@@ -11,7 +11,7 @@ Three ways to install PrinTE, and the systems it runs on.
 | your situation | route |
 |---|---|
 | a Linux server or cluster with Apptainer | [1. Container](#1-container---least-trouble-on-a-shared-cluster) |
-| macOS, or you want to read or change the code | [2. From source](#2-from-source---if-you-want-to-read-or-change-the-code) |
+| a Mac, Linux without Apptainer, or you want to read or change the code | [2. From source](#2-from-source---if-you-want-to-read-or-change-the-code) |
 | many parameter sets, on a cluster or on AWS | [3. Nextflow](#3-nextflow---if-you-want-to-run-many-parameter-sets-or-use-a-cluster) |
 
 Pick **one** of the three routes below and paste the whole block. Each one ends with the
@@ -21,8 +21,8 @@ after any of them the `printe` command works the same way.
 ## 1. Container - least trouble on a shared cluster
 
 Nothing to compile and nothing to resolve. Most HPC systems already have Apptainer
-(check with `apptainer --version`); if yours does not, the first line installs it into
-your own space.
+(check with `apptainer --version`; on many clusters, run `module load apptainer` first). If
+yours does not, the first line installs it into your own space (Linux only).
 
 ```bash
 mamba install -y -c conda-forge apptainer     # skip if `apptainer --version` already works
@@ -32,15 +32,16 @@ apptainer pull printe.sif docker://ghcr.io/cwb14/printe:1.0.4
 ./printe.sif --version
 ```
 
-You should see `PrinTE 1.0.4`. (Each version's image is built when that version is
-released, so the `1.0.4` image exists from the v1.0.4 release on.) **The image is the
+You should see `PrinTE 1.0.4`. **The image is the
 program** - run it as `./printe.sif` followed by the usual options. `ls` shows you the whole
 of PrinTE, and `rm printe.sif` removes it; Apptainer also keeps a download cache in your home
 directory, which `apptainer cache clean` empties. Apptainer makes your current directory
 visible inside the image, so results land where you ran the command.
 
 In the guides, wherever you see `printe`, type `./printe.sif` instead (or the full
-path to it, if you are working in a different directory).
+path to it, if you are working in a different directory). PrinTE's other commands run
+through Apptainer: `apptainer exec printe.sif printe-benchmark ...` (likewise `printe-grid`,
+`printe-score`, `printe-track1` and `python -m printe...`).
 
 <details>
 <summary><b>Optional:</b> type <code>printe</code> from anywhere instead of <code>./printe.sif</code></summary>
@@ -69,8 +70,12 @@ of your conda environment on `PATH` and would shadow the other copy.
 
 ## 2. From source - if you want to read or change the code
 
+This route needs `mamba` (or `conda`). No `mamba` yet? Install
+[Miniforge](https://conda-forge.org/download/) first: one installer, no admin rights, then
+open a new terminal. The environment takes about 2 minutes and 3 GB of disk.
+
 ```bash
-git clone https://github.com/cwb14/PrinTE.git
+git clone --depth 1 https://github.com/cwb14/PrinTE.git
 cd PrinTE
 mamba env create -f environment.yml
 conda activate PrinTE
@@ -126,7 +131,9 @@ Ubuntu 22.04.5 LTS (AMD EPYC 7763) and Rocky Linux 8.10 in a 4-core Slurm job (A
 glibc 2.28). Requires ~2 GB RAM minimum; 16 GB+ and 4+ cores are
 recommended. A source install needs a network connection once, to clone Kmer2LTR on the first
 `--postproc` run; the container needs none. PrinTE compiles its own `ltr_mutator` from
-source on first use (`g++ -std=c++17 -O3 -fopenmp`), and again whenever that build won't run
+source on first use, with the conda environment's C++ compiler and OpenMP (on macOS, the
+compiler also uses Apple's command line tools, which `git` asks to install the first time
+you use it), and again whenever that build won't run
 or was built from another version of PrinTE (`ltr_mutator -version` must print
 `ltr_mutator api 3`). A binary you chose (`PRINTE_MUTATOR`, or an `ltr_mutator` elsewhere on
 your `PATH`) is never rebuilt: if it fails that check, the run stops and says how to rebuild it.

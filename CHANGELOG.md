@@ -21,6 +21,9 @@ from 1.0.3 for the same seed; see [Results change for existing seeds](#results-c
 
 ### Added
 
+- `make check-release` (`scripts/check_release_refs.py`) lists every container image, git tag
+  and release file the docs pin and whether it exists; CONTRIBUTING.md has the release
+  checklist that uses it.
 - Element IDs: a seventh BED column, `e<G>.<K>`, shared by the pieces of one element (G, the
   generation of the step that inserted it, 0 for the starting genome; K, its insertion order on
   its chromosome in that step), so pieces are known exactly, not guessed from names.
@@ -152,6 +155,23 @@ from 1.0.3 for the same seed; see [Results change for existing seeds](#results-c
 
 ### Fixed
 
+- macOS: `ltr_mutator` builds with the conda environment's compiler and OpenMP
+  (`llvm-openmp`), so a Mac without Homebrew runs evolution; Homebrew's libomp is used only
+  outside the environment. (Before, the first evolution run stopped with "libomp not found".)
+- The Arabidopsis tutorial checks first that it is on Linux with Apptainer (or Singularity)
+  and the standard tools it uses, and stops with what to do, changing nothing, if not.
+  `APPTAINER=/path/to/apptainer` names one off your `PATH`.
+- An interrupted run (Ctrl-C, a closed terminal, a scheduler's time limit) says on the
+  terminal and in both logs how to pick up: the same command with `--continue`, or, if the
+  burn-in had not finished, the same command again.
+- `--continue` in a folder without a run says so, instead of asking for `--fasta`/`--bed`.
+- A missing `-ge`/`-st` prints one line saying what to give, not the whole help; `-sz`
+  refuses a value with a space in it (`"100 Mb"`) before any work.
+- `printe-grid init` finds `PrinTE.sh` itself (the one `printe` runs); `--printe-script` is
+  optional. Its options have help text.
+- `printe -h` and the short menu suggest `-P 20` for 135 Mb, not `-P 25`, which asked for more
+  genes than the bundled CDS holds.
+- The docs use `gzip -dc`, not `zcat`, which fails on macOS.
 - `--continue` keeps the run's settings: the library (`-i`/`-cl`), ratios (`-r`), rates,
   mutation and deletion settings are kept in `printe_state.tsv` (`option` lines), and an
   option left out takes the run's value, not PrinTE's default (a resumed custom run fell back
