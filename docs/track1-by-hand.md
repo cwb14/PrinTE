@@ -89,7 +89,8 @@ printe-track1 burnin-args \
 ```
 
 Put the `SIZE=` and `ITP=` lines into shell variables (`eval "$(printe-track1 burnin-args ...)"`
-does it). Optionally, replace the bundled ratios file (Step 3) with one built from your tips' own LTR
+does it). Given a living genome instead (`--genome` and its `--ltr-table`), the same command gives
+the burn-in of its digital replica ([Present → future](track2-present-to-future.md#with-printe)). Optionally, replace the bundled ratios file (Step 3) with one built from your tips' own LTR
 superfamilies: `printe-track1 ratios --ltr-tables <tip>_depth0_clean_ltr.tsv ... --filler
 MITE/DTA -o ratios.tsv` pools the tables (they must have LTR_peel's header; the
 command refuses a table without one), weights each superfamily (the `class/superfamily` after `#`

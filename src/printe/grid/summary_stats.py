@@ -56,6 +56,36 @@ def read_values(path, bin_max):
     return vals, total_read
 
 
+NONZERO_START = 0.0000001
+
+
+def bin_counts(values, bins, bin_max):
+    """[(bin_start, bin_end, count)] of the values: bin 0 holds the exact zeros, the other
+    bins - 1 split (NONZERO_START, bin_max] evenly (a value below NONZERO_START goes to
+    bin 1, one at bin_max to the last). Values above bin_max are not counted."""
+    width = (bin_max - NONZERO_START) / (bins - 1) if bin_max > NONZERO_START else 0.0
+    counts = [0] * bins
+    for v in values:
+        if v > bin_max:
+            continue
+        if v == 0.0:
+            idx = 0
+        elif width <= 0:
+            idx = bins - 1
+        elif v < NONZERO_START:
+            idx = 1
+        else:
+            idx = min(int((v - NONZERO_START) / width) + 1, bins - 1)
+        counts[idx] += 1
+    out = [(0.0, 0.0, counts[0])]
+    for i in range(1, bins):
+        if width > 0:
+            out.append((NONZERO_START + (i - 1) * width, NONZERO_START + i * width, counts[i]))
+        else:
+            out.append((NONZERO_START, NONZERO_START, counts[i]))
+    return out
+
+
 def main():
     args = parse_args()
 
@@ -63,59 +93,13 @@ def main():
         sys.stderr.write("ERROR: --bins must be at least 2.\n")
         sys.exit(1)
 
-    bin_max = args.bin_max
-    zero_bin_start = 0.0
-    zero_bin_end = 0.0
-    nonzero_start = 0.0000001
+    values, total_read = read_values(args.input, args.bin_max)
 
-    values, total_read = read_values(args.input, bin_max)
-    n_used = len(values)
-
-    # Prepare bins
-    n_nonzero_bins = args.bins - 1
-    if bin_max <= nonzero_start:
-        width = 0.0
-    else:
-        width = (bin_max - nonzero_start) / n_nonzero_bins
-
-    bin_counts = [0] * args.bins
-
-    for v in values:
-        if v == 0.0:
-            bin_counts[0] += 1
-        else:
-            if bin_max <= nonzero_start or width <= 0:
-                idx = args.bins - 1
-            else:
-                if v < nonzero_start:
-                    idx = 1
-                else:
-                    pos = (v - nonzero_start) / width
-                    idx = int(pos) + 1
-                    if idx >= args.bins:
-                        idx = args.bins - 1
-            bin_counts[idx] += 1
-
-    # Output
     print(f"# total_values_read\t{total_read}")
-    print(f"# total_values_used_(<=bin_max)\t{n_used}")
+    print(f"# total_values_used_(<=bin_max)\t{len(values)}")
     print("# bin_index\tbin_start\tbin_end\tcount")
-
-    # Bin 0
-    print(f"0\t{zero_bin_start:.7f}\t{zero_bin_end:.7f}\t{bin_counts[0]}")
-
-    # Other bins
-    for i in range(1, args.bins):
-        if width > 0:
-            start = nonzero_start + (i - 1) * width
-            end = nonzero_start + i * width
-        else:
-            start = nonzero_start
-            end = nonzero_start
-
-        print(
-            f"{i}\t{start:.7f}\t{end:.7f}\t{bin_counts[i]}"
-        )
+    for i, (start, end, count) in enumerate(bin_counts(values, args.bins, args.bin_max)):
+        print(f"{i}\t{start:.7f}\t{end:.7f}\t{count}")
 
 
 if __name__ == "__main__":

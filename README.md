@@ -34,7 +34,7 @@ Pick your goal. Each guide starts with what you get, what you need and how long 
 |---|---|---|---|
 | **Estimate past TE activity in my clade**, as in the paper: rebuild the common ancestor of my species, evolve it to a living species, and find the TE insertion and deletion rates that fit | [**Ancestor → present**](docs/track1-past-to-present.md) | genome assemblies of several related species, and a dated tree | tutorial: 2.5 h on 16 cores; your own clade: days on a server |
 | **Benchmark my TE annotation tool** on a genome where every TE position is known | [**Benchmark an annotator**](docs/benchmarking.md) | your tool | 1 min to simulate, plus your tool's own run time |
-| **Project a present-day genome into the future**, and ask which TE rates keep it stable | [**Present → future**](docs/track2-present-to-future.md) | one genome, rebuilt with [TEgenomeSimulator](https://github.com/Plant-Food-Research-Open/TEgenomeSimulator) | a grid search: hours to days on a server |
+| **Project a present-day genome into the future**, and ask which TE rates keep it stable | [**Present → future**](docs/track2-present-to-future.md) | one genome, rebuilt as a digital replica by PrinTE or [TEgenomeSimulator](https://github.com/Plant-Food-Research-Open/TEgenomeSimulator) | a grid search: hours to days on a server |
 | **Run my own simulation**: fixed or variable rates, my own genome or TE library | [**Run your own simulation**](docs/simulator.md) | nothing; defaults ship with PrinTE | seconds to minutes |
 
 > **Good to know.** PrinTE simulates every TE class, but its fitting and scoring follow LTR

@@ -41,6 +41,10 @@ from 1.0.3 for the same seed; see [Results change for existing seeds](#results-c
   weights from LTR_peel tables as element-count shares, or bp shares with `--weights bp`).
   `docs/run-folder.md` describes every file a run writes, `--continue`, and starting from your
   own genome.
+- Digital replicas built by PrinTE, beside TEgenomeSimulator's: `printe-track1 burnin-args
+  --genome <FASTA> --ltr-table <LTR_peel table>` prints a living genome's size and intact
+  LTR-RT % and writes its LTR-RT age bins (`-mb`), binned as for an ancestor, so a burn-in
+  copies the genome. The Present → future guide offers both routes.
 - The Nextflow sweep's `--pdist_col` (default `auto`), the age column SCORE reads; a citation
   of the published paper in the README and `CITATION.cff`.
 

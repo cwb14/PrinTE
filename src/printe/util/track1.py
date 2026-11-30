@@ -7,13 +7,18 @@ Subcommands:
     check        tree tips match the <tip>.fa files in a directory
     node         ancestral node id of the smallest clade holding given tips
     branch       branch length (Myr) from the ancestor of two tips to a target tip
-    burnin-args  genome size, LTR fraction and -mb bin file for one node
+    burnin-args  genome size, LTR fraction and -mb bin file for one node, or for a living
+                 genome (the settings of its digital replica)
     ratios       TE class/superfamily weights (element-count or bp share) from LTR_peel tables
 """
 import argparse
+import gzip
+import math
 import os
 import sys
 from collections import defaultdict
+
+from ..grid.summary_stats import bin_counts
 
 
 class Track1Error(Exception):
@@ -248,7 +253,127 @@ def _node_row(path, node):
     raise Track1Error(f"node {node} not found in {path}")
 
 
+NODE_ARGS = ("sizes", "ltr_sizes", "bins", "node")
+LIVING_ARGS = ("genome", "ltr_table")
+
+
+def _flags(names):
+    return ", ".join("--" + n.replace("_", "-") for n in names)
+
+
+def _genome_bp(path):
+    """Bases in a FASTA: the lengths in its .fai when there is one, else counted while
+    streaming the file (gzipped too), which is never held in memory."""
+    fai = path + ".fai"
+    if os.path.isfile(fai):
+        total = 0
+        with open(fai) as f:
+            for n, line in enumerate(f, 1):
+                cols = line.rstrip("\n").split("\t")
+                if len(cols) < 2:
+                    raise Track1Error(f"{fai}: line {n}: expected at least 2 columns")
+                total += _num(fai, n, "length", cols[1], int)
+        return total
+    try:
+        f = gzip.open(path, "rt") if path.endswith(".gz") else open(path)
+    except OSError as e:
+        raise Track1Error(f"cannot read {path}: {e.strerror}") from None
+    total = 0
+    with f:
+        for line in f:
+            if not line.startswith(">"):
+                total += len(line.strip())
+    return total
+
+
+def _living_ltr_table(path, pdist_col):
+    """(rows, summed seq_len, p-distances, rows without a usable p-distance) of an LTR_peel
+    table."""
+    try:
+        f = open(path)
+    except OSError as e:
+        raise Track1Error(f"cannot read {path}: {e.strerror}") from None
+    with f:
+        first = _ltr_header(path, f)
+        if pdist_col not in first:
+            raise Track1Error(f"{path}: no '{pdist_col}' column (the LTR-LTR p-distance); "
+                              "name its column with --pdist-col")
+        i_len, i_p = first.index("seq_len"), first.index(pdist_col)
+        rows, bp, ages, undated = 0, 0, [], 0
+        for n, line in enumerate(f, 2):
+            if not line.strip() or line.startswith("#"):
+                continue
+            p = line.rstrip("\n").split("\t")
+            try:
+                bp += int(p[i_len])
+            except (ValueError, IndexError):
+                raise Track1Error(f"{path}: line {n}: bad seq_len") from None
+            rows += 1
+            try:
+                age = float(p[i_p])
+            except (ValueError, IndexError):
+                age = math.nan
+            if math.isfinite(age) and age >= 0:
+                ages.append(age)
+            else:
+                undated += 1
+    return rows, bp, ages, undated
+
+
+def _burnin_args_living(args):
+    if args.n_bins < 2:
+        raise Track1Error("--n-bins must be at least 2")
+    if not args.bin_max > 0:
+        raise Track1Error("--bin-max must be above 0")
+    genome_bp = _genome_bp(args.genome)
+    if genome_bp <= 0:
+        raise Track1Error(f"{args.genome}: no bases")
+    rows, ltr_bp, ages, undated = _living_ltr_table(args.ltr_table, args.pdist_col)
+    if ltr_bp > genome_bp:
+        raise Track1Error(f"{args.ltr_table} holds {ltr_bp} bp of LTR-RTs, more than the "
+                          f"{genome_bp} bp of {args.genome}; are they the same genome?")
+    bins = bin_counts(ages, args.n_bins, args.bin_max)
+    dated = sum(c for _, _, c in bins)
+    if dated == 0:
+        raise Track1Error(f"{args.ltr_table}: no LTR-RT with a {args.pdist_col} of at most "
+                          f"--bin-max {args.bin_max}, so there are no ages to bin")
+    if undated:
+        log(f"note: {undated} LTR-RT(s) without a numeric {args.pdist_col} count toward ITP "
+            "but not the age bins")
+    over = len(ages) - dated
+    if over:
+        log(f"note: {over} LTR-RT(s) with a {args.pdist_col} above --bin-max {args.bin_max} "
+            "are left out of the age bins")
+    try:
+        out = open(args.out_bins, "w")
+    except OSError as e:
+        raise Track1Error(f"cannot write {args.out_bins}: {e.strerror}") from None
+    with out:
+        for s, e, c in bins:
+            out.write(f"{s:.7g}\t{e:.7g}\t{c / dated!r}\n")
+    if args.verbose:
+        log(f"{args.genome}: {genome_bp} bp; {rows} LTR-RTs, {ltr_bp} bp; {dated} dated in "
+            f"{args.n_bins} bins; wrote {args.out_bins}")
+    print(f"SIZE={genome_bp / 1e6:.2f}Mb")
+    print(f"ITP={100 * ltr_bp / genome_bp:.3f}")
+    return 0
+
+
 def cmd_burnin_args(args):
+    node_given = [a for a in NODE_ARGS if getattr(args, a) is not None]
+    living_given = [a for a in LIVING_ARGS if getattr(args, a) is not None]
+    if living_given:
+        if node_given:
+            raise Track1Error(f"give an ancestral node ({_flags(NODE_ARGS)}) or a living "
+                              f"genome ({_flags(LIVING_ARGS)}), not both")
+        missing = [a for a in LIVING_ARGS if a not in living_given]
+        if missing:
+            raise Track1Error(f"a living genome needs {_flags(missing)} as well")
+        return _burnin_args_living(args)
+    missing = [a for a in NODE_ARGS if a not in node_given]
+    if missing:
+        raise Track1Error(f"give an ancestral node ({_flags(NODE_ARGS)}) or a living genome "
+                          f"({_flags(LIVING_ARGS)}); missing {_flags(missing)}")
     node = str(args.node)
     gs = _node_row(args.sizes, node)
     ltr = _node_row(args.ltr_sizes, node)
@@ -282,18 +407,24 @@ def cmd_burnin_args(args):
 
 # ---------------------------------------------------------------- ratios
 
+def _ltr_header(path, f):
+    """The columns of an LTR_peel table's '#seq_id ... seq_len' header line."""
+    first = f.readline().rstrip("\n").split("\t")
+    if not (first and first[0].startswith("#") and
+            first[0].lstrip("#").strip() == "seq_id" and "seq_len" in first):
+        raise Track1Error(
+            f"{path}: no '#seq_id ... seq_len' header line. Expected an "
+            "LTR_peel *_depth0_clean_ltr.tsv table; refusing to guess columns.")
+    return first
+
+
 def _read_ltr_table(path, shares, weights="count"):
     try:
         f = open(path)
     except OSError as e:
         raise Track1Error(f"cannot read {path}: {e.strerror}") from None
     with f:
-        first = f.readline().rstrip("\n").split("\t")
-        if not (first and first[0].startswith("#") and
-                first[0].lstrip("#").strip() == "seq_id" and "seq_len" in first):
-            raise Track1Error(
-                f"{path}: no '#seq_id ... seq_len' header line. Expected an "
-                "LTR_peel *_depth0_clean_ltr.tsv table; refusing to guess columns.")
+        first = _ltr_header(path, f)
         i_len = first.index("seq_len")
         for n, line in enumerate(f, 2):
             if not line.strip() or line.startswith("#"):
@@ -379,13 +510,29 @@ def build_parser():
                    help="tips whose most recent common ancestor is the start")
     p.add_argument("--target", required=True, help="tip to measure down to")
 
-    p = add("burnin-args", "Write the -mb bin file for a node and print SIZE, ITP and SIZE_CI_BP as shell lines.", cmd_burnin_args)
-    p.add_argument("--sizes", required=True, help="*.ancestral_genome_sizes.tsv for whole-genome size")
-    p.add_argument("--ltr-sizes", required=True, help="*.ancestral_genome_sizes.tsv for LTR-RT size")
-    p.add_argument("--bins", required=True, help="ancestral_summary_bins.tsv (bin_count rows are used)")
-    p.add_argument("--node", required=True, help="ancestral node id")
+    p = add("burnin-args", "Write the -mb age-bin file and print SIZE and ITP as shell lines, for "
+            "an ancestral node (also SIZE_CI_BP) or for a living genome, whose burn-in is then "
+            "its digital replica.", cmd_burnin_args)
+    g = p.add_argument_group("an ancestral node (Ancestor -> present)")
+    g.add_argument("--sizes", help="*.ancestral_genome_sizes.tsv for whole-genome size")
+    g.add_argument("--ltr-sizes", help="*.ancestral_genome_sizes.tsv for LTR-RT size")
+    g.add_argument("--bins", help="ancestral_summary_bins.tsv (bin_count rows are used)")
+    g.add_argument("--node", help="ancestral node id")
+    g = p.add_argument_group("a living genome (a digital replica, Present -> future)")
+    g.add_argument("--genome", help="the genome's FASTA, for its size (its .fai when there is "
+                                    "one; gzipped is read too)")
+    g.add_argument("--ltr-table", help="the genome's LTR_peel *_depth0_clean_ltr.tsv (header "
+                                       "required): ITP from seq_len, the age bins from the "
+                                       "p-distances")
+    g.add_argument("--pdist-col", default="p_dist",
+                   help="column of the LTR-LTR p-distance (default: p_dist)")
+    g.add_argument("--n-bins", type=int, default=50,
+                   help="age bins, the first for p-distance 0 (default: 50, as for an ancestor)")
+    g.add_argument("--bin-max", type=float, default=0.15,
+                   help="largest p-distance binned; older LTR-RTs are left out of the bins "
+                        "(default: 0.15, as for an ancestor)")
     p.add_argument("--out-bins", required=True,
-                   help="output file: bin_start, bin_end, frequency (counts rounded, then normalized)")
+                   help="output -mb file: bin_start, bin_end, frequency")
 
     p = add("ratios", "Write a TE ratios file from LTR superfamily shares (element counts by default), plus a fragmented-only filler row. Pair it with a library holding every superfamily it names.", cmd_ratios)
     p.add_argument("--ltr-tables", required=True, nargs="+",

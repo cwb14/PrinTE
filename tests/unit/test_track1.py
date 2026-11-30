@@ -215,3 +215,83 @@ def test_burnin_nonnumeric_bin_count_fails_cleanly(tmp_path, capsys):
     err = capsys.readouterr().err
     assert rc == 1 and "bins.tsv" in err and "line 2" in err
     assert "Traceback" not in err
+
+
+# ---- burnin-args for a living genome (a digital replica) -----------------------------
+
+LIVING_HDR = "#seq_id\tseq_len\tstatus\tp_dist\n"
+
+
+def _living(tmp_path, rows, genome="ACGT" * 2500):
+    """A 10 kb, two-sequence genome and an LTR_peel table of rows (seq_len, p_dist)."""
+    fa = tmp_path / "g.fa"
+    fa.write_text(f">c1\n{genome[:6000]}\n>c2\n{genome[6000:]}\n")
+    table = tmp_path / "g_depth0_clean_ltr.tsv"
+    table.write_text(LIVING_HDR + "".join(
+        f"c1:{i * 1000 + 1}-{i * 1000 + n}#LTR/Copia/Ale\t{n}\tpass\t{p}\n"
+        for i, (n, p) in enumerate(rows)))
+    return fa, table
+
+
+def test_burnin_args_for_a_living_genome(tmp_path, capsys):
+    # 4 dated LTR-RTs (one of age 0), one without a p-distance, one too old to bin
+    fa, table = _living(tmp_path, [(500, 0), (500, 0.01), (400, 0.01), (300, 0.12),
+                                   (200, "NA"), (100, 0.3)])
+    out = tmp_path / "replica.bins"
+    rc = main(["burnin-args", "--genome", str(fa), "--ltr-table", str(table),
+               "--out-bins", str(out)])
+    cap = capsys.readouterr()
+    assert rc == 0, cap.err
+    assert cap.out == "SIZE=0.01Mb\nITP=20.000\n"   # 2,000 of 10,000 bp, every row counted
+    assert "1 LTR-RT(s) without a numeric p_dist" in cap.err
+    assert "1 LTR-RT(s) with a p_dist above --bin-max 0.15" in cap.err
+    rows = [ln.split("\t") for ln in out.read_text().splitlines()]
+    assert len(rows) == 50 and rows[0][:2] == ["0", "0"] and rows[1][0] == "1e-07"
+    freqs = [float(r[2]) for r in rows]
+    assert abs(sum(freqs) - 1) < 1e-12
+    assert freqs[0] == 0.25 and freqs[4] == 0.5 and freqs[40] == 0.25
+    # PrinTE reads it as a -mb file
+    from printe.shared_ltr_inserter import parse_mutation_bins
+    assert parse_mutation_bins(str(out))[-1]["cum"] == 1.0
+
+
+def test_burnin_args_for_a_living_genome_reads_its_index_or_a_gzipped_fasta(tmp_path, capsys):
+    import gzip
+    fa, table = _living(tmp_path, [(1000, 0.02)])
+    (tmp_path / "g.fa.fai").write_text("c1\t15000\t4\t6000\t6001\nc2\t5000\t6010\t4000\t4001\n")
+    assert main(["burnin-args", "--genome", str(fa), "--ltr-table", str(table),
+                 "--out-bins", str(tmp_path / "b")]) == 0
+    assert "ITP=5.000" in capsys.readouterr().out   # the index says 20,000 bp
+    gz = tmp_path / "h.fa.gz"
+    with gzip.open(gz, "wt") as f:
+        f.write(">c1\n" + "A" * 4000 + "\n")
+    assert main(["burnin-args", "--genome", str(gz), "--ltr-table", str(table),
+                 "--out-bins", str(tmp_path / "b")]) == 0
+    assert "ITP=25.000" in capsys.readouterr().out
+
+
+def test_burnin_args_takes_one_mode_whole(tmp_path, capsys):
+    fa, table = _living(tmp_path, [(1000, 0.02)])
+    for args, said in [
+        (["--genome", str(fa), "--ltr-table", str(table), "--node", "6"], "not both"),
+        (["--genome", str(fa)], "a living genome needs --ltr-table as well"),
+        (["--node", "6"], "missing --sizes, --ltr-sizes, --bins"),
+    ]:
+        assert main(["burnin-args", *args, "--out-bins", str(tmp_path / "b")]) == 1
+        err = capsys.readouterr().err
+        assert said in err and "Traceback" not in err, err
+
+
+def test_burnin_args_refuses_a_table_that_does_not_fit_the_genome(tmp_path, capsys):
+    fa, table = _living(tmp_path, [(12000, 0.02)])
+    assert main(["burnin-args", "--genome", str(fa), "--ltr-table", str(table),
+                 "--out-bins", str(tmp_path / "b")]) == 1
+    assert "are they the same genome?" in capsys.readouterr().err
+    table.write_text("#seq_id\tseq_len\tstatus\nc1:1-100#LTR/Copia\t100\tpass\n")
+    assert main(["burnin-args", "--genome", str(fa), "--ltr-table", str(table),
+                 "--out-bins", str(tmp_path / "b")]) == 1
+    assert "no 'p_dist' column" in capsys.readouterr().err
+    fa, table = _living(tmp_path, [(100, "NA"), (100, 0.4)])
+    assert main(["burnin-args", "--genome", str(fa), "--ltr-table", str(table),
+                 "--out-bins", str(tmp_path / "b")]) == 1
+    assert "no ages to bin" in capsys.readouterr().err
