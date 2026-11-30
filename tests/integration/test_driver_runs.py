@@ -16,7 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from printe.grid.grid_utils import build_printe_cmd, run_status
+from printe.grid.grid_utils import build_printe_cmd, final_generation, run_status
 from tests.conftest import (
     KMER2LTR_STUB,
     LOCATION_VARS,
@@ -314,8 +314,19 @@ def test_an_interrupted_library_is_never_taken_for_a_finished_one(tmp_path, buil
                script=checkout / "PrinTE.sh")
     assert p.returncode != 0 and "Error running extract_intact_TEs.py for generation 100" in p.out
     assert not (run / "gen100_final.lib").exists()
-    p = printe(run, *GENOME, *FIXED, *RUN, "-ge", "200", "--continue")
-    assert p.returncode != 0 and "generation 100 is incomplete (no gen100_final.lib)" in p.out, p.out
+    # The run state still names generation 0 as the last completed one, so --continue redoes
+    # step 100 over what it left, exactly as an uninterrupted run.
+    assert re.search(r"^last_gen\t0$", text(run / "printe_state.tsv"), re.M)
+    p = printe(run, *GENOME, *FIXED, *RUN, "-ge", "200", "--continue",
+               env=env_with(PRINTE_MUTATOR=built_mutator))
+    assert p.returncode == 0, p.out
+    resumed = text(run / "pipeline.log").split("=== Resumed at ")[-1]
+    assert re.search(r"^Not this run's completed generations .*: gen100_final\.fasta\.", resumed, re.M)
+    straight = fresh(tmp_path / "straight")
+    printe(straight, *GENOME, *FIXED, *RUN, "-ge", "200", env=env_with(PRINTE_MUTATOR=built_mutator))
+    for name in ("gen100_final.fasta", "gen100_final.bed", "gen200_final.fasta",
+                 "gen200_final.bed", "gen200_final.lib"):
+        assert md5(run / name) == md5(straight / name), name
 
 
 PROJECT_TERMINAL_FAILS = "raise RuntimeError('project_terminal stand-in: failing on purpose')\n"
@@ -581,6 +592,35 @@ def test_postprocessing_after_continue_keeps_generation_0(rundir, tmp_path_facto
         assert (rundir / name).is_file(), name
     assert "has no intact LTR-RTs" not in log
     assert "Post-processing completed at" in log
+
+
+def test_continue_and_postprocessing_use_only_this_runs_generations(
+        rundir, tmp_path_factory, built_mutator):
+    # Another run (seed 8) reached generation 300 in this folder. A fresh run (seed 7) then
+    # stops at 100 and is extended to 200: it resumes after its own generation 100, not the
+    # other run's 300, and post-processes and purges only its own generations.
+    genome = ltr_genome(rundir)
+    env = env_with(PRINTE_CACHE=kmer2ltr_cache(tmp_path_factory, KMER2LTR_STUB), PRINTE_MUTATOR=built_mutator)
+    other = tuple("8" if a == "7" else a for a in RUN)
+    run_printe(rundir, *genome, *FIXED, *other, "-ge", "300", env=env)
+    run_printe(rundir, *genome, *FIXED, *RUN, "-ge", "100", env=env)
+    run_printe(rundir, *genome, *FIXED, *RUN, "-ge", "200", "--continue", "--postproc", env=env)
+    clean = fresh(tmp_path_factory.mktemp("clean") / "run")
+    run_printe(clean, *ltr_genome(clean), *FIXED, *RUN, "-ge", "200", env=env)
+    for name in ("gen100_final.fasta", "gen100_final.bed", "gen200_final.fasta", "gen200_final.bed"):
+        assert md5(rundir / name) == md5(clean / name), name
+    log = text(rundir / "pipeline.log")
+    resumed = log.split("=== Resumed at ")[-1]
+    assert re.search(r"^Not this run's completed generations .*: gen200_final\.fasta gen300_final\.fasta\.",
+                     resumed, re.M)
+    post = resumed.split("=== Global Post-Processing ===")[-1]
+    for tool in ("plot_TE_frac", "plot_solo_intact", "stats_report", "genome_plot"):
+        line = next(ln for ln in post.splitlines() if ln.startswith(f"Running: python -m printe.util.{tool}"))
+        assert "gen200_final." in line and "gen300_final" not in line, line
+    assert (rundir / "gen200_final_LTR.tsv").is_file()
+    assert not (rundir / "gen300_final_LTR.tsv").exists()
+    # printe-grid purge and harvest take the run's last generation from its state
+    assert final_generation(rundir) == 200
 
 
 def snapshot(d):

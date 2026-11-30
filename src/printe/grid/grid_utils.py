@@ -54,8 +54,20 @@ def last_segment(lines: list[str]) -> list[str]:
 
 
 def final_generation(run_dir) -> int | None:
-    """The largest N with gen<N>_final.fasta in run_dir (a completed run's final generation),
-    or None when there is none."""
+    """A run's last completed generation: last_gen of its printe_state.tsv, when that names a
+    generation whose gen<N>_final.fasta is there; else the largest N with gen<N>_final.fasta
+    in run_dir (a folder of an earlier PrinTE, whose state, if any, has no last_gen); None
+    when there is none. gen*_final files past last_gen are a cut-off step's or another run's."""
+    state = Path(run_dir) / "printe_state.tsv"
+    try:
+        lines = state.read_text().splitlines()
+    except OSError:
+        lines = []
+    for line in lines:
+        key, _, value = line.partition("\t")
+        if key == "last_gen" and value.strip().isdigit():
+            last = int(value)
+            return last if last > 0 and (Path(run_dir) / f"gen{last}_final.fasta").is_file() else None
     gens = [int(m.group(1)) for p in Path(run_dir).iterdir()
             if (m := _FINAL_FASTA_RE.fullmatch(p.name))]
     return max(gens, default=None)

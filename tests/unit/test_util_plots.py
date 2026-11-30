@@ -253,3 +253,24 @@ def test_solo_intact_count_numbers_a_start_file_with_any_name(tmp_path):
     assert extract_generation("/x/burnin.bed") == 0
     assert extract_generation("gen100_final.bed") == 100
     assert extract_generation("/x/gen20_final.bed") == 20
+
+
+def test_genome_plot_draws_only_the_fastas_it_is_given(tmp_path, monkeypatch):
+    # PrinTE passes its run's own generations; another run's gen300 here stays out.
+    from unittest import mock
+
+    import matplotlib.pyplot as plt
+
+    from printe.util import genome_plot
+    for gen, n_bp in ((100, 1000), (200, 1200), (300, 9000)):
+        write_fasta(tmp_path / f"gen{gen}_final.fasta", n_bp)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["genome_plot", "--fasta", "gen100_final.fasta",
+                                      "gen200_final.fasta", "--output", "given.pdf"])
+    with mock.patch.object(plt, "plot", wraps=plt.plot) as drawn:
+        genome_plot.main()
+    assert (tmp_path / "given.pdf").is_file()
+    xs, ys = (list(v) for v in drawn.call_args_list[0].args[:2])
+    assert xs == [1.0, 2.0] and ys == [1.0, 1.2]   # hundreds of generations, kb
+    p = run_mod("genome_plot", "--fasta", "missing.fasta", cwd=tmp_path)
+    assert p.returncode != 0 and "missing.fasta" in p.stdout

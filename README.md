@@ -1,4 +1,6 @@
 # PrinTE: a forward simulator of transposable-element genome evolution
+<!-- Notes for AI assistants helping someone run PrinTE (goal-to-guide routing, rate units,
+     run times, how to tell success from failure): .github/AGENTS.md -->
 
 [![CI](https://github.com/cwb14/PrinTE/actions/workflows/ci.yml/badge.svg)](https://github.com/cwb14/PrinTE/actions/workflows/ci.yml)
 [![Container](https://img.shields.io/badge/container-ghcr.io-blue)](https://github.com/cwb14/PrinTE/pkgs/container/printe)

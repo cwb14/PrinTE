@@ -106,7 +106,10 @@ def test_a_run_resumed_from_a_burnin_equals_the_run_done_in_one_go(tmp_path):
             "--birth_rate (N0) and writing printe_state.tsv.") in log
     assert "Cut-and-paste debt left by an earlier PrinTE: cutpaste_debt.tsv, repaid in this step." in log
     assert " --debt_in cutpaste_debt.tsv " in commands(log_steps(log)[200][1])[1]
-    assert md5(earlier / "printe_state.tsv") == md5(straight / "printe_state.tsv")
+    def without_last_gen(d):
+        return [ln for ln in text(d / "printe_state.tsv").splitlines() if not ln.startswith("last_gen\t")]
+    assert without_last_gen(earlier) == without_last_gen(straight)
+    assert state(earlier)["last_gen"] == "200"
     for name in ("gen200_final.fasta", "gen200_final.bed", "gen200_cutpaste_debt.tsv"):
         assert md5(earlier / name) == md5(straight / name), name
 
@@ -243,6 +246,116 @@ def test_an_incomplete_generation_is_redone_exactly(stopped_run):
     assert p.returncode != 0 and "generation 100 is incomplete (no gen100_final.lib)" in p.out
     assert "need not match" not in p.out
     assert "redoes it exactly as an uninterrupted run" in p.out, p.out
+
+
+# --- the last completed generation and the settings the run state keeps -------------------
+
+AT_100 = STATE + "last_gen\t100\n"
+
+
+def resumed_log(d):
+    return text(d / "pipeline.log").split("=== Resumed at ")[-1]
+
+
+def test_the_run_state_names_the_runs_last_generation(stopped_run):
+    # gen200 and gen300 are another run's, left in the folder: the run resumes after its own
+    # generation 100 (it said "already at generation 300" and stopped).
+    (stopped_run / "printe_state.tsv").write_text(AT_100)
+    for gen in (200, 300):
+        for ext in ("fasta", "bed", "lib"):
+            (stopped_run / f"gen{gen}_final.{ext}").write_text("another run's\n")
+    (stopped_run / "gen300_final.fasta.fai").write_text("another run's\n")
+    p = printe(stopped_run, *ARGS, "-st", "100", "-s", "7")
+    assert "already at generation" not in p.out, p.out
+    log = resumed_log(stopped_run)
+    assert ("Not this run's completed generations (past generation 100 or off its step: a step "
+            "that was cut off, or another run's): gen200_final.fasta gen300_final.fasta.") in log
+    assert not (stopped_run / "gen300_final.fasta.fai").exists()
+
+
+def test_a_run_state_naming_missing_files_says_to_start_again(stopped_run):
+    (stopped_run / "printe_state.tsv").write_text(AT_100)
+    (stopped_run / "gen100_final.lib").unlink()
+    p = printe(stopped_run, *ARGS, "-st", "100", "-s", "7")
+    assert p.returncode != 0 and p.out.count("\n") == 1, p.out
+    assert ("generation 100 is this run's last completed one (printe_state.tsv), but "
+            "gen100_final.lib is gone (purged or deleted); start the run again without "
+            "--continue.") in p.out
+    assert text(stopped_run / "pipeline.log") == LOG
+
+
+def test_a_burnin_that_never_finished_is_not_resumed(stopped_run):
+    (stopped_run / "printe_state.tsv").write_text(STATE.replace("birth_N0\t12\n", "") + "last_gen\t0\n")
+    p = printe(stopped_run, *ARGS, "-st", "100", "-s", "7")
+    assert p.returncode != 0 and "this run's burn-in did not finish" in p.out, p.out
+    assert text(stopped_run / "pipeline.log") == LOG
+
+
+def test_kept_settings_fill_in_the_options_not_given(stopped_run):
+    (stopped_run / "printe_state.tsv").write_text(
+        AT_100 + "option\t--TE_lib\t\noption\t--clean_lib\ttiny_TE.lib\n"
+        "option\t--TE_ratio\ttiny_ratios.tsv\noption\t--mutation_rate\t1e-5\n"
+        "option\t--insert_rate\t1e-8\noption\t--fix\t5e-6,1e-6\n")
+    # neither -cl, -r nor -F given; -m given anew
+    printe(stopped_run, "-ge", "200", "-st", "100", "-s", "7", "-m", "2e-5", "--continue")
+    log = resumed_log(stopped_run)
+    assert ("Settings kept from printe_state.tsv: --clean_lib tiny_TE.lib --TE_ratio "
+            "tiny_ratios.tsv --insert_rate 1e-8 --fix 5e-6,1e-6\n") in log, log
+    assert "Settings changed from the run's: --mutation_rate 2e-5 (was 1e-5);\n" in log, log
+    assert re.search(r"^Input --clean_lib: .*/tiny_TE\.lib$", log, re.M), log
+
+
+def test_a_variable_rate_given_on_continue_leaves_the_fixed_rates(stopped_run):
+    (stopped_run / "printe_state.tsv").write_text(
+        AT_100 + "option\t--insert_rate\t1e-8\noption\t--fix\t5e-6,1e-6\n")
+    printe(stopped_run, *ARGS, "-st", "100", "-s", "7", "-ir", "1e-2")
+    log = resumed_log(stopped_run)
+    assert ("Settings changed from the run's: --insert_rate 1e-2 (was 1e-8); --fix unset (was "
+            "5e-6,1e-6): variable rates;\n") in log, log
+
+
+def test_a_kept_setting_this_printe_does_not_know_refuses_the_state(stopped_run):
+    (stopped_run / "printe_state.tsv").write_text(AT_100 + "option\t--future_option\t1\n")
+    p = printe(stopped_run, *ARGS, "-st", "100", "-s", "7")
+    assert p.returncode != 0 and p.out.count("\n") == 1, p.out
+    assert "keeps settings this PrinTE does not know (--future_option)" in p.out, p.out
+    assert text(stopped_run / "pipeline.log") == LOG
+
+
+def test_a_bad_kept_value_names_where_it_came_from(stopped_run):
+    (stopped_run / "printe_state.tsv").write_text(AT_100 + "option\t--mutation_rate\tabc\n")
+    p = printe(stopped_run, *ARGS, "-st", "100", "-s", "7")
+    assert p.returncode != 0 and p.out.count("\n") == 1, p.out
+    assert ("--mutation_rate (-m) must be a number above 0, such as 1.3e-8 (got 'abc') (kept from "
+            "printe_state.tsv; pass --mutation_rate (-m) to change it).") in p.out, p.out
+    assert text(stopped_run / "pipeline.log") == LOG
+
+
+@pytest.mark.slow
+def test_a_run_resumed_without_its_options_equals_the_run_done_in_one_go(tmp_path):
+    # The resume gives only what a resume needs: no library, ratios, rates, mutation or
+    # deletion settings. They once fell back to PrinTE's defaults.
+    straight = folder(tmp_path / "straight")
+    run_printe(straight, *GENOME, *EVOLVE, "-ge", "300")
+    resumed = folder(tmp_path / "resumed")
+    run_printe(resumed, *GENOME, *EVOLVE, "-ge", "100")
+    run_printe(resumed, "-st", "100", "-s", "7", "-t", "2", "-ge", "300", "--no_postproc", "--continue")
+    assert_same_outputs(straight, resumed)
+    log = resumed_log(resumed)
+    assert "Settings kept from printe_state.tsv: --clean_lib tiny_TE.lib --TE_ratio cp_ratios.tsv " in log
+    assert "=== TE Library Processing ===" not in log
+
+
+@pytest.mark.slow
+def test_settings_changed_on_a_continue_are_kept_by_the_next(tmp_path):
+    d = folder(tmp_path / "run")
+    run_printe(d, *GENOME, *EVOLVE, "-ge", "100")
+    resume = ("-st", "100", "-s", "7", "-t", "2", "--no_postproc", "--continue")
+    run_printe(d, *resume, "-ge", "200", "-ir", "1e-2")
+    run_printe(d, *resume, "-ge", "300")
+    steps = log_steps(resumed_log(d))
+    assert " --rate 1e-2 " in commands(steps[300][1])[1]
+    assert re.search(r"^option\t--insert_rate\t1e-2$", text(d / "printe_state.tsv"), re.M)
 
 
 # --- a purged run folder ------------------------------------------------------------------

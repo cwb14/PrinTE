@@ -58,6 +58,9 @@ def main():
                         help="Output PDF (default: %(default)s)")
     parser.add_argument("--no-legend", action="store_true",
                         help="Hide the legend.")
+    parser.add_argument("--fasta", nargs="+", default=None, metavar="FASTA",
+                        help="The gen<N>_final.fasta files to plot (default: every one in the "
+                             "current directory).")
     add_title_args(parser)
     args = parser.parse_args()
 
@@ -66,8 +69,15 @@ def main():
         print(f"Error: reference file '{reference_fasta}' not found.")
         sys.exit(1)
 
-    # Find all files matching 'gen[int]_final.fasta'
-    fasta_files = [f for f in os.listdir() if re.match(r"gen\d+_final\.fasta$", f)]
+    # The files given, else every 'gen[int]_final.fasta' here
+    if args.fasta:
+        fasta_files = args.fasta
+        missing = [f for f in fasta_files if not os.path.isfile(f)]
+        if missing:
+            print(f"Error: no such file: {', '.join(missing)}")
+            sys.exit(1)
+    else:
+        fasta_files = [f for f in os.listdir() if re.match(r"gen\d+_final\.fasta$", f)]
 
     if not fasta_files:
         print("No files matching 'gen[int]_final.fasta' found in the current directory.")
@@ -76,7 +86,7 @@ def main():
     # Extract genome size for each file
     genome_data = []
     for fasta_file in fasta_files:
-        match = re.search(r"gen(\d+)_final\.fasta", fasta_file)
+        match = re.search(r"gen(\d+)_final\.fasta", os.path.basename(fasta_file))
         if match:
             genome_id = int(match.group(1))
             genome_size = calculate_genome_size(fasta_file)

@@ -318,6 +318,56 @@ strip_zeros() {
   echo "${v:-0}"
 }
 
+# Option $2 sets variable $1 to the word after it ($3). A missing or empty value, or an option
+# in its place (-t --continue), stops the run here, before anything is read or written. A
+# value may start with a dash when a number follows it (-1, -5M), which the value checks
+# then judge. Records the variable in $given, the options typed on this command line.
+take() {
+  if [[ $# -lt 3 || -z "$3" ]]; then
+    die "$2 needs a value."
+  fi
+  if [[ "$3" =~ ^--?[A-Za-z] ]]; then
+    if print_help | grep -qF -e " $3," -e " $3 "; then
+      die "$2 needs a value, not the option '$3'."
+    fi
+    die "$2 needs a value, not '$3', which reads as an option; give a file whose name starts with a dash as ./$3."
+  fi
+  printf -v "$1" '%s' "$3"
+  given+="$1 "
+}
+
+# Stops unless the value of variable $1, option $2, is of kind $3: count (a whole number,
+# 0 or more), positive (a whole number above 0), real (a number, 0 or more), positive_real
+# (a number above 0), number (any sign) or percent (a number from 0 to 100). Numbers may
+# use e or E (1.3e-8); whole numbers lose their leading zeros, so bash never reads them as
+# octal. A value kept from the run state says so.
+check_value() {
+  local var="$1" opt="$2" kind="$3" v="${!1}" what ok=1 from=""
+  local num='^([0-9]+\.?[0-9]*|\.[0-9]+)([eE][-+]?[0-9]+)?$'
+  local signed='^[-+]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][-+]?[0-9]+)?$'
+  case "$kind" in
+    count)         what="a whole number, 0 or more"
+                   [[ "$v" =~ ^[0-9]{1,18}$ ]] || ok=0 ;;
+    positive)      what="a whole number above 0"
+                   [[ "$v" =~ ^[0-9]{1,18}$ && ! "$v" =~ ^0+$ ]] || ok=0 ;;
+    real)          what="a number, 0 or more, such as 1e-8"
+                   [[ "$v" =~ $num ]] || ok=0 ;;
+    positive_real) what="a number above 0, such as 1.3e-8"
+                   [[ "$v" =~ $num ]] && awk -v x="$v" 'BEGIN { exit !(x + 0 > 0) }' || ok=0 ;;
+    number)        what="a number"
+                   [[ "$v" =~ $signed ]] || ok=0 ;;
+    percent)       what="a number from 0 to 100"
+                   [[ "$v" =~ $num ]] && awk -v x="$v" 'BEGIN { exit !(x + 0 <= 100) }' || ok=0 ;;
+  esac
+  if [[ "$ok" -eq 0 ]]; then
+    [[ " $inherited " == *" $var "* ]] && from=" (kept from ${STATE}; pass ${opt} to change it)"
+    die "${opt} must be ${what} (got '${v}')${from}."
+  fi
+  if [[ "$kind" == count || "$kind" == positive ]]; then
+    printf -v "$var" '%s' "$(strip_zeros "$v")"
+  fi
+}
+
 # Prints the positive whole number in $1 without leading zeros; fails for anything else.
 positive_int() {
   [[ "$1" =~ ^[0-9]{1,18}$ ]] || return 1
@@ -448,7 +498,7 @@ Most-used options:
   -m -TsTv -sr -k     DNA mutation rate / Ts:Tv / solo-LTR % / length-bias
   -f -b               start from an existing FASTA + BED (skip burn-in)
   --burnin_only       stop after the burn-in genome
-  --continue          resume from the last completed generation
+  --continue          resume or extend the run here; options left out keep the run's values
   -t                  threads
 
 Run 'printe -h' for the full option list.
@@ -514,7 +564,9 @@ Phase 1 is skipped when you supply --fasta/--bed or --continue.
 ----------------------------------- INPUT / RESUME ----------------------------------------------
   -f,   --fasta FILE           Start-genome FASTA (skip burn-in; requires --bed).
   -b,   --bed FILE             Start-annotation BED (skip burn-in; requires --fasta).
-  -x,   --continue             Resume from the last completed generation in the working directory.
+  -x,   --continue             Resume or extend the run in the working directory from its last
+                               completed generation. Give its -s and -st; the options you leave
+                               out keep the run's values (library, ratios, rates; printe_state.tsv).
 
 ----------------------------------- DNA MUTATION ------------------------------------------------
   -m,   --mutation_rate RATE   Substitution rate per bp per generation (default: 1.3e-8).
@@ -589,91 +641,65 @@ sel_coeff=0
 TsTv=1.0
 promoter_boundary=0
 mutation_bins=""
+given=" "  # the variables of the options typed on this command line (take)
 
 while [[ $# -gt 0 ]]; do
   key="$1"
   case $key in
     -c|--cds)
-      cds="$2"
-      shift; shift;;
+      take cds "$@"; shift 2;;
     -N|--cds_num)
-      cds_num="$2"
-      shift; shift;;
+      take cds_num "$@"; shift 2;;
     -P|--cds_percent)
-      cds_percent="$2"
-      shift; shift;;
+      take cds_percent "$@"; shift 2;;
     -cn|--chr_number)
-      chr_number="$2"
-      shift; shift;;
+      take chr_number "$@"; shift 2;;
     -sz|--size)
-      size="$2"
-      shift; shift;;
+      take size "$@"; shift 2;;
     -s|--seed)
-      seed="$2"
-      shift; shift;;
+      take seed "$@"; shift 2;;
     -i|--TE_lib)
-      TE_lib="$2"
-      shift; shift;;
+      take TE_lib "$@"; shift 2;;
     -cl|--clean_lib)
-      clean_lib_arg="$2"
-      shift; shift;;
+      take clean_lib_arg "$@"; shift 2;;
     -m|--mutation_rate)
-      mutation_rate="$2"
-      shift; shift;;
+      take mutation_rate "$@"; shift 2;;
     -r|--TE_ratio)
-      TE_ratio="$2"
-      shift; shift;;
+      take TE_ratio "$@"; shift 2;;
     -itn|--intact_TE_num)
-      intact_TE_num="$2"
-      shift; shift;;
+      take intact_TE_num "$@"; shift 2;;
     -itp|--intact_TE_percent)
-      intact_TE_percent="$2"
-      shift; shift;;
+      take intact_TE_percent "$@"; shift 2;;
     -ftn|--frag_TE_num)
-      frag_TE_num="$2"
-      shift; shift;;
+      take frag_TE_num "$@"; shift 2;;
     -ftp|--frag_TE_percent)
-      frag_TE_percent="$2"
-      shift; shift;;
+      take frag_TE_percent "$@"; shift 2;;
     -st|--step)
-      step="$2"
-      shift; shift;;
+      take step "$@"; shift 2;;
     -ge|--generation_end)
-      generation_end="$2"
-      shift; shift;;
+      take generation_end "$@"; shift 2;;
     -t|--threads)
-      threads="$2"
-      shift; shift;;
+      take threads "$@"; shift 2;;
     -ir|--insert_rate)
-      insert_rate="$2"
-      shift; shift;;
+      take insert_rate "$@"; shift 2;;
     -br|--birth_rate)
-      birth_rate="$2"
-      shift; shift;;
+      take birth_rate "$@"; shift 2;;
     -dr|--delete_rate)
-      delete_rate="$2"
-      shift; shift;;
+      take delete_rate "$@"; shift 2;;
     -sr|--solo_rate)
-      solo_rate="$2"
-      shift; shift;;
+      take solo_rate "$@"; shift 2;;
     -cpr|--cutpaste_reinsertion)
-      cutpaste_reinsertion="$2"
-      shift; shift;;
+      take cutpaste_reinsertion "$@"; shift 2;;
     -TsTv|--TsTv)
-      TsTv="$2"
-      shift; shift;;
+      take TsTv "$@"; shift 2;;
     -k|--k)
-      k="$2"
-      shift; shift;;
+      take k "$@"; shift 2;;
     -F|--fix)
-      fix="$2"
-      shift; shift;;
+      take fix "$@"; shift 2;;
     -b|--bed)
-      input_bed="$2"
-      shift; shift;;
+      take input_bed "$@"; shift 2;;
     -f|--fasta)
-      input_fasta="$2"
-      shift; shift;;
+      take input_fasta "$@"; shift 2;;
     -x|--continue)
       cont_flag=1
       shift;;
@@ -681,31 +707,24 @@ while [[ $# -gt 0 ]]; do
       keep_temps=1
       shift;;
     -cbi|--chromatin_bias_insert)
-      euch_bias_insert="$2"
-      shift; shift;;
+      take euch_bias_insert "$@"; shift 2;;
     -cb|--chromatin_buffer)
-      euch_buffer="$2"
-      shift; shift;;
+      take euch_buffer "$@"; shift 2;;
     -cbd|--chromatin_bias_delete)
-      euch_bias_excise="$2"
-      shift; shift;;
+      take euch_bias_excise "$@"; shift 2;;
     -sc|--sigma)
-      sigma="$2"
-      shift; shift;;
+      take sigma "$@"; shift 2;;
     -tk|--TE_mut_k)
-      TE_mut_k="$2"
-      shift; shift;;
+      take TE_mut_k "$@"; shift 2;;
     -tmx|--TE_mut_Mmax)
-      TE_mut_Mmax="$2"
-      shift; shift;;
+      take TE_mut_Mmax "$@"; shift 2;;
     -mb|--mutation_bins)
-      mutation_bins="$2"
-      shift; shift;;
+      take mutation_bins "$@"; shift 2;;
     -bo|--burnin_only)
       burnin_only=1
       shift;;
     -ex|--ex_LTR)
-      ex_ltr=1
+      ex_ltr=1; given+="ex_ltr "
       shift;;
     -pp|--postproc)
       no_postproc=0
@@ -714,26 +733,20 @@ while [[ $# -gt 0 ]]; do
       no_postproc=1
       shift;;
     -dg|--disable_genes)
-      disable_genes=1
+      disable_genes=1; given+="disable_genes "
       shift;;
     -mxgs|--max_size)
-      max_size="$2"
-      shift; shift;;
+      take max_size "$@"; shift 2;;
     -mngs|--min_size)
-      min_size="$2"
-      shift; shift;;
+      take min_size "$@"; shift 2;;
     -sf|--sel_coeff)
-      sel_coeff="$2"
-      shift; shift;;
+      take sel_coeff "$@"; shift 2;;
     -pgs|--pergen_select)
-      pergen_select="$2"
-      shift; shift;;
+      take pergen_select "$@"; shift 2;;
     -pb|--promoter-boundary)
-      promoter_boundary="$2"
-      shift; shift;;
+      take promoter_boundary "$@"; shift 2;;
     -md|--model)
-      model="$2"
-      shift; shift;;
+      take model "$@"; shift 2;;
     -h|--help|--h|-help)
       print_help
       exit 0;;
@@ -741,11 +754,111 @@ while [[ $# -gt 0 ]]; do
       echo "PrinTE $(printe_version)"
       exit 0;;
     *)
-      echo "Unknown option: $1" >&2
-      print_help
-      exit 1;;
+      die "Unknown option: $1 (printe -h lists every option)";;
   esac
 done
+
+# --- The run's state: what --continue keeps as the run started ---
+# A run that steps writes printe_state.tsv (write_state, below): the base seed, the step, N0
+# (the TEs of the starting genome, which --birth_rate scales), the starting genome's files,
+# its last completed generation, and the settings of KEPT_OPTIONS. --continue reads it
+# before anything else: the seed and step must be the run's, each kept setting not typed
+# again is the run's, and generations past the last completed one are not the run's.
+STATE="printe_state.tsv"
+STATE_FORMAT=1
+# The settings a step reads, as variable:option. Paths are kept as typed, relative to the
+# run folder like start_fasta; an empty --TE_lib or --TE_ratio is the bundled file.
+KEPT_OPTIONS="TE_lib:--TE_lib clean_lib_arg:--clean_lib TE_ratio:--TE_ratio ex_ltr:--ex_LTR
+  mutation_rate:--mutation_rate TsTv:--TsTv solo_rate:--solo_rate k:--k sigma:--sigma
+  insert_rate:--insert_rate delete_rate:--delete_rate birth_rate:--birth_rate fix:--fix
+  cutpaste_reinsertion:--cutpaste_reinsertion euch_bias_insert:--chromatin_bias_insert
+  euch_bias_excise:--chromatin_bias_delete euch_buffer:--chromatin_buffer
+  sel_coeff:--sel_coeff promoter_boundary:--promoter-boundary disable_genes:--disable_genes"
+state_seed="" state_step="" state_n0="" state_fasta="" state_bed="" state_bp=""
+state_last_gen="" state_version="" state_unknown=""
+for pair in $KEPT_OPTIONS; do
+  unset "state_has_${pair%%:*}" "state_opt_${pair%%:*}"
+done
+read_state() {
+  local key value name val pair var format=""
+  while IFS=$'\t' read -r key value || [[ -n "$key" ]]; do
+    case "$key" in
+      format) format="$value" ;;
+      version) state_version="$value" ;;
+      master_seed) state_seed="$value" ;;
+      step) state_step="$value" ;;
+      birth_N0) state_n0="$value" ;;
+      start_fasta) state_fasta="$value" ;;
+      start_bed) state_bed="$value" ;;
+      start_bp) state_bp="$value" ;;
+      last_gen) state_last_gen="$value" ;;
+      option)
+        IFS=$'\t' read -r name val <<< "$value"
+        var=""
+        for pair in $KEPT_OPTIONS; do
+          [[ "${pair#*:}" == "$name" ]] && var="${pair%%:*}"
+        done
+        if [[ -z "$var" ]]; then
+          state_unknown+="${name} "
+        else
+          printf -v "state_opt_${var}" '%s' "$val"
+          printf -v "state_has_${var}" '%s' 1
+        fi ;;
+    esac
+  done < "$1"
+  [[ "$format" == "$STATE_FORMAT" && "$state_seed" =~ ^[0-9]+$ && "$state_step" =~ ^[0-9]+$ &&
+     ( -z "$state_n0" || "$state_n0" =~ ^[0-9]+$ ) && -n "$state_fasta" && -n "$state_bed" &&
+     ( -z "$state_bp" || "$state_bp" =~ ^[0-9]+$ ) &&
+     ( -z "$state_last_gen" || "$state_last_gen" =~ ^[0-9]+$ ) ]] || return 1
+  # whole numbers are compared as numbers: a seed written 007 is seed 7
+  state_seed="$(strip_zeros "$state_seed")"
+  state_step="$(strip_zeros "$state_step")"
+  [[ -z "$state_last_gen" ]] || state_last_gen="$(strip_zeros "$state_last_gen")"
+}
+if [[ "$burnin_only" -eq 0 && -e "$STATE" && ! -f "$STATE" ]]; then
+  die "${STATE} is not a regular file; move it away, as PrinTE keeps its run state there."
+fi
+# inherited: the variables --continue took from the state. kept_note and changed_note are
+# logged once the logs open.
+inherited=" "
+kept_note=""
+changed_note=""
+state_kept=0
+if [[ "$cont_flag" -eq 1 && -f "$STATE" ]]; then
+  read_state "$STATE" ||
+    die "--continue: ${STATE} is not a run state this PrinTE can read (format ${STATE_FORMAT}: master_seed, step, start_fasta, start_bed; optionally birth_N0, start_bp, last_gen and option lines)."
+  [[ -z "$state_unknown" ]] ||
+    die "--continue: ${STATE} keeps settings this PrinTE does not know (${state_unknown% }); a newer PrinTE wrote it."
+  # Typing -i or -cl sets the library anew; typing a variable rate without -F leaves the
+  # run's fixed rates for variable ones.
+  lib_typed=0
+  rate_typed=0
+  [[ "$given" == *" TE_lib "* || "$given" == *" clean_lib_arg "* ]] && lib_typed=1
+  for var in insert_rate delete_rate birth_rate; do
+    [[ "$given" == *" $var "* ]] && rate_typed=1
+  done
+  [[ "$given" == *" fix "* ]] && rate_typed=0
+  for pair in $KEPT_OPTIONS; do
+    var="${pair%%:*}"
+    opt="${pair#*:}"
+    has="state_has_${var}"
+    [[ "${!has}" == 1 ]] || continue
+    state_kept=1
+    kept="state_opt_${var}"
+    kept="${!kept}"
+    if [[ "$given" == *" $var "* ]]; then
+      [[ "${!var}" == "$kept" ]] || changed_note+=" ${opt} ${!var} (was ${kept:-unset});"
+    elif [[ "$lib_typed" -eq 1 && ( "$var" == TE_lib || "$var" == clean_lib_arg ) ]]; then
+      :
+    elif [[ "$rate_typed" -eq 1 && "$var" == fix ]]; then
+      [[ -z "$kept" ]] || changed_note+=" --fix unset (was ${kept}): variable rates;"
+    else
+      printf -v "$var" '%s' "$kept"
+      inherited+="$var "
+      [[ -z "$kept" ]] || kept_note+=" ${opt} ${kept}"
+    fi
+  done
+fi
 
 # --- Set default values for options not provided ---
 # Bundled defaults resolve through printe.paths ($PRINTE_DATA, the checkout's data/, or
@@ -759,6 +872,10 @@ if [[ -z "${seed+set}" ]]; then
   seed=42
   seed_note=" (default)"
 fi
+# The library and ratios as given (empty: the bundled file), which printe_state.tsv keeps;
+# TE_lib itself later becomes the copy a run decompresses.
+TE_lib_given="$TE_lib"
+TE_ratio_given="$TE_ratio"
 TE_lib="${TE_lib:-$(python -m printe.paths maize_rice_arab_curated_TE.lib.gz 2>/dev/null || echo "${TOOL_DIR}/data/maize_rice_arab_curated_TE.lib.gz")}"
 mutation_rate="${mutation_rate:-1.3e-8}"
 TE_ratio="${TE_ratio:-${PKG_DIR}/data/ratios.tsv}"
@@ -886,76 +1003,116 @@ if [[ "$cont_flag" -eq 1 ]]; then
   skip_burnin=1
 fi
 
-# --- With --continue, resume after the last generation here, which must be complete ---
-# A generation is complete once its library is written, the last file of a step.
+# --- Every other value, checked before the logs or any file are touched ---
+check_value threads "--threads (-t)" positive
+check_value chr_number "--chr_number (-cn)" positive
+check_value pergen_select "--pergen_select (-pgs)" positive
+check_value euch_buffer "--chromatin_buffer (-cb)" count
+check_value promoter_boundary "--promoter-boundary (-pb)" count
+[[ -z "$cds_num" ]] || check_value cds_num "--cds_num (-N)" count
+[[ -z "$intact_TE_num" ]] || check_value intact_TE_num "--intact_TE_num (-itn)" count
+[[ -z "$frag_TE_num" ]] || check_value frag_TE_num "--frag_TE_num (-ftn)" count
+check_value mutation_rate "--mutation_rate (-m)" positive_real
+check_value insert_rate "--insert_rate (-ir)" real
+check_value delete_rate "--delete_rate (-dr)" real
+check_value birth_rate "--birth_rate (-br)" real
+check_value cutpaste_reinsertion "--cutpaste_reinsertion (-cpr)" real
+check_value TsTv "--TsTv (-TsTv)" real
+check_value sigma "--sigma (-sc)" real
+check_value euch_bias_insert "--chromatin_bias_insert (-cbi)" real
+check_value euch_bias_excise "--chromatin_bias_delete (-cbd)" real
+check_value TE_mut_Mmax "--TE_mut_Mmax (-tmx)" real
+check_value k "--k (-k)" number
+check_value sel_coeff "--sel_coeff (-sf)" number
+check_value TE_mut_k "--TE_mut_k (-tk)" number
+check_value solo_rate "--solo_rate (-sr)" percent
+[[ -z "$cds_percent" ]] || check_value cds_percent "--cds_percent (-P)" percent
+[[ -z "$intact_TE_percent" ]] || check_value intact_TE_percent "--intact_TE_percent (-itp)" percent
+[[ -z "$frag_TE_percent" ]] || check_value frag_TE_percent "--frag_TE_percent (-ftp)" percent
+case "$model" in
+  raw|K2P|JC69) ;;
+  *) die "--model (-md) must be raw, K2P or JC69, as written (got '${model}')." ;;
+esac
+# The burn-in's size, read as synthetic_genome reads it, so a bad one stops here, not after
+# the TE library is processed.
+if [[ "$skip_burnin" -eq 0 ]]; then
+  size_problem="$(python - "$size" 2>&1 <<'PY'
+import sys
+
+from printe.synthetic_genome import parse_size
+
+try:
+    bp = parse_size(sys.argv[1])
+except Exception as e:  # noqa: BLE001 - any failure is a bad size
+    sys.exit(str(e) or type(e).__name__)
+if bp <= 0:
+    sys.exit("the size must be above 0 bp.")
+PY
+)" || die "--size (-sz) must be a genome size such as 500kb, 100Mb or 2Gb (got '${size}'): ${size_problem}"
+fi
+
+# --- With --continue, resume after the run's last completed generation ---
+# The run state names it (last_gen): a generation is complete once its library is written,
+# the last file of a step, and the state then records it. gen*_final files of later
+# generations, or off the run's step, are a step that was cut off or another run's: the
+# steps that reach them overwrite them, and post-processing leaves them out. A folder whose
+# state has no last_gen, or that has no state (an earlier PrinTE's), resumes after its
+# largest gen*_final generation, which must be complete.
 # postproc_only: --continue --postproc on a run already at -ge runs its post-processing and
 # nothing else: no step, no legacy pass, no mutator check, no library processing.
 start_iter=1
 last_gen=0
 postproc_only=0
-if [[ "$cont_flag" -eq 1 ]]; then
-  for file in gen*_final.fasta; do
-    if [[ $file =~ ^gen([0-9]+)_final\.fasta$ ]]; then
-      num=$(( 10#${BASH_REMATCH[1]} ))
-      if (( num > last_gen )); then
-        last_gen=$num
-      fi
-    fi
-  done
-  if (( last_gen > 0 )); then
-    missing=""
-    for ext in bed lib; do
-      [[ -f "gen${last_gen}_final.${ext}" ]] || missing+=" gen${last_gen}_final.${ext}"
-    done
-    if [[ -n "$missing" ]]; then
-      die "--continue: generation ${last_gen} is incomplete (no${missing}), so the step that wrote it was cut off. Delete its gen${last_gen}_* files and run --continue again, which redoes it exactly as an uninterrupted run would."
-    fi
-    if (( last_gen % step != 0 )); then
-      die "--continue: the last generation here, ${last_gen}, is not a multiple of --step ${step}. Resume with the --step the run used."
-    fi
-    start_iter=$(( last_gen / step + 1 ))
-  fi
-fi
-
-# --- The run's state: what --continue must keep as the run started ---
-# A fresh run writes printe_state.tsv in Phase 2: the base seed, the step, N0 (the TEs of
-# the starting genome, which --birth_rate scales) and the starting genome's files.
-# --continue reads it back: the seed and step must be the run's, N0 is reused, and the
-# starting files are generation 0 when --fasta/--bed are not given again.
-STATE="printe_state.tsv"
-STATE_FORMAT=1
-state_seed="" state_step="" state_n0="" state_fasta="" state_bed="" state_bp=""
-read_state() {
-  local key value format=""
-  while IFS=$'\t' read -r key value || [[ -n "$key" ]]; do
-    case "$key" in
-      format) format="$value" ;;
-      master_seed) state_seed="$value" ;;
-      step) state_step="$value" ;;
-      birth_N0) state_n0="$value" ;;
-      start_fasta) state_fasta="$value" ;;
-      start_bed) state_bed="$value" ;;
-      start_bp) state_bp="$value" ;;
-    esac
-  done < "$1"
-  [[ "$format" == "$STATE_FORMAT" && "$state_seed" =~ ^[0-9]+$ && "$state_step" =~ ^[0-9]+$ &&
-     "$state_n0" =~ ^[0-9]+$ && -n "$state_fasta" && -n "$state_bed" &&
-     ( -z "$state_bp" || "$state_bp" =~ ^[0-9]+$ ) ]] || return 1
-  # whole numbers are compared as numbers: a seed written 007 is seed 7
-  state_seed="$(strip_zeros "$state_seed")"
-  state_step="$(strip_zeros "$state_step")"
-}
-if [[ "$burnin_only" -eq 0 && -e "$STATE" && ! -f "$STATE" ]]; then
-  die "${STATE} is not a regular file; move it away, as PrinTE keeps its run state there."
-fi
+not_the_runs=()
 if [[ "$cont_flag" -eq 1 ]]; then
   if [[ -f "$STATE" ]]; then
-    read_state "$STATE" ||
-      die "--continue: ${STATE} is not a run state this PrinTE can read (format ${STATE_FORMAT}: master_seed, step, birth_N0, start_fasta, start_bed)."
     [[ "$state_seed" == "$seed" ]] ||
       die "--continue: this run was started with --seed ${state_seed} (${STATE}); resume it with -s ${state_seed}, not ${seed}."
     [[ "$state_step" == "$step" ]] ||
       die "--continue: this run steps by --step ${state_step} (${STATE}); resume it with -st ${state_step}, not ${step}."
+  fi
+  if [[ -n "$state_last_gen" ]]; then
+    last_gen="$state_last_gen"
+    if (( last_gen > 0 )); then
+      for ext in fasta bed lib; do
+        [[ -f "gen${last_gen}_final.${ext}" ]] ||
+          die "--continue: generation ${last_gen} is this run's last completed one (${STATE}), but gen${last_gen}_final.${ext} is gone (purged or deleted); start the run again without --continue."
+      done
+    elif [[ -z "$state_n0" && "$state_fasta" == burnin.fasta ]]; then
+      die "--continue: this run's burn-in did not finish (${STATE} has no N0 yet); start the run again without --continue."
+    fi
+    for file in gen*_final.fasta; do
+      if [[ $file =~ ^gen([0-9]+)_final\.fasta$ ]]; then
+        num=$(( 10#${BASH_REMATCH[1]} ))
+        if (( num > last_gen || num % step != 0 )); then
+          not_the_runs+=("$file")
+        fi
+      fi
+    done
+  else
+    for file in gen*_final.fasta; do
+      if [[ $file =~ ^gen([0-9]+)_final\.fasta$ ]]; then
+        num=$(( 10#${BASH_REMATCH[1]} ))
+        if (( num > last_gen )); then
+          last_gen=$num
+        fi
+      fi
+    done
+    if (( last_gen > 0 )); then
+      missing=""
+      for ext in bed lib; do
+        [[ -f "gen${last_gen}_final.${ext}" ]] || missing+=" gen${last_gen}_final.${ext}"
+      done
+      if [[ -n "$missing" ]]; then
+        die "--continue: generation ${last_gen} is incomplete (no${missing}), so the step that wrote it was cut off. Delete its gen${last_gen}_* files and run --continue again, which redoes it exactly as an uninterrupted run would."
+      fi
+      if (( last_gen % step != 0 )); then
+        die "--continue: the last generation here, ${last_gen}, is not a multiple of --step ${step}. Resume with the --step the run used."
+      fi
+    fi
+  fi
+  if (( last_gen > 0 )); then
+    start_iter=$(( last_gen / step + 1 ))
   fi
   # A run already at -ge has no step left to run (with --postproc, its post-processing
   # runs), and one past it cannot go back.
@@ -1011,14 +1168,17 @@ PY
 fi
 
 # --- The input files this run reads: present, and none of them a file it writes ---
+# Post-processing alone reads neither the library nor the ratios.
 input_opts=()
 input_vars=()
-if [[ -n "$clean_lib_arg" ]]; then
-  input_opts+=(--clean_lib); input_vars+=(clean_lib_arg)
-else
-  input_opts+=(--TE_lib); input_vars+=(TE_lib)
+if [[ "$postproc_only" -eq 0 ]]; then
+  if [[ -n "$clean_lib_arg" ]]; then
+    input_opts+=(--clean_lib); input_vars+=(clean_lib_arg)
+  else
+    input_opts+=(--TE_lib); input_vars+=(TE_lib)
+  fi
+  input_opts+=(--TE_ratio); input_vars+=(TE_ratio)
 fi
-input_opts+=(--TE_ratio); input_vars+=(TE_ratio)
 if [[ "$skip_burnin" -eq 0 ]]; then
   input_opts+=(--cds); input_vars+=(cds)
   if [[ -n "$mutation_bins" ]]; then
@@ -1035,19 +1195,31 @@ for (( ii=0; ii<${#input_vars[@]}; ii++ )); do
 done
 cl_given=0
 [[ -n "$clean_lib_arg" ]] && cl_given=1
+# A file kept from the run state that is gone is named with where it came from.
+kept_files=""
+for var in TE_lib clean_lib_arg TE_ratio; do
+  [[ " $inherited " == *" $var "* && -n "${!var}" ]] && kept_files+=" ${!var}"
+done
+inputs_failed() {
+  [[ -z "$kept_files" ]] ||
+    echo "(--continue kept${kept_files} from ${STATE}; give -i/-cl or -r again to use other files.)" >&2
+  exit 1
+}
 if [[ "$burnin_only" -eq 0 ]]; then
   checked="$(check_inputs "$cl_given" $(( 1 - skip_burnin )) $(( 1 - cont_flag )) \
-               "$step" "$generation_end" $(( start_iter * step )) "${input_args[@]}")" || exit 1
+               "$step" "$generation_end" $(( start_iter * step )) "${input_args[@]}")" || inputs_failed
 else
-  checked="$(check_inputs "$cl_given" 1 1 0 0 0 "${input_args[@]}")" || exit 1
+  checked="$(check_inputs "$cl_given" 1 1 0 0 0 "${input_args[@]}")" || inputs_failed
 fi
 input_reals=()
 ii=0
-while IFS=$'\t' read -r used real; do
-  printf -v "${input_vars[$ii]}" '%s' "$used"
-  input_reals+=("$real")
-  ii=$(( ii + 1 ))
-done <<< "$checked"
+if [[ ${#input_vars[@]} -gt 0 ]]; then
+  while IFS=$'\t' read -r used real; do
+    printf -v "${input_vars[$ii]}" '%s' "$used"
+    input_reals+=("$real")
+    ii=$(( ii + 1 ))
+  done <<< "$checked"
+fi
 
 # --- On --continue, --fasta/--bed must name the files the run started from ---
 if [[ "$cont_flag" -eq 1 && -n "$state_fasta" && -n "$input_fasta" ]]; then
@@ -1129,6 +1301,20 @@ fi
   done
   echo "Seed: ${seed}${seed_note}"
 } >> "$LOG"
+if [[ "$cont_flag" -eq 1 && "$postproc_only" -eq 0 ]]; then
+  if [[ "$state_kept" -eq 0 ]]; then
+    echo "Warning: no run settings in ${STATE} (an earlier PrinTE made this folder), so" \
+         "options not given again take their defaults; give the run's -i/-cl, -r and rates" \
+         "again." | tee -a "$LOG"
+  fi
+  [[ -z "$kept_note" ]] || echo "Settings kept from ${STATE}:${kept_note}" >> "$LOG"
+  [[ -z "$changed_note" ]] || echo "Settings changed from the run's:${changed_note}" >> "$LOG"
+fi
+if [[ ${#not_the_runs[@]} -gt 0 ]]; then
+  echo "Not this run's completed generations (past generation ${last_gen} or off its step: a" \
+       "step that was cut off, or another run's): ${not_the_runs[*]}. Steps that reach them" \
+       "overwrite them; post-processing leaves them out." >> "$LOG"
+fi
 if [[ "$burnin_only" -eq 0 ]]; then
   echo "Seed list for Phase 2 iterations: ${seed_list[*]}" | tee -a "$LOG"
 fi
@@ -1154,6 +1340,43 @@ if (( start_iter == 1 && start_is_burnin == 0 )); then
     exit 1
   fi
 fi
+
+# --- printe_state.tsv, written whole ---
+# Under a temporary name renamed into place, so --continue never reads half of one: the
+# run's seed, step, N0 (once counted), starting genome, last completed generation
+# (done_gen) and kept settings. version stays the one the run started with.
+run_version="${state_version:-$(printe_version)}"
+done_gen="$last_gen"
+birth_N0=""
+start_bp=""
+write_state() {
+  local pair var value
+  {
+    echo "# PrinTE run state, read by --continue"
+    printf 'format\t%s\n' "$STATE_FORMAT"
+    printf 'version\t%s\n' "$run_version"
+    printf 'master_seed\t%s\n' "$seed"
+    printf 'step\t%s\n' "$step"
+    [[ -z "$birth_N0" ]] || printf 'birth_N0\t%s\n' "$birth_N0"
+    printf 'start_fasta\t%s\n' "$state_start_fasta"
+    printf 'start_bed\t%s\n' "$state_start_bed"
+    [[ -z "$start_bp" ]] || printf 'start_bp\t%s\n' "$start_bp"
+    printf 'last_gen\t%s\n' "$done_gen"
+    for pair in $KEPT_OPTIONS; do
+      var="${pair%%:*}"
+      case "$var" in
+        TE_lib) value="$TE_lib_given" ;;
+        TE_ratio) value="$TE_ratio_given" ;;
+        *) value="${!var}" ;;
+      esac
+      printf 'option\t%s\t%s\n' "${pair#*:}" "$value"
+    done
+  } > "${STATE}.tmp$$" && mv -f "${STATE}.tmp$$" "$STATE" || {
+    rm -f "${STATE}.tmp$$"
+    echo "Error: cannot write ${STATE} in $(pwd)." | tee -a "$ERR"
+    exit 1
+  }
+}
 
 # --- A fresh run in a used folder: clear the state an earlier run left behind ---
 # These files would steer this run: gene weights and cut-and-paste debt that the modules
@@ -1187,8 +1410,12 @@ if [[ "$cont_flag" -eq 0 ]]; then
     shown="${earlier[*]:0:5}"
     [[ ${#earlier[@]} -gt 5 ]] && shown+=" ..."
     echo "Warning: ${#earlier[@]} gen*_final files from an earlier run are in this folder (${shown})." \
-         "This run overwrites the generations it reaches and leaves the others; to extend" \
-         "that run, use --continue instead." | tee -a "$ERR"
+         "This run overwrites the generations it reaches and leaves the others, which its" \
+         "--continue and post-processing ignore; to extend that run, use --continue instead." | tee -a "$ERR"
+  fi
+  # From here on the folder holds this run: its state names its own generations.
+  if [[ "$burnin_only" -eq 0 ]]; then
+    write_state
   fi
 fi
 
@@ -1381,7 +1608,7 @@ fi
 # not yet tidied up would set this folder apart from an uninterrupted run's. That is the
 # library of the generation before (removed once the step's own is written, unless
 # --keep_temps), the FASTA index of the library extraction, and an unfinished library.
-if (( start_iter > 1 && ! postproc_only )); then
+if (( cont_flag && ! postproc_only )); then
   leftovers=()
   before_last=$(( last_gen - step ))
   if [[ "$keep_temps" -ne 1 && -f "gen${before_last}_final.lib" ]] && (( before_last > 0 )); then
@@ -1389,6 +1616,11 @@ if (( start_iter > 1 && ! postproc_only )); then
   fi
   for f in "gen${last_gen}_final.fasta.fai" gen*_final.lib.tmp; do
     [[ -f "$f" ]] && leftovers+=("$f")
+  done
+  for f in gen*.fai; do
+    if [[ -f "$f" && $f =~ ^gen([0-9]+)_ ]] && (( 10#${BASH_REMATCH[1]} > last_gen )); then
+      leftovers+=("$f")
+    fi
   done
   if [[ ${#leftovers[@]} -gt 0 ]]; then
     rm -f "${leftovers[@]}"
@@ -1495,7 +1727,10 @@ elif [[ -n "$state_n0" ]]; then
   birth_N0="$state_n0"
   echo "TEs in the starting genome (N0 for --birth_rate): ${birth_N0}, from ${STATE}" | tee -a "$LOG"
 else
-  if [[ "$cont_flag" -eq 1 ]]; then
+  if [[ "$cont_flag" -eq 1 && -f "$STATE" ]]; then
+    echo "${STATE} has no N0 yet: counting the TEs of ${state_start_bed} for --birth_rate" \
+         "(N0)." | tee -a "$LOG"
+  elif [[ "$cont_flag" -eq 1 ]]; then
     echo "No ${STATE} in this folder: counting the TEs of ${state_start_bed} for --birth_rate" \
          "(N0) and writing ${STATE}." | tee -a "$LOG"
   fi
@@ -1510,21 +1745,10 @@ else
   fi
   birth_N0="$start_te_count"
   echo "TEs in the starting genome (N0 for --birth_rate): ${birth_N0}" | tee -a "$LOG"
-  {
-    echo "# PrinTE run state, read by --continue"
-    printf 'format\t%s\n' "$STATE_FORMAT"
-    printf 'version\t%s\n' "$(printe_version)"
-    printf 'master_seed\t%s\n' "$seed"
-    printf 'step\t%s\n' "$step"
-    printf 'birth_N0\t%s\n' "$birth_N0"
-    printf 'start_fasta\t%s\n' "$state_start_fasta"
-    printf 'start_bed\t%s\n' "$state_start_bed"
-    [[ -z "$start_bp" ]] || printf 'start_bp\t%s\n' "$start_bp"
-  } > "${STATE}.tmp$$" && mv -f "${STATE}.tmp$$" "$STATE"
-  if [ $? -ne 0 ]; then
-    echo "Error: cannot write ${STATE} in $(pwd)." | tee -a "$ERR"
-    exit 1
-  fi
+fi
+# The state now holds N0 and the settings this run's steps use.
+if [[ "$postproc_only" -eq 0 ]]; then
+  write_state
 fi
 
 # The library the first step inserts from: the clean library, or on --continue the
@@ -1717,6 +1941,10 @@ for (( i=start_iter; i<=iterations; i++ )); do
 
   # Remove .fai index created by pysam (temp artifact)
   rm -f "gen${current_gen}_final.fasta.fai"
+
+  # The generation is complete: the run state records it before the previous library goes.
+  done_gen="$current_gen"
+  write_state
 
   # (2e) Update pipeline report
   echo "=== Step 2e: Updating insertion/deletion pipeline report ===" | tee -a "$LOG"
@@ -1993,14 +2221,27 @@ else
        "(with --continue, pass the --fasta/--bed the run started from)." | tee -a "$LOG"
 fi
 
-# 1. Plot TE fraction (includes starting file and all gen*_final files)
-run_post "python -m printe.util.plot_TE_frac --bed ${gen0_beds}\$(ls gen*_final.bed | sort -V) --fasta ${gen0_fastas}\$(ls gen*_final.fasta | sort -V) --feature Intact_TE:SoloLTR:Fragmented_TE --out_prefix percent_TE"
+# This run's generations: every step up to the last one completed. Other gen*_final files
+# here (a step that was cut off, or another run's) are left out.
+run_gens=()
+run_beds=""
+run_fastas=""
+for (( g = step; g <= done_gen; g += step )); do
+  if [[ -f "gen${g}_final.fasta" && -f "gen${g}_final.bed" ]]; then
+    run_gens+=("$g")
+    run_beds+="gen${g}_final.bed "
+    run_fastas+="gen${g}_final.fasta "
+  fi
+done
+
+# 1. Plot TE fraction (the starting genome and this run's generations)
+run_post "python -m printe.util.plot_TE_frac --bed ${gen0_beds}${run_beds}--fasta ${gen0_fastas}${run_fastas}--feature Intact_TE:SoloLTR:Fragmented_TE --out_prefix percent_TE"
 
 # 2. Plot solo versus intact TE proportions.
-run_post "python -m printe.util.plot_solo_intact --bed ${gen0_beds}\$(ls gen*_final.bed | sort -V) --out_prefix solo_intact"
+run_post "python -m printe.util.plot_solo_intact --bed ${gen0_beds}${run_beds}--out_prefix solo_intact"
 
 # 3. Generate overall statistics report.
-run_post "python -m printe.util.stats_report --bed ${gen0_beds}\$(ls gen*_final.bed | sort -V) --out_prefix stat"
+run_post "python -m printe.util.stats_report --bed ${gen0_beds}${run_beds}--out_prefix stat"
 
 # 4. Plot superfamily count.
 run_post "python -m printe.util.plot_superfamily_count"
@@ -2009,27 +2250,23 @@ run_post "python -m printe.util.plot_superfamily_count"
 run_post "python -m printe.util.plot_category_bar"
 
 # 6. Genome size through time.
-run_post "python -m printe.util.genome_plot"
+run_post "python -m printe.util.genome_plot${run_fastas:+ --fasta ${run_fastas% }}"
 
 ###############################################################################
 # Supplemental Post-Processing (Per-Generation Analysis)
 ###############################################################################
 echo "=== Per-Generation Post-Processing ===" | tee -a "$LOG"
 
-# Build the list of available generations from files, with the starting genome as
-# generation 0.
+# The generations to choose from: the starting genome as generation 0, then this run's.
 gens=( )
 labels=( )  # parallel array with "burnin" or "gen<GEN>_final"
 if [[ "$have_gen0" -eq 1 ]]; then
   gens+=(0)
   labels+=("burnin")
 fi
-for f in gen*_final.fasta; do
-  [[ -e "$f" ]] || continue
-  if [[ $f =~ gen([0-9]+)_final\.fasta ]]; then
-    gens+=("${BASH_REMATCH[1]}")
-    labels+=("gen${BASH_REMATCH[1]}_final")
-  fi
+for g in ${run_gens[@]+"${run_gens[@]}"}; do
+  gens+=("$g")
+  labels+=("gen${g}_final")
 done
 
 # Sort by generation and deduplicate, keeping labels in sync

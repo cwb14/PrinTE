@@ -20,9 +20,12 @@ Every sampled generation N leaves its genome and annotation, `gen<N>_final.fasta
 - **`gen<N>_cutpaste_debt.tsv`** - the cut-and-paste elements step N excised, which the next
   step re-inserts. Every step's file stays, so `--continue` can repay the last one.
 - **`printe_state.tsv`** - what `--continue` reads back, one `key<TAB>value` per line:
-  `format`, `version`, `master_seed`, `step`, `birth_N0` (N0, see `--birth_rate`),
-  `start_fasta` and `start_bed` (the starting genome's files) and, when the starting FASTA
-  could be measured, `start_bp` (its size, the anchor of the size bounds' early stop).
+  `format`, `version` (the PrinTE that started the run), `master_seed`, `step`, `birth_N0`
+  (N0, see `--birth_rate`), `start_fasta` and `start_bed` (the starting genome's files), when
+  the starting FASTA could be measured `start_bp` (its size, the anchor of the size bounds'
+  early stop), `last_gen` (the last completed generation, updated after every step), and one
+  `option` line per setting the run keeps, `option<TAB>--name<TAB>value`
+  ([Resuming](#resuming-and-extending-a-run)).
 - **`burnin.stat`** - composition of the burn-in (bp, % genes, % intact/fragmented TE), with
   the requested composition beside what was reached.
 - **`pipeline.report`** - insertions (nested/non-nested) and deletions per generation.
@@ -47,22 +50,38 @@ grep 'Number of born TEs to insert' pipeline.log
 
 A fresh run in a folder that holds an earlier run removes that run's state files (gene
 weights, cut-and-paste debt, mutation reports, `printe_state.tsv`), warns about its
-`gen*_final` files, and refuses an input file that it would overwrite or delete, or whose
-name holds a tab or a newline. Gzipped inputs are decompressed into a `printe_tmp.*` folder
+`gen*_final` files, which the new run's `--continue` and post-processing ignore, and refuses
+an input file that it would overwrite or delete, or whose name holds a tab or a newline. A
+mistyped command line never gets this far: every option and value is checked first, and an
+option missing its value (`-t --continue`) stops the run before any file is touched. Gzipped inputs are decompressed into a `printe_tmp.*` folder
 that is removed when the run ends.
 
 ### Resuming and extending a run
 
 `--continue` resumes the run in the working directory from its last completed generation.
-With a larger `--generation_end` (and new rates, if you like) it extends a finished run. With
-unchanged settings it gives the same genome as an uninterrupted run to the same generation:
-it inserts from the last generation's library, repays the last step's cut-and-paste debt, and
-reuses N0 and the starting files.
+With a larger `--generation_end` (and new rates, if you like) it extends a finished run. Left
+alone, it gives the same genome as an uninterrupted run to the same generation: it inserts
+from the last generation's library, repays the last step's cut-and-paste debt, and reuses N0,
+the starting files and the run's settings.
 
 - Give the run's own `--seed` and `--step`. PrinTE checks them against `printe_state.tsv`, as
   numbers (`007` is 7), and stops if they differ. It also remembers the starting genome, its
   size and N0, so `--fasta`/`--bed` need not be given again; given, they must be the files the
   run started from.
+- **Options you leave out keep the run's values**: the library (`-i`/`-cl`), the ratios
+  (`-r`), `--ex_LTR`, the mutation settings (`-m`, `-TsTv`), the rates (`-F`, `-ir`, `-dr`,
+  `-br`, `-cpr`), and the deletion, selection and chromatin settings (`-sr`, `-k`, `-sc`,
+  `-sf`, `-cbi`, `-cbd`, `-cb`, `-pb`, `-dg`). An option you give changes the steps that follow
+  and is kept for the next `--continue`; `pipeline.log` lists the settings kept and those
+  changed. Giving `-i` or `-cl` replaces the library; giving `-ir`, `-dr` or `-br` without
+  `-F` turns a fixed-rate run to variable rates. `-dg` and `--ex_LTR` cannot be turned off on a
+  resume. The bundled library and ratios are kept as "bundled", so a newer PrinTE resumes with
+  its own copies. Not kept: `-t`, the size bounds, `--keep_temps` and the post-processing
+  options.
+- **Only the run's own generations count.** `printe_state.tsv` names the last completed
+  generation. `gen*_final` files past it or off the run's step (a step that was cut off, or
+  another run's left in the folder) are named in the log; the steps that reach them overwrite
+  them, and post-processing and `printe-grid purge` leave them out.
 - A `--generation_end` equal to the last completed generation leaves no step to run. Without
   `--postproc`, PrinTE says there is nothing to do, in one line, and exits, leaving the folder
   untouched. With `--postproc`, it runs only the post-processing (logged as `post-processing
@@ -74,14 +93,20 @@ reuses N0 and the starting files.
   completed generation is refused.
 - Both logs are appended under a `=== Resumed at ... ===` banner, and `pipeline.report` keeps
   every generation.
-- A step that was cut off is redone. If it had already written part of its `gen<N>_final`
-  files, PrinTE stops and says which to delete first (a library still being written never
-  counts as finished); what a step cut off after its library left behind is removed, with a
-  log line.
+- A step that was cut off is redone, whatever part of its files it had written; what a step
+  cut off after its library left behind is removed, with a log line. If `printe_state.tsv`
+  names a generation whose files are gone (purged or deleted), or a burn-in that never
+  finished, PrinTE stops and says to start the run again without `--continue`.
 - A folder written by an earlier PrinTE can be extended too. The TEs its last step inserted
   first get their partial mutation, over at most this run's `--step`, and the cut-and-paste
   debt it left is repaid in the first resumed step. Extended, a folder without
   `printe_state.tsv` gets one: N0 is counted again from `burnin.bed` or the `--bed` you pass.
+  Such a folder keeps no settings, so give the run's `-i`/`-cl`, `-r` and rates again (a
+  warning says so); its last generation is its largest `gen<N>_final`, and if that step wrote
+  only part of its files, PrinTE stops and says which to delete first.
+- A folder published by the [Nextflow pipeline](nextflow.md) holds only the final generation
+  and the logs, without `printe_state.tsv` or the debt files: it can be extended like an
+  earlier PrinTE's, with every setting given again, but not exactly as one run.
 
 ### Starting from your own genome
 

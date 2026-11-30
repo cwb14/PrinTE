@@ -173,12 +173,22 @@ def test_births_scale_with_the_tes_of_the_starting_genome(evolved):
         assert f" --birth_rate 2e-3 --birth_count {n0} --birth_lib tiny_TE.lib " in insert, insert
         assert " -bf " not in insert, insert
         assert re.search(rf"^Number of born TEs to insert: \d+ \(lambda .* N0 {n0} x ", body, re.M)
-    state = dict(ln.split("\t") for ln in (evolved / "printe_state.tsv").read_text().splitlines()
-                 if not ln.startswith("#"))
+    rows = [ln.split("\t") for ln in (evolved / "printe_state.tsv").read_text().splitlines()
+            if not ln.startswith("#")]
+    state = dict(r for r in rows if r[0] != "option")
     size = sum(chrom_lengths(evolved / "burnin.fasta").values())
     assert state == {"format": "1", "version": state["version"], "master_seed": "7",
                      "step": "100", "birth_N0": str(n0), "start_fasta": "burnin.fasta",
-                     "start_bed": "burnin.bed", "start_bp": str(size)}
+                     "start_bed": "burnin.bed", "start_bp": str(size), "last_gen": "200"}
+    # the settings --continue keeps: paths as typed, the bundled library as empty, the rest
+    # as the run used them, defaults included
+    kept = {r[1]: r[2] for r in rows if r[0] == "option"}
+    assert {k: kept[k] for k in ("--TE_lib", "--clean_lib", "--TE_ratio", "--fix", "--insert_rate",
+                                 "--delete_rate", "--birth_rate", "--mutation_rate", "--solo_rate",
+                                 "--k", "--promoter-boundary")} == {
+        "--TE_lib": "", "--clean_lib": "tiny_TE.lib", "--TE_ratio": "tiny_ratios.tsv", "--fix": "",
+        "--insert_rate": "3e-2", "--delete_rate": "3e-3", "--birth_rate": "2e-3",
+        "--mutation_rate": "1e-5", "--solo_rate": "95", "--k": "10", "--promoter-boundary": "3000"}
 
 
 def test_the_error_log_check_lets_only_the_allowed_lines_through():

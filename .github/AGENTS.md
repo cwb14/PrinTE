@@ -1,0 +1,96 @@
+# PrinTE: notes for AI assistants
+
+These notes are for coding assistants helping someone run PrinTE. The human docs start at
+`README.md`; paths below are relative to the repository root. Everything here was checked by
+running PrinTE 1.0.4.
+
+## Which guide fits the user's goal
+
+| Goal | Guide | Needs |
+|---|---|---|
+| Fit TE insertion and deletion rates for a clade, as in the paper (ancestor → present) | `docs/track1-past-to-present.md`, template `examples/arabidopsis/` | Linux + Apptainer, 16+ cores, ~10 GB memory, ~12 GB disk; the tutorial takes ~2.5 h |
+| Benchmark a TE annotation tool on a genome with known TE positions | `docs/benchmarking.md` | any OS; ~1 min to simulate |
+| Project a present-day genome forward | `docs/track2-present-to-future.md` | a server; a grid search takes hours to days |
+| A custom simulation | `docs/simulator.md` | any OS; seconds to minutes |
+
+For the clade fit, the user supplies: genome FASTAs and a dated tree (tip names = file
+names), the two tips whose ancestor is rebuilt, the target species, generation time, mutation
+rate, the target's CDS % and TE-fragment %, and a protein FASTA. Settings go in
+`examples/arabidopsis/config.sh`. The bundled CDS holds 28.6 Mb, so an ancestor whose size ×
+CDS % exceeds that gets fewer genes than asked (a warning in `pipeline.log` only).
+`config.sh` has no CDS setting: a larger CDS FASTA goes in as `-c <file>` on the `printe`
+line of `steps/06_burnin.sh`.
+
+## Running it
+
+- Container: `./printe.sif <options>` runs `printe`; the other tools run as
+  `apptainer exec printe.sif printe-grid ...` (also `printe-score`, `printe-benchmark`,
+  `printe-track1`).
+- Source: `mamba env create -f environment.yml && conda activate PrinTE && pip install -e .`.
+  On macOS the first evolution run builds `ltr_mutator` and needs Homebrew's OpenMP
+  (`brew install libomp`); `--burnin_only` does not.
+- A run writes into the working directory: one new, empty folder per run.
+- A read-only checkout: `PRINTE_CACHE=<writable folder>` moves the `ltr_mutator` build and
+  the Kmer2LTR clone there.
+- `printe -h` lists every option; `printe` alone prints a short menu.
+
+## Success and failure
+
+- Success: exit 0, and `pipeline.log` contains `Pipeline completed at` (with `--postproc`,
+  also `Post-processing completed at`).
+- A command-line mistake (a bad value, an option missing its value, a missing input file)
+  stops before any file is touched, with an `Error:` line on the terminal.
+- A failure during the run prints only `Error running <module>.py` on the terminal; the
+  cause is at the end of `pipeline.error`. On a successful run that file holds only banners,
+  warnings and notes.
+
+## Rates and sizes
+
+- `-F INS,DEL`: fixed rates per bp per generation. Expected events per step = rate × genome
+  bp × `-st`; 1e-9 on 100 Mb gives ~1,000 insertions per 10,000 generations.
+- `-ir`, `-dr`, `-br`: variable rates, per intact copy-and-paste TE, per unit of
+  disrupted-gene weight, per TE of the starting genome. Births (`-br`) happen only with
+  variable rates.
+- Equal insertion and deletion rates do not hold genome size steady: deletions favour long
+  TEs (`-k`, default 10) and an excised LTR-RT leaves a solo-LTR 95% of the time (`-sr`). A
+  50 Mb genome at `-F 5e-10,5e-10` lost 3.6% in 50,000 generations.
+- The defaults (`-sz 400Mb`, `-ir 1e-8`, `-dr 1e-7`) give almost no events in short runs
+  (10 insertions in 20,000 generations).
+- `-sz` takes a kb, Mb or Gb suffix. `-ge` must be a multiple of `-st`. On a small genome,
+  give `-P`: without it every bundled CDS (28.6 Mb) is inserted.
+- The paper's `-TiTv 10` is `-TsTv 10` here.
+
+## Time and memory (Apple M2 Pro)
+
+- Burn-in of 100 Mb: ~18 s, 0.6 GB. A 50 Mb genome over five 10,000-generation steps: ~40 s.
+- `--postproc` dates LTR-RTs with Kmer2LTR and takes far longer than the simulation: ~14 min
+  per ~1,900 intact LTR-RTs on 8 threads, for the starting genome and the last generation
+  (`-pgs`). It can be added later with `--continue --postproc` and the same `-ge`.
+
+## Resuming
+
+`--continue` with a larger `-ge` extends a run; give the run's `-st` and its `-s` if one was
+set. Options left out keep the run's values (library, ratios, rates, mutation and deletion
+settings, from `printe_state.tsv`); options given change the steps that follow.
+`pipeline.log` lists the settings kept and changed.
+
+## Outputs
+
+- `gen<N>_final.fasta` and `gen<N>_final.bed` per step, `gen<N>_final.lib` for the last one.
+  BED column 7 is an element ID, `e<G>.<K>`, shared by the pieces of one element (G: the
+  generation that inserted it, 0 for the starting genome).
+- `pipeline.report`: insertions and deletions per step.
+- Intact, solo and fragment counts without `--postproc`:
+  `python -m printe.te_classify survey --bed gen<N>_final.bed`.
+- Benchmark: `printe-benchmark -pass_scn calls.pass -bed truth.bed --printe-intact -r 0.9`.
+  PASS lines are `chr:start..end`, 1-based; `docs/benchmarking.md` has GFF3 and BED
+  converters. F1 of about 0.9 or more is the usable bar.
+
+## macOS
+
+`zcat file.gz` fails on macOS; `gunzip -c file.gz` works.
+
+## Working on PrinTE's code
+
+`CONTRIBUTING.md`: `pip install -e '.[dev]'`, `make ltr-mutator`, `make lint` (ruff and
+shellcheck), `make test-fast` (seconds), `make test` (adds end-to-end runs, minutes).

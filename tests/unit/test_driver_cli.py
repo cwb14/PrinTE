@@ -82,6 +82,87 @@ def test_invalid_options_keep_the_logs(finished):
     assert logs_untouched(finished)
 
 
+def stopped_run(d):
+    """d as a run stopped after generation 100 leaves it, and a snapshot of every file."""
+    (d / "printe_state.tsv").write_text(
+        "# PrinTE run state, read by --continue\nformat\t1\nversion\t1.0.4\nmaster_seed\t7\n"
+        "step\t100\nbirth_N0\t12\nstart_fasta\tburnin.fasta\nstart_bed\tburnin.bed\n"
+        "last_gen\t100\noption\t--clean_lib\ttiny_TE.lib\n")
+    for name in ("burnin.fasta", "burnin.bed", "gen100_final.fasta", "gen100_final.bed",
+                 "gen100_final.lib", "gen100_cutpaste_debt.tsv", "gen100_mut.txt"):
+        (d / name).write_text(f"{name} as the run left it\n")
+    return {p.name: p.read_bytes() for p in d.iterdir()}
+
+
+@pytest.mark.parametrize("opt,nxt", [("-t", "--continue"), ("-sz", "-cn"), ("-cl", "-r"),
+                                     ("-F", "--continue"), ("-md", "--postproc"), ("-s", "-x")])
+def test_an_option_never_takes_the_next_option_as_its_value(finished, opt, nxt):
+    # -t --continue once read "--continue" as the thread count, ran as a fresh run and
+    # deleted the state of the run in the folder.
+    before = stopped_run(finished)
+    p = printe(finished, "-ge", "300", "-st", "100", "-s", "7", opt, nxt)
+    assert p.returncode != 0
+    assert p.out == f"Error: {opt} needs a value, not the option '{nxt}'.\n", p.out
+    assert {q.name: q.read_bytes() for q in finished.iterdir()} == before
+
+
+@pytest.mark.parametrize("args,message", [
+    (("-sz",), "Error: -sz needs a value.\n"),
+    (("-r", ""), "Error: -r needs a value.\n"),
+    (("-i", "-weird.fa"), "Error: -i needs a value, not '-weird.fa', which reads as an option; "
+                          "give a file whose name starts with a dash as ./-weird.fa.\n"),
+], ids=["last_word", "empty", "dash_file"])
+def test_a_missing_value_stops_before_anything_is_touched(finished, args, message):
+    p = printe(finished, *TINY, "-ge", "100", "-st", "100", *args)
+    assert p.returncode != 0 and p.out == message, p.out
+    assert logs_untouched(finished)
+
+
+@pytest.mark.parametrize("opt,value,name,what", [
+    ("-t", "0", "--threads", "a whole number above 0"),
+    ("-t", "2.5", "--threads", "a whole number above 0"),
+    ("-cn", "two", "--chr_number", "a whole number above 0"),
+    ("-pgs", "1.5", "--pergen_select", "a whole number above 0"),
+    ("-cb", "-1", "--chromatin_buffer", "a whole number, 0 or more"),
+    ("-m", "0", "--mutation_rate", "a number above 0"),
+    ("-ir", "abc", "--insert_rate", "a number, 0 or more"),
+    ("-dr", "-1e-3", "--delete_rate", "a number, 0 or more"),
+    ("-TsTv", "1e", "--TsTv", "a number, 0 or more"),
+    ("-k", "x", "--k", "a number"),
+    ("-sr", "150", "--solo_rate", "a number from 0 to 100"),
+    ("-P", "101", "--cds_percent", "a number from 0 to 100"),
+    ("-md", "k2p", "--model", "raw, K2P or JC69"),
+    ("-sz", "100M", "--size", "a genome size such as 500kb"),
+    ("-sz", "0Mb", "--size", "a genome size such as 500kb"),
+])
+def test_every_value_is_checked_before_the_logs(finished, opt, value, name, what):
+    # a bad -md or -pgs once skipped LTR-RT dating with exit 0; a bad -sz failed after the
+    # TE library was processed
+    p = printe(finished, *with_value(TINY, opt, value), "-ge", "100", "-st", "100")
+    assert p.returncode != 0
+    assert p.out.startswith(f"Error: {name} (") and what in p.out and p.out.count("\n") == 1, p.out
+    assert logs_untouched(finished)
+
+
+def test_good_values_in_every_notation_pass_the_checks(rundir):
+    # 1.3E-8 (as Groovy writes it), a negative length bias and a thread count with a
+    # leading zero all pass; the run then stops at the missing library, before any work.
+    args = with_value(with_value(with_value(TINY, "-t", "02"), "-cl", "missing.lib"), "-k", "-2")
+    p = printe(rundir, *args, "-m", "1.3E-8", "-TsTv", "2", "-sr", "100", "-md", "JC69",
+               "-ge", "100", "-st", "100")
+    assert p.returncode != 0
+    assert "missing.lib" in p.out and "must be" not in p.out, p.out
+    assert no_work_done(rundir)
+
+
+def test_every_option_value_goes_through_take():
+    # A value option assigned "$2" directly would take the next option as its value.
+    src = (REPO / "PrinTE.sh").read_text()
+    loop = src.split('while [[ $# -gt 0 ]]; do\n  key="$1"', 1)[1].split("\ndone\n", 1)[0]
+    assert '"$2"' not in loop
+    assert loop.count('take ') >= 40
+
+
 @pytest.mark.parametrize("flag", ["-v", "--version"])
 def test_version_anywhere_on_the_line(finished, flag):
     p = printe(finished, "-ge", "100", "-st", "100", flag)

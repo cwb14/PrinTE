@@ -148,6 +148,24 @@ from 1.0.3 for the same seed; see [Results change for existing seeds](#results-c
 
 ### Fixed
 
+- `--continue` keeps the run's settings: the library (`-i`/`-cl`), ratios (`-r`), rates,
+  mutation and deletion settings are kept in `printe_state.tsv` (`option` lines), and an
+  option left out takes the run's value, not PrinTE's default (a resumed custom run fell back
+  to the bundled library and ratios, and a fixed-rate run to variable rates). Options given
+  change the steps that follow and are kept; the log lists both.
+- `--continue` resumes this run, not another: `printe_state.tsv` records the last completed
+  generation (`last_gen`), and later `gen*_final` files (a step cut off, or another run's left
+  in the folder) are overwritten as the steps reach them and left out of post-processing and
+  `printe-grid purge`. It trusted the largest `gen*_final` file, so a killed run in a reused
+  folder resumed as the other run, or said it had nothing to do. A step cut off is redone
+  whatever it left; a state that names missing files, or a burn-in that never finished, stops
+  the run with what to do.
+- An option missing its value (`-t --continue`, or `-sz` last) stops the run before anything is
+  read or written; it took the next word as the value and could run as a fresh run, deleting
+  the state of the run in the folder. Every value is checked before the logs open (`-t`, `-cn`,
+  `-m`, the rates, `-sr`, `-k`, `-md`, `-pgs`, `-sz`, ...), so a bad `-sz` or `-md` no longer
+  fails after work started or skips LTR-RT dating with exit 0. An unknown option prints one
+  line instead of the whole help.
 - Deletions remove exactly the TE (they left its last base). Solo-LTRs form only from intact
   LTR-RTs at least twice their LTR length (a shorter one duplicated DNA), and also from LTR-RTs
   nested in genes, as the Methods describe. Deleting a nested TE rejoins its host with its tags

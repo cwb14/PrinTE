@@ -158,6 +158,33 @@ def test_every_printe_option_the_docs_use_is_in_the_help():
     assert not unknown, f"not in printe -h: {unknown}"
 
 
+# --- the notes for AI assistants ------------------------------------------------------
+
+AGENT_NOTES = ROOT / ".github" / "AGENTS.md"
+
+
+def test_the_readme_points_ai_assistants_to_their_notes_out_of_sight():
+    # An HTML comment: GitHub does not show it, an assistant reading the file does.
+    text = README.read_text()
+    m = re.search(r"<!--(.*?)-->", text, re.S)
+    assert m and ".github/AGENTS.md" in m.group(1), "no comment naming .github/AGENTS.md"
+    assert AGENT_NOTES.is_file()
+    shown = re.sub(r"<!--.*?-->", "", text, flags=re.S)
+    assert "AGENTS.md" not in shown and "AI assistant" not in shown
+
+
+def test_every_printe_option_the_agent_notes_name_is_in_the_help():
+    src = (ROOT / "PrinTE.sh").read_text()
+    known = set(re.findall(OPTION, src.split("print_help() {", 1)[1].split("\nEOF", 1)[0]))
+    spans = re.findall(r"`([^`]+)`", AGENT_NOTES.read_text())
+    named = {s for s in spans if re.fullmatch(OPTION, s)}
+    for s in spans:
+        if s.startswith(("printe ", "./printe.sif ")):
+            named.update(re.findall(OPTION, s))
+    assert len(named) >= 12, sorted(named)
+    assert named <= known, sorted(named - known)
+
+
 def _bullet(label, page=SIMULATOR):
     """The text of the page's bullet that opens with **label**."""
     m = re.search(rf"\*\*{re.escape(label)}\*\*(.*?)(?= - \*\*`|$)", _flat(page))

@@ -67,6 +67,22 @@ def test_final_generation_is_the_largest_final_fasta(tmp_path):
     assert grid_utils.final_generation(empty) is None
 
 
+def test_final_generation_is_the_last_one_the_run_state_names(tmp_path):
+    # gen300 is another run's, left in the folder: the run state names this run's last one.
+    for name in ("gen100_final.fasta", "gen200_final.fasta", "gen300_final.fasta"):
+        (tmp_path / name).write_text("x")
+    state = tmp_path / "printe_state.tsv"
+    state.write_text("# PrinTE run state, read by --continue\nformat\t1\nlast_gen\t200\n"
+                     "option\t--fix\t5e-6,1e-6\n")
+    assert grid_utils.final_generation(tmp_path) == 200
+    # a run state at generation 0 (a run that never completed a step) has none
+    state.write_text("format\t1\nlast_gen\t0\n")
+    assert grid_utils.final_generation(tmp_path) is None
+    # a state without last_gen (an earlier PrinTE's): the largest gen*_final.fasta
+    state.write_text("format\t1\nmaster_seed\t7\n")
+    assert grid_utils.final_generation(tmp_path) == 300
+
+
 # ---- harvest ---------------------------------------------------------------------------------
 
 def _fasta(path, n):

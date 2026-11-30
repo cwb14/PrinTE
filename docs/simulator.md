@@ -34,7 +34,8 @@ start it from. Run `printe` on its own for a short menu, or `printe -h` for ever
   ```
 
 - **Extend a finished run**, here with new rates: in the same directory, give a larger `-ge`,
-  the run's own `-st` (and `--seed`, if you set one) and `--continue`
+  the run's own `-st` (and `--seed`, if you set one) and `--continue`. Options you leave out,
+  such as the library and ratios, keep the run's values
   ([Resuming and extending a run](run-folder.md#resuming-and-extending-a-run)):
 
   ```bash
@@ -246,9 +247,10 @@ shaped by genome composition, selection, and chromatin.
 - **`--fasta` / `--bed`** - start from your own genome + PrinTE-format BED (skips the burn-in;
   see [Starting from your own genome](#starting-from-your-own-genome)).
 - **`--continue`** - resume from the last completed generation in the working directory. Combine
-  with a larger `--generation_end` (and new rates) to **extend** a finished run; with unchanged
-  settings it gives the same genome as an uninterrupted run. Give the run's own `--seed` and
-  `--step`: PrinTE checks them against `printe_state.tsv` and stops if they differ. Details,
+  with a larger `--generation_end` (and new rates) to **extend** a finished run; left alone it
+  gives the same genome as an uninterrupted run. Give the run's own `--seed` and `--step`:
+  PrinTE checks them against `printe_state.tsv` and stops if they differ. Options you leave
+  out (library, ratios, rates, mutation and deletion settings) keep the run's values. Details,
   also for folders of earlier PrinTE versions:
   [Resuming and extending a run](run-folder.md#resuming-and-extending-a-run).
 - **`--model`** - substitution model for LTR-RT dating (`raw`, `K2P`, `JC69`; default `K2P`).
