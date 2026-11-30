@@ -135,6 +135,20 @@ only runs whose `pipeline.log` says they completed, and says why it skips the ot
 early, or still running or failed). Build the **reference** table the same way on your real
 genome.
 
+```bash
+# from the folder holding the insertion_rates_* run folders, with ltr_peel.sif beside it
+LTR_PEEL_SIF=ltr_peel.sif THREADS=8 bash /path/to/PrinTE/scripts/discover_ltr.sh
+```
+
+With PrinTE's container and no clone, fetch the script and the proteins it gives LTR_peel
+first:
+
+```bash
+curl -LO https://raw.githubusercontent.com/cwb14/PrinTE/v1.0.4/scripts/discover_ltr.sh
+apptainer exec printe.sif cat "$(apptainer exec printe.sif python -m printe.paths TAIR10.pep.fa.gz)" > TAIR10.pep.fa.gz
+LTR_PEEL_SIF=ltr_peel.sif PROTEINS=TAIR10.pep.fa.gz THREADS=8 bash discover_ltr.sh
+```
+
 ### Step 3 - score and visualize
 
 ```bash

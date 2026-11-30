@@ -33,6 +33,7 @@ RELEASE_FILE = re.compile(
     r"https://github\.com/([\w.-]+)/([\w.-]+)/releases/download/([^/\s]+)/([^\s)\"'}`]+)")
 CLONE_REF = re.compile(
     r"--branch\s+(\S+)\s+https://github\.com/([\w.-]+)/([\w.-]+?)(?:\.git)?(?=[\s)`]|$)")
+RAW_FILE = re.compile(r"https://raw\.githubusercontent\.com/[\w.-]+/[\w.-]+/[^/\s]+/[^\s)\"'`]+")
 
 
 def tracked_files():
@@ -57,6 +58,8 @@ def find_refs(files):
                 refs.setdefault(("image", m.group(0)), []).append(f"{rel}:{n}")
             for m in RELEASE_FILE.finditer(line):
                 refs.setdefault(("release file", m.group(0)), []).append(f"{rel}:{n}")
+            for m in RAW_FILE.finditer(line):
+                refs.setdefault(("pinned file", m.group(0)), []).append(f"{rel}:{n}")
             for m in CLONE_REF.finditer(line):
                 tag, owner, repo = m.groups()
                 ref = f"github.com/{owner}/{repo} {tag}"
@@ -109,7 +112,7 @@ def git_ref_exists(ref):
 
 
 CHECKS = {"image": image_exists, "release file": release_file_exists,
-          "git tag/branch": git_ref_exists}
+          "pinned file": release_file_exists, "git tag/branch": git_ref_exists}
 
 
 def main(argv=None):

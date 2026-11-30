@@ -39,9 +39,11 @@ directory, which `apptainer cache clean` empties. Apptainer makes your current d
 visible inside the image, so results land where you ran the command.
 
 In the guides, wherever you see `printe`, type `./printe.sif` instead (or the full
-path to it, if you are working in a different directory). PrinTE's other commands run
-through Apptainer: `apptainer exec printe.sif printe-benchmark ...` (likewise `printe-grid`,
-`printe-score`, `printe-track1` and `python -m printe...`).
+path to it, if you are working in a different directory). Put it in front of PrinTE's other
+commands too: `./printe.sif printe-benchmark ...` (likewise `printe-grid`, `printe-score`,
+`printe-track1`, `python -m printe...` and `Rscript`). Some guides write this as
+`apptainer exec printe.sif printe-benchmark ...`, which is the same; that form also takes
+`-B /path` to show the image a folder outside your current one and `$HOME`.
 
 <details>
 <summary><b>Optional:</b> type <code>printe</code> from anywhere instead of <code>./printe.sif</code></summary>
@@ -70,9 +72,10 @@ of your conda environment on `PATH` and would shadow the other copy.
 
 ## 2. From source - if you want to read or change the code
 
-This route needs `mamba` (or `conda`). No `mamba` yet? Install
-[Miniforge](https://conda-forge.org/download/) first: one installer, no admin rights, then
-open a new terminal. The environment takes about 2 minutes and 3 GB of disk.
+This route needs `mamba` (or `conda`). No `mamba` yet? On a cluster, try
+`module load conda` (`module avail conda` lists what yours has). Elsewhere, install
+[Miniforge](https://conda-forge.org/download/): one installer, no admin rights, then open a
+new terminal. The environment takes 2 to 15 minutes to build and about 3 GB of disk.
 
 ```bash
 git clone --depth 1 https://github.com/cwb14/PrinTE.git
@@ -97,13 +100,39 @@ or directory`, you have a leftover launcher from route 1 shadowing this install.
 ## 3. Nextflow - if you want to run many parameter sets, or use a cluster
 
 ```bash
-mamba install -y -c bioconda nextflow
+mamba create -y -n nextflow -c conda-forge -c bioconda nextflow    # needs Nextflow 23.10 or newer
+conda activate nextflow
 
 nextflow run cwb14/PrinTE -profile test,conda
 ```
 
 That downloads the pipeline from GitHub and runs a small test simulation, so you do not
 need to clone anything. See [the Nextflow pipeline](nextflow.md) for real runs.
+
+## On a cluster
+
+The login node, where you land when you connect, is for small things such as the README's
+check. Run anything longer as a batch job, so it gets its own cores and keeps running after
+you log out. With Slurm, save this as `run_printe.sh` next to `printe.sif`, change the
+`printe` line to your run, and submit it with `sbatch run_printe.sh`:
+
+```bash
+#!/bin/bash
+#SBATCH --job-name=printe
+#SBATCH --cpus-per-task=8          # the same number as -t below
+#SBATCH --mem=4G                   # about 4 x genome size, plus 1 GB
+#SBATCH --time=4:00:00
+##SBATCH --account=YOUR_ACCOUNT    # remove one '#' if your cluster asks for these
+##SBATCH --partition=YOUR_PARTITION
+# from source: type printe in place of ../printe.sif, and run sbatch after conda activate PrinTE
+mkdir -p my_run && cd my_run
+../printe.sif -sz 135Mb -cn 5 -P 20 -itp 21 -ir 1e-6 -dr 4e-6 -ge 30000 -st 10000 -t 8
+```
+
+`squeue -u $USER` shows whether it is waiting or running; what it prints goes to
+`slurm-<job number>.out`. If your home folder is small, keep the image and Apptainer's
+download cache elsewhere: `export APPTAINER_CACHEDIR=$SCRATCH/.apptainer` (or your
+cluster's equivalent of `$SCRATCH`) before `apptainer pull`.
 
 ## Not available yet
 

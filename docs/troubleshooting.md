@@ -207,6 +207,14 @@ uninterrupted run to the same generation. Two things still change the output: th
 version (1.0.4 draws differently from 1.0.3 for the same seed), and the platform, since the
 C++ libraries of Linux and macOS turn the same random numbers into mutations differently.
 
+### Nextflow: "stickied on revision", a version warning, or `conda` not found
+
+PrinTE's pipeline needs Nextflow 23.10 or newer; an older one (a cluster's module, often)
+warns that the version does not match and can fail later. Install a current one into its own
+environment ([Nextflow](nextflow.md#try-it)). If a run says the project is "stickied on
+revision", add `-r main` (or a release, `-r v1.0.4`). `-profile conda` needs `conda` on your
+`PATH`: activate an environment first.
+
 ### The grid search cannot find sbatch
 
 `printe-grid init --slurm-submit` and `python -m printe.grid.run_loop` submit jobs from

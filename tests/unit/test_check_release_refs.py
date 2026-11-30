@@ -23,6 +23,7 @@ def test_finds_images_tags_and_release_files():
                         'v1.0.4/full_results.tar.gz}\n'),
         ("printe.def", "From: ghcr.io/cwb14/printe:{{ VERSION }}\n"
                        "#  apptainer pull docker://ghcr.io/cwb14/printe:1.0.4\n"),
+        ("grid.md", "curl -LO https://raw.githubusercontent.com/cwb14/PrinTE/v1.0.4/scripts/x.sh\n"),
     ]
     refs = mod.find_refs(files)
     assert refs == {
@@ -30,6 +31,8 @@ def test_finds_images_tags_and_release_files():
         ("git tag/branch", "github.com/cwb14/PrinTE v1.0.4"): ["README.md:2"],
         ("release file", "https://github.com/cwb14/PrinTE/releases/download/v1.0.4/"
                          "full_results.tar.gz"): ["steps/10.sh:1"],
+        ("pinned file", "https://raw.githubusercontent.com/cwb14/PrinTE/v1.0.4/scripts/x.sh"):
+            ["grid.md:1"],
     }
 
 

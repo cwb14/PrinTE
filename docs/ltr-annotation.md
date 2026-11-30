@@ -15,7 +15,8 @@ simulated insertions resemble the real elements of your genome. The companion to
 [LTR_peel](https://github.com/cwb14/LTR_peel) does the annotation, and the Kmer2LTR tool inside
 the LTR_peel image builds the library and dates the LTRs.
 
-Get LTR_peel as a container image:
+Get LTR_peel as a container image (1.1 GB; the download takes a few minutes and shows little
+progress):
 
 ```bash
 apptainer pull ltr_peel.sif docker://ghcr.io/cwb14/ltr_peel:sha-fa36482
@@ -25,7 +26,8 @@ apptainer pull ltr_peel.sif docker://ghcr.io/cwb14/ltr_peel:sha-fa36482
 pass, the right setting for PrinTE. `--proteins` is a protein FASTA from a relative, which keeps
 genes from being called as elements (the bundled `data/TAIR10.pep.fa.gz` works for most plant
 genomes). LTR_peel's defaults drop candidates made mostly of low-complexity sequence and
-re-check where each element ends:
+re-check where each element ends. It needs about 9 GB of memory; on a cluster, run it as a
+batch job ([On a cluster](install.md#on-a-cluster)):
 
 ```bash
 ./ltr_peel.sif --genome mygenome.fa --proteins data/TAIR10.pep.fa.gz \

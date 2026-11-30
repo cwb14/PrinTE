@@ -14,6 +14,7 @@ import hashlib
 import io
 import json
 import math
+import os
 import pickle
 import random as stdlib_random
 import re
@@ -1006,6 +1007,11 @@ def _submit_hint(scheduler, submit_path) -> str:
         return f"nohup bash {chunks} > {chunks.parent / 'submit_chunks.log'} 2>&1 &"
     if scheduler == "slurm":
         return f"sbatch {submit_path}"
+    # Inside the container image, the launcher's tasks need the image's Python too: run
+    # it through Apptainer, which names the image it is running in.
+    image = os.environ.get("APPTAINER_CONTAINER") or os.environ.get("SINGULARITY_CONTAINER")
+    if image:
+        return f"nohup apptainer exec {image} bash {submit_path} > submit.log 2>&1 &"
     return f"nohup bash {submit_path} > submit.log 2>&1 &"
 
 

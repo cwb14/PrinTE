@@ -23,9 +23,13 @@ line of `steps/06_burnin.sh`.
 
 ## Running it
 
-- Container: `./printe.sif <options>` runs `printe`; the other tools run as
-  `apptainer exec printe.sif printe-grid ...` (also `printe-score`, `printe-benchmark`,
-  `printe-track1`).
+- Container: `./printe.sif <options>` runs `printe`; `./printe.sif printe-grid ...` (or
+  `apptainer exec printe.sif printe-grid ...`) runs another tool (also `printe-score`,
+  `printe-benchmark`, `printe-track1`, `python`, `Rscript`). The image sees the current folder
+  and `$HOME`; `apptainer exec -B /path ...` for other folders. A grid round started from
+  the image must be launched through it (`printe-grid init` prints that command).
+- Clusters: the login node only for checks; runs as Slurm jobs (`docs/install.md#on-a-cluster`
+  has a template). LTR_peel needs ~9 GB of memory.
 - Source: `mamba env create -f environment.yml && conda activate PrinTE && pip install -e .`.
   The first evolution run builds `ltr_mutator` with the environment's compiler and OpenMP
   (Homebrew's libomp is used only outside the conda environment); `--burnin_only` does not.

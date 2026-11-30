@@ -16,8 +16,8 @@ and the rates that make it expand or erode.
 - one genome assembly, rebuilt as a digital replica: by PrinTE, from an LTR_peel annotation of
   your genome, or by [TEgenomeSimulator](https://github.com/Plant-Food-Research-Open/TEgenomeSimulator),
   as in the paper ([Build a digital replica](#1-build-a-digital-replica));
-- PrinTE ([install](install.md)). The commands below run from a clone; for the container, see
-  [Grid search](grid-search.md).
+- PrinTE ([install](install.md)). With the container, type `./printe.sif` in place of
+  `printe` and in front of PrinTE's other commands (`printe-track1`, `python -m printe...`).
 
 **Runs on** a Linux server or cluster: building the replica runs LTR_peel or
 TEgenomeSimulator, which need Linux, and the search runs 100 or more simulations.
@@ -65,19 +65,52 @@ living genome's own numbers instead:
 1. Find your genome's intact LTR-RTs with LTR_peel ([Annotating LTR-RTs](ltr-annotation.md)):
    `my_genome_depth0_clean_ltr.tsv` and `my_genome_depth0_clean_ltr.fa`.
 2. Build a library of your genome's elements, `lib_clean.fa`, and their superfamily weights,
-   `ratios.tsv`, as the tutorial's
-   [Step 5](../examples/arabidopsis/README.md#step-5-build-the-te-library) does from one table
-   instead of several: Kmer2LTR's perfect copies of your LTR-RTs, one filler family that
-   supplies the TE fragments (MITE/DTA there), and
-   `printe-track1 ratios --ltr-tables my_genome_depth0_clean_ltr.tsv --filler MITE/DTA -o ratios.tsv`.
-3. Build the replica:
+   `ratios.tsv` (as the tutorial's
+   [Step 5](../examples/arabidopsis/README.md#step-5-build-the-te-library) does for several
+   species). In the folder holding the step 1 files and `ltr_peel.sif`:
+
+```bash
+# Perfect copies of your LTR-RTs (both LTRs identical, as if just inserted), made by
+# Kmer2LTR inside LTR_peel's image: writes my_genome_k2l.perfect_5p.fa
+apptainer exec ltr_peel.sif env PYTHONPATH=/opt/ltr_peel/tools/Kmer2LTR/src \
+    python -m kmer2ltr my_genome_depth0_clean_ltr.fa -o my_genome_k2l.tsv --perfect-ltr-rt 5p -t 8
+# One family that supplies the TE fragments: the first MITE/DTA of PrinTE's bundled library
+gzip -dc "$(python -m printe.paths maize_rice_arab_curated_TE.lib.gz)" \
+  | awk '/^>/ {n = split($1, a, "#"); keep = !found && n > 1 && a[n] == "MITE/DTA"; found = found || keep} keep' > filler.fa
+# The library (other letters than A, C, G, T become T) and each superfamily's weight
+cat my_genome_k2l.perfect_5p.fa filler.fa > lib.fa
+python -m printe.util.fix_non_ATGC lib.fa > lib_clean.fa
+printe-track1 ratios --ltr-tables my_genome_depth0_clean_ltr.tsv --filler MITE/DTA -o ratios.tsv
+```
+
+<details>
+<summary>The same with PrinTE's container</summary>
+
+```bash
+apptainer exec ltr_peel.sif env PYTHONPATH=/opt/ltr_peel/tools/Kmer2LTR/src \
+    python -m kmer2ltr my_genome_depth0_clean_ltr.fa -o my_genome_k2l.tsv --perfect-ltr-rt 5p -t 8
+apptainer exec printe.sif cat "$(apptainer exec printe.sif python -m printe.paths maize_rice_arab_curated_TE.lib.gz)" \
+  | gzip -dc \
+  | awk '/^>/ {n = split($1, a, "#"); keep = !found && n > 1 && a[n] == "MITE/DTA"; found = found || keep} keep' > filler.fa
+cat my_genome_k2l.perfect_5p.fa filler.fa > lib.fa
+./printe.sif python -m printe.util.fix_non_ATGC lib.fa > lib_clean.fa
+./printe.sif printe-track1 ratios --ltr-tables my_genome_depth0_clean_ltr.tsv --filler MITE/DTA -o ratios.tsv
+```
+
+In step 3, likewise put `./printe.sif` in front of `printe-track1`, and type `./printe.sif`
+in place of `printe`.
+
+</details>
+
+3. Build the replica. Set `-cn`, `-P`, `-ftp` and `-TsTv` to your genome's values first (below
+   the block):
 
 ```bash
 # your genome's size (SIZE), its % in intact LTR-RTs (ITP), and their ages as -mb bins
 eval "$(printe-track1 burnin-args --genome my_genome.fa \
     --ltr-table my_genome_depth0_clean_ltr.tsv --out-bins replica.LTR.bins.freq)"
 printe --burnin_only -sz "$SIZE" -itp "$ITP" -mb replica.LTR.bins.freq \
-    -cn 10 -P 20 -ftp 30 -TsTv 2.0 -cl lib_clean.fa -r ratios.tsv -t 16
+    -cn 10 -P 20 -ftp 30 -TsTv 2.0 -cl lib_clean.fa -r ratios.tsv -t 8
 cp burnin.fasta replica.fa && cp burnin.bed replica.bed
 ```
 
@@ -127,10 +160,11 @@ the file and line, and nothing is written.
 
 ### Check that it loads
 
-Either way, one short step from the replica should run cleanly:
+Either way, one short step from the replica should run cleanly (for TEgenomeSimulator's
+replica, first make its `ratios.tsv` as described at the start of section 2):
 
 ```bash
-printe -f replica.fa -b replica.bed -cl lib_clean.fa -ge 100000 -st 100000 -t 8
+printe -f replica.fa -b replica.bed -cl lib_clean.fa -r ratios.tsv -ge 100000 -st 100000 -t 8
 ```
 
 ## 2. Scan for the stability regime

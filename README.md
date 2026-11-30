@@ -47,9 +47,10 @@ long it takes.
 
 ## Install
 
-**On a Mac, or on Linux without Apptainer**, install with conda: about 2 minutes and 3 GB of
-disk. No `mamba` yet? Install [Miniforge](https://conda-forge.org/download/) first (no admin
-rights needed), then open a new terminal.
+**On a Mac, or on Linux without Apptainer**, install with conda: 2 to 15 minutes and 3 GB of
+disk. No `mamba` yet? On a cluster, try `module load conda`; elsewhere, install
+[Miniforge](https://conda-forge.org/download/) (no admin rights needed) and open a new
+terminal.
 
 ```bash
 git clone --depth 1 https://github.com/cwb14/PrinTE.git
@@ -73,12 +74,14 @@ apptainer pull printe.sif docker://ghcr.io/cwb14/printe:1.0.4
 ```
 
 You should see `PrinTE 1.0.4`. Wherever these pages say `printe`, type the image's path
-(`./printe.sif` here); PrinTE's other commands run as
-`apptainer exec printe.sif printe-benchmark ...`.
+(`./printe.sif` here), and put it in front of PrinTE's other commands:
+`./printe.sif printe-benchmark ...`.
 
-Nextflow, a shortcut that lets you type `printe` instead of `./printe.sif`, and the systems
-we test on: [Install](docs/install.md). Budget about four times your genome's size in memory
-([details](docs/troubleshooting.md#how-much-memory-do-i-need)).
+On a cluster, run anything longer than the check below as a batch job:
+[On a cluster](docs/install.md#on-a-cluster) has a template. Nextflow, a shortcut that lets
+you type `printe` instead of `./printe.sif`, and the systems we test on are in
+[Install](docs/install.md). Budget about four times your genome's size in memory, and at
+least 1 GB ([details](docs/troubleshooting.md#how-much-memory-do-i-need)).
 
 ## Check that it works
 
@@ -89,11 +92,12 @@ mkdir printe_check && cd printe_check
 printe -sz 100Mb -cn 1 -P 4 -itp 10 -F 1e-9,1e-9 -ge 10000 -st 10000
 ```
 
-With the container, type `../printe.sif` in place of `printe`.
+With the container, type `../printe.sif` in place of `printe` (the image is in the folder
+above).
 
 This builds a 100 Mb test genome (one chromosome, 4% genes, 10% intact TEs), then evolves it
 for 10,000 generations. The very first run takes about a minute, as it compiles a small
-helper program; later runs take 26 s (0.6 GB of memory, 2023 MacBook Pro). `burnin.stat`
+helper program; later runs take about 25 s (0.6 GB of memory, 2023 MacBook Pro). `burnin.stat`
 describes the starting genome:
 
 ```

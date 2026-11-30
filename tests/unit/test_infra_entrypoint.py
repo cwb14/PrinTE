@@ -30,6 +30,12 @@ CASES = [
     (["/bin/sh", "-c", "echo shell ran"], "shell ran"),
     (["env", "X=1", "sh", "-c", "echo shell ran $X"], "shell ran 1"),
     (["/usr/bin/env", "X=1", "sh", "-c", "echo shell ran $X"], "shell ran 1"),
+    # PrinTE's other commands run as given: ./printe.sif printe-benchmark ..., python -m ...
+    (["printe", "--version"], "printe [--version]"),
+    (["printe-benchmark", "-h"], "printe-benchmark [-h]"),
+    (["printe-grid", "harvest"], "printe-grid [harvest]"),
+    (["python", "-m", "printe.paths"], "python [-m] [printe.paths]"),
+    (["Rscript", "x.R"], "Rscript [x.R]"),
     # an absolute path to a program runs it, as Fusion's launcher starts a task
     (["{launcher}", "bash", "-c", "echo shell ran"], "launcher: shell ran"),
     # an absolute path to anything else is an argument of printe
@@ -60,8 +66,10 @@ def image(tmp_path):
     runs its arguments, a data file, a folder and a path that does not exist."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    (bin_dir / "printe").write_text(
-        '#!/bin/sh\nprintf printe\nfor a in "$@"; do printf " [%s]" "$a"; done\necho\n')
+    for tool in ("printe", "printe-benchmark", "printe-grid", "python", "Rscript"):
+        (bin_dir / tool).write_text(
+            f'#!/bin/sh\nprintf {tool}\nfor a in "$@"; do printf " [%s]" "$a"; done\necho\n')
+        (bin_dir / tool).chmod(0o755)
     activator = tmp_path / "activate.sh"
     activator.write_text('#!/bin/sh\nexec "$@"\n')
     launcher = tmp_path / "opt" / "launcher"
