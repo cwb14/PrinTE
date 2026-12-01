@@ -2,7 +2,7 @@
 
 Notable changes to PrinTE. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
-## [1.0.4] - unreleased
+## [1.0.4] - 2026-12-01
 
 This release fixes the simulator's model and bookkeeping, so a run gives different results
 from 1.0.3 for the same seed; see [Results change for existing seeds](#results-change-for-existing-seeds).

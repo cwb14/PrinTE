@@ -32,6 +32,7 @@ authors:
 repository-code: https://github.com/cwb14/PrinTE
 license: GPL-3.0-or-later
 version: 1.0.4
+date-released: '2026-12-01'
 keywords:
   - transposable elements
   - genome evolution
