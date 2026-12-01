@@ -14,9 +14,13 @@ missed and the calls it made up.
 **You need** PrinTE ([install](install.md)) and your tool. PrinTE ships with a TE library and
 genes, so you supply nothing else.
 
+**Runs on** a Mac or Linux; a laptop is enough to simulate and score. Your tool runs wherever
+it normally does: LTR_peel, EDTA and LTR_retriever, for example, need Linux.
+
 **Time and compute:** under a minute and under 1 GB of memory to simulate a 100 Mb genome on a
-laptop, plus your tool's own run time. LTR_peel, for one, took 31 min with 16 threads on a
-45 Mb simulated genome.
+laptop, plus your tool's own run time. LTR_peel, for one, took 2.5 min with 8 threads and
+8.5 GB of memory on a 40 Mb genome made as in step 1, and 31 min with 16 threads on the
+tutorial's 45 Mb ancestor, which is 30% TE fragments.
 
 > Fitting your clade's TE rates? The [Ancestor → present](track1-past-to-present.md) guide
 > already benchmarks LTR_peel on your own simulated ancestor (tutorial Step 7). This page is for
@@ -53,8 +57,8 @@ generations, for 30,000 generations:
 printe -f burnin.fasta -b burnin.bed -cl lib_clean.fa -F 1e-9,1e-9 -ge 30000 -st 10000
 ```
 
-It took 28 s and left 669 intact LTR-RTs, about 2,300 solo-LTRs and 378 pieces of TEs nested in
-others. Annotate `gen30000_final.fasta` and use `gen30000_final.bed` as the answer key. `-F`
+It took 28 s and left 669 intact LTR-RTs, about 2,300 solo-LTRs and 378 TEs nested in genes
+or other TEs. Annotate `gen30000_final.fasta` and use `gen30000_final.bed` as the answer key. `-F`
 sets the insertion and deletion rates per bp per generation; raise them, or `-ge`, for a more
 crowded genome. On this genome, trust recall more than precision: see
 [Reading the score](#reading-the-score).
@@ -62,14 +66,27 @@ crowded genome. On this genome, trust recall more than precision: see
 ## 2. Run your tool
 
 Run your tool on `burnin.fasta` (or `gen30000_final.fasta`) exactly as you run it on real
-genomes. For LTR_peel, the tool we use, see [Annotating LTR-RTs](ltr-annotation.md) and give it
-`--out_prefix burnin`: it writes `burnin_depth0_clean_ltr.tsv`, which step 4 reads as it is.
+genomes. For LTR_peel, the tool we use (Linux with Apptainer; on a cluster, run it as a batch
+job with 8 cores and 16 GB of memory, see [On a cluster](install.md#on-a-cluster)):
+
+```bash
+apptainer pull ltr_peel.sif docker://ghcr.io/cwb14/ltr_peel:sha-fa36482    # once; a few minutes
+cp "$(python -m printe.paths TAIR10.pep.fa.gz)" .                         # proteins, so genes are not called
+./ltr_peel.sif --genome burnin.fasta --proteins TAIR10.pep.fa.gz \
+    --max-rounds 1 --no-plots --threads 8 --out_prefix burnin
+```
+
+With PrinTE's container, copy the proteins out of the image instead:
+`apptainer exec printe.sif cat "$(apptainer exec printe.sif python -m printe.paths TAIR10.pep.fa.gz)" > TAIR10.pep.fa.gz`.
+LTR_peel writes `burnin_depth0_clean_ltr.tsv`, which step 4 reads as it is
+([more on LTR_peel](ltr-annotation.md)).
 
 ## 3. Turn the calls into a list
 
 `printe-benchmark` reads a **PASS list**: one call per line, whose first column is
-`chrom:start..end`, counted from 1 with both ends included. Other columns are ignored.
-LTR_peel's table is one already. From other formats:
+`chrom:start..end` (or `chrom:start-end`), counted from 1 with both ends included. Other
+columns, and lines starting with `#`, are ignored. LTR_peel's table is one already: skip to
+step 4. From other formats:
 
 ```bash
 # From a GFF3 of whole, structurally intact elements: for EDTA, its *.EDTA.intact.gff3,
@@ -88,11 +105,15 @@ two and the sequence name last, counted from 1.
 
 ```bash
 printe-benchmark -pass_scn calls.pass -bed burnin.bed --printe-intact -r 0.9
+# LTR_peel's table is the list itself:
+printe-benchmark -pass_scn burnin_depth0_clean_ltr.tsv -bed burnin.bed --printe-intact -r 0.9
 ```
 
-From the container, run it as `apptainer exec printe.sif printe-benchmark ...`. For LTR_peel on
-the tutorial's simulated ancestor ([Step 7](../examples/arabidopsis/README.md#step-7-check-ltr_peel-on-the-simulated-ancestor)),
-it printed:
+With the container, put `./printe.sif` in front: `./printe.sif printe-benchmark ...`. For
+LTR_peel on the tutorial's simulated ancestor
+([Step 7](../examples/arabidopsis/README.md#step-7-check-ltr_peel-on-the-simulated-ancestor)),
+it printed the following; on this page's genome the counts differ (it has 1,317 intact
+LTR-RTs):
 
 ```text
 Subset BED via --printe-intact: 1393 intact LTR-RT entries
@@ -126,7 +147,7 @@ FDR       = 0.0075   (1 - precision)
   interpret any result that rests on it.
 
 **See the mistakes.** Add `-print unique-bed` to list the true LTR-RTs your tool missed, or
-`-print unique-input` to list its false calls. Load them into a genome browser next to
+`-print unique-input` to list its false calls (add `| cut -f1` to see only where they are). Load them into a genome browser next to
 `burnin.fasta` and `burnin.bed` to see what tripped it up.
 
 ## Other TE classes
@@ -141,4 +162,6 @@ printe-benchmark -pass_scn calls.pass -bed truth_helitron.bed -r 0.9
 ```
 
 The class names are those of the TE library's headers, listed in `ratios.tsv`
-([Bundled files](simulator.md#bundled-files)).
+([Bundled files](simulator.md#bundled-files)). Score other classes on a fresh genome
+(step 1): in an evolved one, a TE line also names the TE it sits in (`...;NESTED_IN:...`), so
+this `grep` catches TEs nested inside the class as well.

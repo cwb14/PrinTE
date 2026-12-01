@@ -22,6 +22,25 @@ tail -40 pipeline.error
 grep 'Running:' pipeline.log | tail -5     # the last command that started
 ```
 
+### My run was interrupted (Ctrl-C, a closed terminal, a time limit)
+
+Run the same command again, in the same folder, with `--continue` added. PrinTE keeps every
+generation it finished and redoes only the step that was cut off, so the result is the same
+as a run that was never interrupted. When PrinTE is stopped it says which to do on the
+terminal and at the end of `pipeline.error`; a traceback just above that line comes from the
+step that was stopped and can be ignored. If the starting genome was not finished, there is
+nothing to continue: run the command again without `--continue`.
+
+### `apptainer: command not found`
+
+- **On a Mac:** Apptainer does not run on macOS. Install PrinTE from source
+  ([Install](install.md), route 2) to run it on the Mac. The guides that need Apptainer
+  ([Ancestor → present](track1-past-to-present.md) and its tutorial) run on a Linux server.
+- **On a Linux server or cluster:** load it first (`module load apptainer`; if that fails,
+  `module spider apptainer` lists what your cluster has), or install it into your own space
+  with `mamba install -y -c conda-forge apptainer`. If it sits in a conda environment that is
+  not active, give the tutorial its full path: `APPTAINER=/path/to/apptainer bash run_all.sh`.
+
 ### How much memory do I need?
 
 Every genome-touching step loads the whole genome into memory, and the excision step
@@ -68,7 +87,7 @@ rm ~/.local/bin/printe
 ```
 
 If you did mean to use the container, the message means Apptainer is not available in this
-shell - load the module that provides it, or `mamba install -y -c conda-forge apptainer`.
+shell - load the module that provides it, or `mamba install -y -c conda-forge apptainer` (Linux only).
 You can always skip the launcher entirely and run the image directly as
 `/full/path/to/printe.sif --burnin_only ...`.
 
@@ -91,11 +110,17 @@ apptainer build --fakeroot --ignore-subuid --build-arg VERSION=1.0.4 printe_1.0.
 PrinTE compiles the point-mutation binary on first use rather than shipping one, so a
 clone works on any libc. It needs a C++17 compiler with OpenMP.
 
+PrinTE's conda environment holds both (on macOS, its compiler still needs Apple's command
+line tools, which `git` asks to install the first time you use it). Build it by hand to see
+the error:
+
 ```bash
-mamba install cxx-compiler          # Linux, no root needed
-brew install libomp                 # macOS, alongside Xcode command line tools
-make ltr-mutator                    # build it explicitly
+conda activate PrinTE
+make ltr-mutator
 ```
+
+Outside the conda environment, install a compiler (`mamba install cxx-compiler` on Linux, no
+root needed) and, on macOS, OpenMP from Homebrew (`brew install libomp`).
 
 If you already have a binary somewhere, point at it and skip the build:
 
@@ -181,6 +206,14 @@ split across threads. A run extended with `--continue` gives the same genome as 
 uninterrupted run to the same generation. Two things still change the output: the PrinTE
 version (1.0.4 draws differently from 1.0.3 for the same seed), and the platform, since the
 C++ libraries of Linux and macOS turn the same random numbers into mutations differently.
+
+### Nextflow: "stickied on revision", a version warning, or `conda` not found
+
+PrinTE's pipeline needs Nextflow 23.10 or newer; an older one (a cluster's module, often)
+warns that the version does not match and can fail later. Install a current one into its own
+environment ([Nextflow](nextflow.md#try-it)). If a run says the project is "stickied on
+revision", add `-r main` (or a release, `-r v1.0.4`). `-profile conda` needs `conda` on your
+`PATH`: activate an environment first.
 
 ### The grid search cannot find sbatch
 

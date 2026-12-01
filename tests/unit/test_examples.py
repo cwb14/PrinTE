@@ -496,6 +496,77 @@ def test_run_all_rejects_unknown_option():
     assert "--from" in r.stderr
 
 
+# ---- the platform check: run_all.sh and step 00 stop before writing anything when this
+# computer cannot run the tutorial (not Linux, no Apptainer, a standard tool missing)
+
+PLATFORM_TOOLS = ("curl", "awk", "gzip", "md5sum", "sha256sum", "tar")
+
+
+def _platform_bin(tmp_path, os_name="Linux", tools=PLATFORM_TOOLS, runners=("apptainer",)):
+    """A PATH holding only a stand-in uname, the given tools and image runners, and the
+    real dirname that config.sh needs."""
+    b = tmp_path / "platform_bin"
+    b.mkdir()
+    (b / "dirname").symlink_to(shutil.which("dirname"))
+    stubs = {"uname": f"#!/bin/sh\necho {os_name}\n"}
+    stubs.update({name: "#!/bin/sh\nexit 0\n" for name in (*tools, *runners)})
+    for name, body in stubs.items():
+        (b / name).write_text(body)
+        (b / name).chmod(0o755)
+    return b
+
+
+def _check_platform(bindir, **extra_env):
+    script = f'source "{EX / "config.sh"}"\ncheck_platform\necho "passed: $PRINTE"'
+    env = {"PATH": str(bindir), "HOME": os.environ.get("HOME", "/tmp"), **extra_env}
+    return subprocess.run(["/bin/bash", "-c", script], capture_output=True, text=True, env=env)
+
+
+def _fresh_example(tmp_path):
+    ex = tmp_path / "arabidopsis"
+    shutil.copytree(EX, ex, ignore=shutil.ignore_patterns("work", "*.sif", "full_results"))
+    return ex
+
+
+@pytest.mark.parametrize("entry", [["run_all.sh"], ["steps/00_get_tools.sh"]])
+def test_tutorial_stops_on_macos_before_writing_anything(tmp_path, entry):
+    ex = _fresh_example(tmp_path)
+    bindir = _platform_bin(tmp_path, os_name="Darwin")
+    r = subprocess.run(["/bin/bash", *[str(ex / e) for e in entry]], capture_output=True,
+                       text=True, env={"PATH": str(bindir), "HOME": os.environ.get("HOME", "/tmp")})
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "Linux" in r.stderr and "not on macOS" in r.stderr and "Nothing was changed" in r.stderr
+    assert "README.md" in r.stderr
+    assert not (ex / "work").exists(), "the check wrote work/ before stopping"
+
+
+def test_tutorial_names_the_fixes_when_apptainer_is_missing(tmp_path):
+    r = _check_platform(_platform_bin(tmp_path, runners=()))
+    assert r.returncode == 1
+    assert "module load apptainer" in r.stderr and "APPTAINER=/path/to/apptainer" in r.stderr
+    assert "passed" not in r.stdout
+
+
+def test_tutorial_finds_apptainer_by_path_or_uses_singularity(tmp_path):
+    full = tmp_path / "elsewhere" / "apptainer"
+    full.parent.mkdir()
+    full.write_text("#!/bin/sh\nexit 0\n")
+    full.chmod(0o755)
+    by_path = _check_platform(_platform_bin(tmp_path, runners=()), APPTAINER=str(full))
+    assert by_path.returncode == 0, by_path.stderr
+    assert f"passed: {full} exec -B" in by_path.stdout
+    (tmp_path / "platform_bin").rename(tmp_path / "used")
+    singularity = _check_platform(_platform_bin(tmp_path, runners=("singularity",)))
+    assert singularity.returncode == 0, singularity.stderr
+    assert "passed: singularity exec -B" in singularity.stdout
+
+
+def test_tutorial_names_missing_standard_tools(tmp_path):
+    r = _check_platform(_platform_bin(tmp_path, tools=("curl", "awk", "gzip", "tar")))
+    assert r.returncode == 1
+    assert "md5sum sha256sum" in r.stderr and "Nothing was changed" in r.stderr
+
+
 def _bash_config(lines, extra_env=None):
     env = {"PATH": os.environ["PATH"], "HOME": os.environ.get("HOME", "/tmp")}
     env.update(extra_env or {})
@@ -933,7 +1004,7 @@ def test_all_runs_carries_each_runs_round():
 
 README = EX / "README.md"
 STEP_LABELS = ("What it does", "Run", "You'll see", "What it means", "For your species")
-TOOL_PREFIXES = ("$PRINTE", "$LTR_PEEL", "$KMER2LTR", "apptainer", "printe", "curl")
+TOOL_PREFIXES = ("$PRINTE", "$LTR_PEEL", "$KMER2LTR", "$APPTAINER", "printe", "curl")
 # The interpretation after Step 10 has the step layout without **Run** (no script of its own)
 FIT_SECTION = "What the fit tells you"
 FIT_LABELS = ("What it does", "You'll see", "What it means", "For your species")
@@ -1010,11 +1081,17 @@ def test_readme_has_no_placeholders():
 
 
 def test_main_readme_and_track1_doc_link_the_tutorial():
-    for doc, link in ((ROOT / "README.md", "(examples/arabidopsis/)"),
-                      (ROOT / "docs" / "track1-past-to-present.md", "(../examples/arabidopsis/)")):
-        top = "\n".join(doc.read_text().splitlines()[:20])
-        assert link in top, f"{doc.name}: no link to the tutorial near the top"
-        assert (doc.parent / link.strip("()")).is_dir()
+    # The README links it from its goal table (Ancestor -> present, before Install), not as
+    # the first stop: it runs on a Linux server only. The guide links it near its top.
+    readme = (ROOT / "README.md").read_text()
+    goals = readme.split("## What do you want to do?", 1)[1].split("\n## ", 1)[0]
+    row = next(line for line in goals.splitlines() if "track1-past-to-present.md" in line)
+    assert "(examples/arabidopsis/)" in row, "the Ancestor -> present row does not link the tutorial"
+    assert "Linux" in row, "the Ancestor -> present row does not say it runs on Linux"
+    guide = ROOT / "docs" / "track1-past-to-present.md"
+    top = "\n".join(guide.read_text().splitlines()[:20])
+    assert "(../examples/arabidopsis/)" in top, "track1 guide: no link to the tutorial near the top"
+    assert (ROOT / "examples" / "arabidopsis").is_dir()
 
 
 def test_readme_opens_with_the_headline_figure():

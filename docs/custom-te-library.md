@@ -27,7 +27,7 @@ To assemble a library by hand instead, a few helpers are provided:
   k-mer/alignment steps don't choke (streams large files; writes to stdout):
 
   ```bash
-  zcat custom.lib.gz | python -m printe.util.fix_non_ATGC - > my_TE.lib
+  gzip -dc custom.lib.gz | python -m printe.util.fix_non_ATGC - > my_TE.lib
   ```
 
 Provide the result via `--TE_lib my_TE.lib` (PrinTE processes it and writes a cleaned

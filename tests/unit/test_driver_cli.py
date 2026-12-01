@@ -421,3 +421,29 @@ def test_subprocesses_import_this_checkout(tmp_path):
     out = subprocess.run([sys.executable, "-c", "import printe; print(printe.__file__)"],
                          cwd=tmp_path, capture_output=True, text=True, check=True).stdout
     assert Path(out.strip()).resolve().is_relative_to((REPO / "src").resolve()), out
+
+
+# ---- messages a first-time user meets: each says what to do next ----
+
+def test_continue_in_a_folder_without_a_run_says_so(tmp_path):
+    p = printe(tmp_path, "-ge", "400", "-st", "100", "-F", "1e-9,1e-9", "--continue")
+    assert p.returncode == 1
+    assert "there is no PrinTE run in this folder" in p.stderr
+    assert "folder of the run you want to extend" in p.stderr
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_missing_generations_name_the_fix_without_the_whole_help(rundir):
+    p = printe(rundir, *TINY)
+    assert p.returncode == 1
+    assert "give -ge" in p.stderr and "--burnin_only" in p.stderr
+    assert len(p.out.splitlines()) <= 2, p.out          # no help text scrolling the error away
+    assert no_work_done(rundir)
+
+
+def test_a_size_with_a_space_is_refused_before_any_work(rundir):
+    args = with_value(TINY, "-sz", "20 kb")
+    p = printe(rundir, "--burnin_only", *args)
+    assert p.returncode == 1
+    assert "no spaces inside the value" in p.stderr
+    assert no_work_done(rundir)

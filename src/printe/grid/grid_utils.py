@@ -166,6 +166,11 @@ def validate_inputs(args):
     Light validation: ensure required script/files exist (as typed),
     so tab-completion helps users catch mistakes early.
     """
+    if getattr(args, "printe_script", "") is None:
+        # The PrinTE.sh the printe command runs: this checkout's, an installed one, or
+        # the container's. It exits with where it looked when there is none.
+        from printe._cli import _pipeline
+        args.printe_script = str(_pipeline())
     te_lib = getattr(args, "te_lib", None)
     clean_lib = getattr(args, "clean_lib", None)
     lib_label = "--clean-lib" if clean_lib else "--te-lib"
@@ -407,7 +412,19 @@ done
 echo "[INFO] Launched ${{#PIDS[@]}} background task(s). PIDs: ${{PIDS[*]}}"
 echo "[INFO] Per-task logs: $LOGDIR/task_<i>.{{out,err}}"
 echo "[INFO] Waiting for all tasks to finish..."
-wait
+# A run that stops early, outside the size band, still exits 0; any other exit is a
+# failure, named here so a round that ran nothing does not pass for a finished one.
+FAILED=0
+for i in "${{!PIDS[@]}}"; do
+  if ! wait "${{PIDS[$i]}}"; then
+    FAILED=$((FAILED + 1))
+    echo "[ERROR] task $i failed; see $LOGDIR/task_$i.err" >&2
+  fi
+done
+if (( FAILED )); then
+  echo "[ERROR] $FAILED of {n_tasks} task(s) failed: $(date)" >&2
+  exit 1
+fi
 echo "[INFO] All tasks complete: $(date)"
 """
 

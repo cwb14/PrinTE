@@ -19,6 +19,10 @@ while (( $# )); do
   esac
 done
 
+# shellcheck source=config.sh
+source config.sh
+check_platform
+
 for script in steps/[0-9][0-9]_*.sh; do
   step=$(basename "$script"); step=${step%%_*}
   (( 10#$step < 10#$from || 10#$step > 10#$until )) && continue

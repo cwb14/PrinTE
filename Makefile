@@ -13,19 +13,25 @@ VERSION := $(shell sed -n 's/^__version__ = "\(.*\)"/\1/p' src/printe/__init__.p
 
 UNAME := $(shell uname -s)
 ifeq ($(UNAME),Darwin)
-  # Apple clang has no -fopenmp driver flag; it needs libomp from Homebrew and a
-  # static link against it.
-  OMP_PREFIX ?= $(shell brew --prefix libomp 2>/dev/null)
+  # macOS compilers have no OpenMP library of their own. Use the active conda
+  # environment's (llvm-openmp, which environment.yml brings in on macOS), else
+  # Homebrew's libomp. A static libomp.a is linked in when there is one; otherwise the
+  # binary loads libomp.dylib from the prefix it was built against.
+  ifneq ($(wildcard $(CONDA_PREFIX)/include/omp.h),)
+    OMP_PREFIX ?= $(CONDA_PREFIX)
+  else
+    OMP_PREFIX ?= $(shell brew --prefix libomp 2>/dev/null)
+  endif
   CXX        ?= clang++
   OMPFLAGS   := -Xpreprocessor -fopenmp -I$(OMP_PREFIX)/include
-  OMPLIBS    := $(OMP_PREFIX)/lib/libomp.a
+  OMPLIBS    := $(if $(wildcard $(OMP_PREFIX)/lib/libomp.a),$(OMP_PREFIX)/lib/libomp.a,-L$(OMP_PREFIX)/lib -lomp -Wl,-rpath,$(OMP_PREFIX)/lib)
 else
   CXX      ?= g++
   OMPFLAGS := -fopenmp
   OMPLIBS  :=
 endif
 
-.PHONY: all ltr-mutator test test-fast lint fetch-data docker apptainer clean help
+.PHONY: all ltr-mutator test test-fast lint check-release fetch-data docker apptainer clean help
 
 help:
 	@echo "PrinTE $(VERSION)"
@@ -33,6 +39,7 @@ help:
 	@echo "  make test          run the full test suite"
 	@echo "  make test-fast     skip the end-to-end tests"
 	@echo "  make lint          ruff + shellcheck"
+	@echo "  make check-release check that every image, tag and file the docs pin exists"
 	@echo "  make fetch-data    download the optional LTR-RT exemplar database into data/"
 	@echo "  make docker        build the container image"
 	@echo "  make apptainer     build a .sif from the published image"
@@ -47,7 +54,7 @@ ltr-mutator: $(MUTATOR)
 $(MUTATOR): $(SRC)
 	@mkdir -p $(dir $@)
 ifeq ($(UNAME),Darwin)
-	@test -n "$(OMP_PREFIX)" || { echo "libomp not found. Run: brew install libomp"; exit 1; }
+	@test -f "$(OMP_PREFIX)/include/omp.h" || { echo "OpenMP (libomp) not found. Activate PrinTE's conda environment, which includes it, or run: brew install libomp"; exit 1; }
 endif
 	$(CXX) -std=c++17 -O3 $(OMPFLAGS) $< -o $@.tmp$$$$ $(OMPLIBS) && mv -f $@.tmp$$$$ $@
 
@@ -60,6 +67,9 @@ test-fast: ltr-mutator
 lint:
 	ruff check src tests
 	shellcheck -S warning -x $(SHELL_SCRIPTS)
+
+check-release:
+	python3 scripts/check_release_refs.py
 
 # Next to the bundled libraries, where printe.paths looks. The database is attached to
 # the v1.0.0 release only (38,009,345 bytes). It is downloaded beside the target and

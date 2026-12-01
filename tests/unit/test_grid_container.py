@@ -50,3 +50,30 @@ def test_modules_import_and_run_under_dash_m():
         r = subprocess.run([sys.executable, "-m", mod, "--help"],
                            capture_output=True, text=True)
         assert r.returncode == 0, r.stderr
+
+
+def test_local_launcher_fails_when_a_task_fails(tmp_path):
+    # A container user who runs the printed launcher on the host has no `python` there:
+    # every task fails at once, and the round must say so, not "All tasks complete".
+    sh = tmp_path / "slurm_grid" / "submit_array.sh"
+    write_local_array_script(sh, _args(), tmp_path / "combos.tsv", 2,
+                             tmp_path / "guided_search.py", 2)
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "python").write_text("#!/bin/sh\nexit 3\n")
+    (fake / "python").chmod(0o755)
+    env = {"PATH": f"{fake}:/usr/bin:/bin"}
+    r = subprocess.run(["bash", str(sh)], cwd=tmp_path, capture_output=True, text=True, env=env)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "2 of 2 task(s) failed" in r.stderr and "All tasks complete" not in r.stdout
+    assert "task 0 failed; see slurm_logs/task_0.err" in r.stderr
+
+
+def test_init_inside_the_image_says_to_launch_through_it(monkeypatch, tmp_path):
+    from printe.grid import guided_search as gs
+    monkeypatch.setenv("APPTAINER_CONTAINER", "/scratch/me/printe.sif")
+    hint = gs._submit_hint("local", tmp_path / "slurm_grid" / "submit_array.sh")
+    assert hint.startswith("nohup apptainer exec /scratch/me/printe.sif bash "), hint
+    monkeypatch.delenv("APPTAINER_CONTAINER")
+    monkeypatch.delenv("SINGULARITY_CONTAINER", raising=False)
+    assert gs._submit_hint("local", tmp_path / "s.sh").startswith("nohup bash ")

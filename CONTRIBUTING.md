@@ -57,6 +57,20 @@ gives birth and deletes. The output does not depend on `-t`.
 If the hashes change, say so and explain why. If they should not have changed, that is a
 bug in the change.
 
+## Releasing
+
+The docs pin exact versions (the container image, the tutorial's git tag, its results
+file), so they work only once the release exists. A user whose first command fails rarely
+comes back, so check before and after:
+
+1. `make check-release` lists every image, tag and release file the docs name. Before
+   tagging, only the new version's own may be missing.
+2. Push the tag `vX.Y.Z`. The Release workflow runs the full test suite, then pushes
+   that version's image to `ghcr.io/cwb14/printe`.
+3. Attach the release files the docs name (e.g. `full_results.tar.gz` for the tutorial's
+   Step 10) to the GitHub release.
+4. `make check-release` again: everything must be found.
+
 ## Design notes
 
 Two decisions that look like oversights but are not. Please do not "fix" them without

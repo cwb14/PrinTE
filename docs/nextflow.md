@@ -9,8 +9,11 @@ scatters a parameter sweep across whatever the executor gives it.
 
 ### Try it
 
-You need Nextflow itself first - `mamba install -y -c bioconda nextflow`. Then, from any
-directory:
+You need Nextflow 23.10 or newer (`nextflow -version`). On a cluster, `module avail nextflow`
+may list one; if not, or if it is older, put it in an environment of its own:
+`mamba create -y -n nextflow -c conda-forge -c bioconda nextflow`, then
+`conda activate nextflow` (no `mamba`? see [Install](install.md#2-from-source---if-you-want-to-read-or-change-the-code)).
+Then, from any directory:
 
 ```bash
 nextflow run cwb14/PrinTE -profile test,conda

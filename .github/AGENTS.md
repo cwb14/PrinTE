@@ -23,12 +23,16 @@ line of `steps/06_burnin.sh`.
 
 ## Running it
 
-- Container: `./printe.sif <options>` runs `printe`; the other tools run as
-  `apptainer exec printe.sif printe-grid ...` (also `printe-score`, `printe-benchmark`,
-  `printe-track1`).
+- Container: `./printe.sif <options>` runs `printe`; `./printe.sif printe-grid ...` (or
+  `apptainer exec printe.sif printe-grid ...`) runs another tool (also `printe-score`,
+  `printe-benchmark`, `printe-track1`, `python`, `Rscript`). The image sees the current folder
+  and `$HOME`; `apptainer exec -B /path ...` for other folders. A grid round started from
+  the image must be launched through it (`printe-grid init` prints that command).
+- Clusters: the login node only for checks; runs as Slurm jobs (`docs/install.md#on-a-cluster`
+  has a template). LTR_peel needs ~9 GB of memory.
 - Source: `mamba env create -f environment.yml && conda activate PrinTE && pip install -e .`.
-  On macOS the first evolution run builds `ltr_mutator` and needs Homebrew's OpenMP
-  (`brew install libomp`); `--burnin_only` does not.
+  The first evolution run builds `ltr_mutator` with the environment's compiler and OpenMP
+  (Homebrew's libomp is used only outside the conda environment); `--burnin_only` does not.
 - A run writes into the working directory: one new, empty folder per run.
 - A read-only checkout: `PRINTE_CACHE=<writable folder>` moves the `ltr_mutator` build and
   the Kmer2LTR clone there.
@@ -43,6 +47,10 @@ line of `steps/06_burnin.sh`.
 - A failure during the run prints only `Error running <module>.py` on the terminal; the
   cause is at the end of `pipeline.error`. On a successful run that file holds only banners,
   warnings and notes.
+- An interrupted run (Ctrl-C, SIGTERM, SIGHUP) exits 130 and prints, on the terminal and at
+  the end of both logs, `Interrupted. To pick up where it stopped, ...`: usually the same
+  command with `--continue` added (identical result to an uninterrupted run), or, if the
+  burn-in had not finished, the same command again without it.
 
 ## Rates and sizes
 
@@ -64,13 +72,15 @@ line of `steps/06_burnin.sh`.
 
 - Burn-in of 100 Mb: ~18 s, 0.6 GB. A 50 Mb genome over five 10,000-generation steps: ~40 s.
 - `--postproc` dates LTR-RTs with Kmer2LTR and takes far longer than the simulation: ~14 min
-  per ~1,900 intact LTR-RTs on 8 threads, for the starting genome and the last generation
-  (`-pgs`). It can be added later with `--continue --postproc` and the same `-ge`.
+  per ~1,900 intact LTR-RTs on 8 threads (37 min for two genomes of ~3,800 on 10 threads),
+  for the starting genome and the last generation (`-pgs`). It can be added later with
+  `--continue --postproc` and the same `-ge`. The first `--postproc` from source clones
+  Kmer2LTR, so it needs internet.
 
 ## Resuming
 
-`--continue` with a larger `-ge` extends a run; give the run's `-st` and its `-s` if one was
-set. Options left out keep the run's values (library, ratios, rates, mutation and deletion
+`--continue` with a larger `-ge` extends a run, run from that run's folder (elsewhere it stops:
+"there is no PrinTE run in this folder"); give the run's `-st` and its `-s` if one was set. Options left out keep the run's values (library, ratios, rates, mutation and deletion
 settings, from `printe_state.tsv`); options given change the steps that follow.
 `pipeline.log` lists the settings kept and changed.
 
@@ -88,7 +98,7 @@ settings, from `printe_state.tsv`); options given change the steps that follow.
 
 ## macOS
 
-`zcat file.gz` fails on macOS; `gunzip -c file.gz` works.
+`zcat file.gz` fails on macOS; `gzip -dc file.gz` works everywhere.
 
 ## Working on PrinTE's code
 

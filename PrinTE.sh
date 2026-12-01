@@ -174,15 +174,28 @@ ensure_mutator() {
   local cxx tmp_bin="${bin}.tmp$$"
   local -a build_cmd
   if [[ "$OS" == "Darwin" ]]; then
-    # Apple clang needs libomp from Homebrew; it has no -fopenmp driver flag.
+    # macOS compilers have no OpenMP library of their own: use the conda environment's,
+    # else Homebrew's libomp, as the Makefile does.
     cxx="${CXX:-clang++}"
-    local omp
-    omp="$(brew --prefix libomp 2>/dev/null)"
-    if [[ -z "$omp" ]]; then
-      echo "Error: libomp not found. Install it with 'brew install libomp'." | tee -a "$ERR"
+    local omp=""
+    local -a omp_lib
+    if [[ -n "${CONDA_PREFIX:-}" && -f "${CONDA_PREFIX}/include/omp.h" ]]; then
+      omp="$CONDA_PREFIX"
+    else
+      omp="$(brew --prefix libomp 2>/dev/null)"
+    fi
+    if [[ -z "$omp" || ! -f "${omp}/include/omp.h" ]]; then
+      echo "Error: building ltr_mutator needs OpenMP (libomp), and none was found. Run PrinTE" \
+           "inside its conda environment (conda activate PrinTE), which includes it, or" \
+           "install it with Homebrew: brew install libomp." | tee -a "$ERR"
       exit 1
     fi
-    build_cmd=("$cxx" -std=c++17 -O3 -Xpreprocessor -fopenmp "-I${omp}/include" "$src" -o "$tmp_bin" "${omp}/lib/libomp.a")
+    if [[ -f "${omp}/lib/libomp.a" ]]; then
+      omp_lib=("${omp}/lib/libomp.a")
+    else
+      omp_lib=("-L${omp}/lib" -lomp "-Wl,-rpath,${omp}/lib")
+    fi
+    build_cmd=("$cxx" -std=c++17 -O3 -Xpreprocessor -fopenmp "-I${omp}/include" "$src" -o "$tmp_bin" "${omp_lib[@]}")
   else
     cxx="${CXX:-g++}"
     if ! command -v "$cxx" &>/dev/null; then
@@ -483,7 +496,7 @@ Common workflows:
   printe --burnin_only -sz 100Mb -cn 1 -P 4 -itp 10
 
   # Forward-evolve for 30,000 generations, sampling every 10,000:
-  printe -sz 135Mb -cn 5 -P 25 -itp 21 -ir 1e-6 -dr 4e-6 -ge 30000 -st 10000 -t 20
+  printe -sz 135Mb -cn 5 -P 20 -itp 21 -ir 1e-6 -dr 4e-6 -ge 30000 -st 10000 -t 8
 
   # Start from your own genome instead of a burn-in:
   printe -f genome.fasta -b genome.bed -ge 20000 -st 10000
@@ -596,7 +609,7 @@ Examples:
   printe --burnin_only -sz 100Mb -cn 1 -P 4 -itp 10
 
   # Variable-rate forward simulation
-  printe -sz 135Mb -cn 5 -P 25 -itp 21 -ir 1.1e-6 -dr 4e-6 -br 1e-7 -m 7e-9 -ge 40000 -st 10000 -t 20
+  printe -sz 135Mb -cn 5 -P 20 -itp 21 -ir 1.1e-6 -dr 4e-6 -br 1e-7 -m 7e-9 -ge 40000 -st 10000 -t 8
 
   # Fixed-rate run, then extend it with new rates via --continue
   printe -sz 113Mb -cn 20 -P 20 -itn 6000 -F 3e-11,5e-11 -ge 300000 -st 100000 -t 10
@@ -938,8 +951,8 @@ python -c 'import sys; sys.exit(int(sys.argv[1]) >= 2**64)' "$seed" ||
 iterations=0
 if [[ "$burnin_only" -eq 0 ]]; then
   if [[ -z "$step" || -z "$generation_end" ]]; then
-    echo "Error: Both --step and --generation_end must be provided for the looping phase." >&2
-    print_help
+    echo "Error: give -ge (the last generation) and -st (generations per step) to evolve the" \
+         "genome, or --burnin_only to stop after building it. printe -h lists every option." >&2
     exit 1
   fi
   ge_value="$(positive_int "$generation_end")" ||
@@ -1042,6 +1055,8 @@ import sys
 from printe.synthetic_genome import parse_size
 
 try:
+    if any(c.isspace() for c in sys.argv[1]):
+        raise ValueError("no spaces inside the value: write 100Mb, not 100 Mb.")
     bp = parse_size(sys.argv[1])
 except Exception as e:  # noqa: BLE001 - any failure is a bad size
     sys.exit(str(e) or type(e).__name__)
@@ -1065,6 +1080,9 @@ last_gen=0
 postproc_only=0
 not_the_runs=()
 if [[ "$cont_flag" -eq 1 ]]; then
+  if [[ ! -f "$STATE" && ! -f burnin.fasta ]] && ! compgen -G 'gen*_final.fasta' > /dev/null; then
+    die "--continue: there is no PrinTE run in this folder ($(pwd)). Run it from the folder of the run you want to extend, or leave out --continue to start a new run."
+  fi
   if [[ -f "$STATE" ]]; then
     [[ "$state_seed" == "$seed" ]] ||
       die "--continue: this run was started with --seed ${state_seed} (${STATE}); resume it with -s ${state_seed}, not ${seed}."
@@ -1291,6 +1309,27 @@ else
   echo "Pipeline started at $(date)" > "$LOG"
   echo "Pipeline started at $(date)" > "$ERR"
 fi
+
+# Ctrl-C, a closed session or a scheduler's kill stops the step that is running. Say how
+# to pick up from there, on the terminal and in both logs, so the traceback the stopped
+# step may leave in pipeline.error is explained.
+# The trap can fire while a step's own 2>> pipeline.error is in effect, so the message
+# for the terminal goes to a copy of the script's stderr made here.
+exec 7>&2
+on_interrupt() {
+  trap - INT TERM HUP
+  local how="run the same command again with --continue added; finished generations are kept"
+  if [[ "$burnin_only" -eq 1 || "$postproc_only" -eq 1 ]]; then
+    how="run the same command again"
+  elif [[ -z "${birth_N0:-}" ]]; then
+    how="run the same command again, without --continue (the starting genome was not finished)"
+  fi
+  printf '\nInterrupted. To pick up where it stopped, %s.\n' "$how" >&7
+  printf '=== Interrupted at %s. To pick up where it stopped, %s. ===\n' "$(date)" "$how" |
+    tee -a "$LOG" >> "$ERR"
+  exit 130
+}
+trap on_interrupt INT TERM HUP
 {
   echo "PrinTE version: $(printe_version)"
   echo "Command: ${command_line}"
@@ -1579,7 +1618,7 @@ fi
 
 if [[ "$cont_flag" -eq 1 && "$postproc_only" -eq 0 ]]; then
   if (( last_gen > 0 )); then
-    echo "Resuming from generation $(( start_iter * step )) (iteration $start_iter) based on existing output." | tee -a "$LOG"
+    echo "Continuing from generation ${last_gen}; the next step makes generation $(( start_iter * step ))." | tee -a "$LOG"
   else
     echo "No previous final outputs found; starting from the beginning." | tee -a "$LOG"
   fi

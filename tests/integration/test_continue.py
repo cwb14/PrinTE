@@ -386,3 +386,46 @@ def test_a_purged_run_can_still_be_resumed(tmp_path):
                              re.M).group(1) for x in (d, unpurged)]
     assert accumulated[0] == accumulated[1], accumulated
     assert md5(d / "gen300_final.fasta") == md5(unpurged / "gen300_final.fasta")
+
+
+SLOW_MUTATOR = """#!/bin/sh
+# Passes PrinTE's check, then stands in for a long mutation step: it marks that the step
+# has started and waits to be interrupted.
+case "$1" in
+  -version) echo "ltr_mutator api 3" ;;
+  "") exit 0 ;;
+  *) touch "{marker}"; sleep 120 ;;
+esac
+"""
+
+
+@pytest.mark.slow
+def test_an_interrupted_run_says_how_to_pick_up(tmp_path):
+    # Ctrl-C reaches the whole process group; the stopped step leaves its traceback or
+    # nothing, so PrinTE itself must tell the user what to do, on the terminal and in the logs.
+    import signal
+    import time
+
+    (tmp_path / "run").mkdir()
+    d = _seed_dir(tmp_path / "run")
+    (d / "cp_ratios.tsv").write_text(CP_RATIOS)
+    marker = tmp_path / "step_started"
+    mutator = tmp_path / "ltr_mutator"
+    mutator.write_text(SLOW_MUTATOR.format(marker=marker))
+    mutator.chmod(0o755)
+    env = {k: v for k, v in os.environ.items() if k not in ("PRINTE_CACHE", "PRINTE_MUTATOR_DIR")}
+    env["PRINTE_MUTATOR"] = str(mutator)
+    proc = subprocess.Popen(["bash", str(REPO / "PrinTE.sh"), *GENOME, *EVOLVE, "-ge", "200"],
+                            cwd=d, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True, start_new_session=True)
+    deadline = time.time() + 300
+    while not marker.exists() and proc.poll() is None and time.time() < deadline:
+        time.sleep(0.2)
+    assert marker.exists(), "the run never reached its first mutation step"
+    os.killpg(proc.pid, signal.SIGINT)
+    out, err = proc.communicate(timeout=60)
+    assert proc.returncode == 130, out[-1000:] + err[-1000:]
+    tip = "To pick up where it stopped, run the same command again with --continue added"
+    assert tip in err, err[-1000:]
+    for log in ("pipeline.log", "pipeline.error"):
+        assert "=== Interrupted at " in text(d / log) and tip in text(d / log), log

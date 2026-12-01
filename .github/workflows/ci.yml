@@ -36,10 +36,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install libomp
-        if: runner.os == 'macOS'
-        run: brew install libomp
-
+      # No Homebrew libomp on macOS: the build must work from environment.yml alone,
+      # as it does for a user without Homebrew.
       - uses: mamba-org/setup-micromamba@v2
         with:
           environment-file: environment.yml
@@ -58,7 +56,7 @@ jobs:
 
       # The end-to-end runs are Linux-only: macOS runners are slower and this adds
       # nothing the Linux matrix does not already cover. macOS earns its place by
-      # exercising the clang/libomp build above.
+      # exercising the build with the conda environment's clang and OpenMP above.
       - name: End-to-end tests
         if: runner.os == 'Linux'
         run: PYTHONPATH=src python -m pytest tests -v -m slow

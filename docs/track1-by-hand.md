@@ -5,6 +5,8 @@ tutorial's scripts: for when you run each step yourself, on your own cluster, or
 tables you already have. The [Arabidopsis tutorial](../examples/arabidopsis/) runs these same
 steps for you and shows what each one prints.
 
+**Runs on** a Linux server or cluster with [Apptainer](https://apptainer.org), like the guide.
+
 [Back to the guide](track1-past-to-present.md) · [Back to the README](../README.md)
 
 ---
