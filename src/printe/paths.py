@@ -57,6 +57,7 @@ def config_file(name):
 CONFIG_FILES = ("ratios.tsv", "ratios_ltr_only.tsv")
 DATA_FILES = (
     "maize_rice_arab_curated_TE.lib.gz",
+    "maize_rice_arab_curated_TE.lib.alignments.gz",
     "TAIR10.cds.fa.gz",
     "TAIR10.pep.fa.gz",
     "athrep.updated.fasta_062024.ltr.full.gz",

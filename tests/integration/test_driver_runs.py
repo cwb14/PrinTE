@@ -585,9 +585,9 @@ def test_postprocessing_after_continue_keeps_generation_0(rundir, tmp_path_facto
     run_printe(rundir, *genome, *FIXED, *RUN, "-ge", "100", env=env)
     run_printe(rundir, *genome, *FIXED, *RUN, "-ge", "200", "--continue", "--postproc", env=env)
     log = text(rundir / "pipeline.log")
-    post = log.split("=== Global Post-Processing ===")[-1]
+    post = log.split("=== Summary tables and plots ===")[-1]
     for tool in ("plot_TE_frac", "plot_solo_intact", "stats_report"):
-        line = next(ln for ln in post.splitlines() if ln.startswith(f"Running: python -m printe.util.{tool}"))
+        line = summary_call(post, tool)
         assert "burnin.bed" in line, line
     for name in ("burnin_LTR.tsv", "gen200_final_LTR.tsv", "all_LTR_density.pdf"):
         assert (rundir / name).is_file(), name
@@ -614,9 +614,9 @@ def test_continue_and_postprocessing_use_only_this_runs_generations(
     resumed = log.split("=== Resumed at ")[-1]
     assert re.search(r"^Not this run's completed generations .*: gen200_final\.fasta gen300_final\.fasta\.",
                      resumed, re.M)
-    post = resumed.split("=== Global Post-Processing ===")[-1]
+    post = resumed.split("=== Summary tables and plots ===")[-1]
     for tool in ("plot_TE_frac", "plot_solo_intact", "stats_report", "genome_plot"):
-        line = next(ln for ln in post.splitlines() if ln.startswith(f"Running: python -m printe.util.{tool}"))
+        line = summary_call(post, tool)
         assert "gen200_final." in line and "gen300_final" not in line, line
     assert (rundir / "gen200_final_LTR.tsv").is_file()
     assert not (rundir / "gen300_final_LTR.tsv").exists()
@@ -626,6 +626,14 @@ def test_continue_and_postprocessing_use_only_this_runs_generations(
 
 def snapshot(d):
     return {p.name: md5(p) for p in d.iterdir() if p.is_file()}
+
+
+def summary_call(log, tool):
+    """The words the last summary of this log gave one of its tools (printe.util.summary runs
+    them in one command, ' :: ' between one tool and the next)."""
+    line = [ln for ln in log.splitlines() if ln.startswith("Running: python -m printe.util.summary ")][-1]
+    calls = line.split("printe.util.summary ", 1)[1].split(" :: ")
+    return next(c for c in calls if c.split()[0] == tool)
 
 
 def postproc_only(rundir, factory, args):
@@ -670,7 +678,7 @@ def test_continue_postproc_keeps_a_stopped_runs_status(rundir, tmp_path_factory,
     # generation, so the run is at -ge and stopped early.
     from printe.grid.guided_search import parse_last_projection
     args = (*ltr_genome(rundir), *FIXED, *RUN, "-mxgs", "50000")
-    run_printe(rundir, *args, "-ge", "100", env=env_with(PRINTE_MUTATOR=built_mutator))
+    run_printe(rundir, *args, "-ge", "100", "--no_postproc", env=env_with(PRINTE_MUTATOR=built_mutator))
     log = rundir / "pipeline.log"
     assert run_status(log) == "stopped_early"
     harvested = parse_last_projection(log)
@@ -705,9 +713,9 @@ def test_continue_postproc_keeps_a_run_that_never_logged_its_end_unfinished(
 def test_continue_postproc_on_an_earlier_printes_finished_run_runs_no_legacy_pass(
         rundir, tmp_path_factory, built_mutator):
     args = (*ltr_genome(rundir), *FIXED, *RUN)
-    run_printe(rundir, *args, "-ge", "100", env=env_with(PRINTE_MUTATOR=built_mutator))
+    run_printe(rundir, *args, "-ge", "100", "--no_postproc", env=env_with(PRINTE_MUTATOR=built_mutator))
     # as an earlier PrinTE left it: six-column BEDs with a bare new_TE on a TE of its last
-    # step, and no run state
+    # step, no run state, and no summary
     rows = [ln.split("\t")[:6] for ln in text(rundir / "gen100_final.bed").splitlines()]
     flagged = next(i for i, r in enumerate(rows) if "#" in r[3] and ";" not in r[3])
     (rundir / "gen100_final.bed").write_text("".join(
@@ -816,7 +824,7 @@ def test_postprocessing_of_a_run_from_fasta_and_bed_uses_them_as_generation_0(
     log = text(run / "pipeline.log").split("=== Resumed at ")[-1]
     assert "Pipeline completed at" in log
     for tool in ("plot_TE_frac", "plot_solo_intact", "stats_report"):
-        line = next(ln for ln in log.splitlines() if ln.startswith(f"Running: python -m printe.util.{tool}"))
+        line = summary_call(log, tool)
         assert r"start\ genome.bed" in line and "burnin.bed" not in line, line
     # generation 0 is dated from the starting genome, under the generation-0 label
     assert not (run / "burnin.fasta").exists()
@@ -842,7 +850,7 @@ def test_a_start_named_like_a_generation_is_generation_0_in_postprocessing(
     assert header == ["Category", "gen0000000_final_Count", "gen100_final_Count"], header
     # the start keeps its name in what the plots label it with
     for tool in ("plot_TE_frac", "plot_solo_intact", "stats_report"):
-        line = next(ln for ln in log.splitlines() if ln.startswith(f"Running: python -m printe.util.{tool}"))
+        line = summary_call(log, tool)
         assert "start_gen100_final.bed" in line, line
     for name in ("burnin_LTR.tsv", "gen100_final_LTR.tsv"):
         assert (run / name).is_file(), name
@@ -1017,3 +1025,153 @@ def test_the_help_says_what_the_variable_rates_count():
     assert "per intact TE" not in out and "per-TE rates" not in out
     assert re.search(r"-dr, +--delete_rate RATE .*disrupted-gene weight", out), out
     assert re.search(r"-ir, +--insert_rate RATE .*intact copy-and-paste TE", out), out
+
+
+# --- what the terminal shows, and the summary every run ends with ----------------------------
+
+SUMMARY_FILES = ("stat_overall.tsv", "stat_intact.tsv", "stat_frag.tsv", "percent_TE.pdf",
+                 "percent_TE_pies.pdf", "solo_intact.pdf", "grouped_line_plot.pdf", "genome_size_plot.pdf")
+
+
+def test_a_run_shows_its_milestones_and_ends_with_the_counts(rundir):
+    p = printe(rundir, *GENOME, *FIXED, *RUN, "-ge", "200")
+    assert p.returncode == 0, p.out
+    lines = p.stdout.splitlines()
+    for said in ("=== Phase 1: Burn-in ===", "=== Phase 2: Looping Generations ===",
+                 "----- Generation 100 using seed ", "----- Generation 200 using seed ",
+                 "Pipeline completed at ", "=== Summary tables and plots ==="):
+        assert sum(ln.startswith(said) for ln in lines) == 1, (said, p.stdout)
+    assert "Running:" not in p.stdout and len(lines) < 20, p.stdout
+    # the counts of the starting genome and of the last generation, as stat_overall.tsv has them
+    rows = [ln.split("\t") for ln in text(rundir / "stat_overall.tsv").splitlines()]
+    shown = lines[lines.index("=== Summary tables and plots ===") + 1:]
+    assert shown[0].split() == ["generation", "0", "generation", "200"]
+    assert len(rows) == 6
+    for row, line in zip(rows[1:], shown[1:]):
+        assert line.split() == [*row[0].split(), row[1], row[-1]], line
+    assert lines[-1].startswith("Summary written at ")
+    for name in SUMMARY_FILES:
+        assert (rundir / name).stat().st_size > 0, name
+    assert not (rundir / "all_LTR_density.pdf").exists()  # dating LTR-RTs takes --postproc
+    # the log holds what the terminal leaves out, and everything the terminal showed
+    log = text(rundir / "pipeline.log")
+    assert len(commands(log)) > 10
+    assert all(ln in log for ln in lines)
+    assert unexpected_error_lines(text(rundir / "pipeline.error")) == []
+
+
+def test_verbose_shows_every_steps_command(rundir):
+    p = printe(rundir, *GENOME, *FIXED, *RUN, "-ge", "100", "--verbose")
+    assert p.returncode == 0, p.out
+    assert commands(p.stdout) == commands(text(rundir / "pipeline.log"))
+    assert len(commands(p.stdout)) > 8
+
+
+def test_no_postproc_writes_no_tables_or_plots(rundir):
+    p = printe(rundir, *GENOME, *FIXED, *RUN, "-ge", "100", "--no_postproc")
+    assert p.returncode == 0, p.out
+    assert p.stdout.splitlines()[-1] == "Skipping the summary tables and plots (--no_postproc)."
+    assert not [name for name in SUMMARY_FILES if (rundir / name).exists()]
+    assert (rundir / "gen100_final.fasta").is_file()
+
+
+def test_continue_writes_the_summary_a_finished_run_lacks(rundir):
+    run_printe(rundir, *GENOME, *FIXED, *RUN, "-ge", "200", "--no_postproc")
+    genome = md5(rundir / "gen200_final.fasta")
+    p = printe(rundir, *RUN, "-ge", "200", "--continue", "--no_postproc")
+    assert p.returncode == 0 and "nothing to do" in p.stdout, p.out
+    assert not (rundir / "stat_overall.tsv").exists()
+
+    p = printe(rundir, *RUN, "-ge", "200", "--continue")
+    assert p.returncode == 0, p.out
+    assert "=== The run is already at generation 200: summary only ===" in p.stdout
+    assert p.stdout.splitlines()[-1].startswith("Summary written at ")
+    assert "----- Generation" not in p.stdout  # no step ran
+    for name in SUMMARY_FILES:
+        assert (rundir / name).stat().st_size > 0, name
+    assert md5(rundir / "gen200_final.fasta") == genome
+    assert run_status(rundir / "pipeline.log") == "completed"
+
+    p = printe(rundir, *RUN, "-ge", "200", "--continue")
+    assert p.returncode == 0 and "nothing to do" in p.stdout, p.out
+
+
+def test_a_failed_summary_fails_the_run_and_says_the_genomes_are_complete(tmp_path, built_mutator):
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    shutil.copy(REPO / "PrinTE.sh", checkout / "PrinTE.sh")
+    shutil.copytree(REPO / "src", checkout / "src",
+                    ignore=shutil.ignore_patterns("__pycache__", "*.egg-info"))
+    (checkout / "src" / "printe" / "util" / "plot_solo_intact.py").write_text(
+        "def main():\n    raise RuntimeError('plot_solo_intact stand-in: failing on purpose')\n")
+    run = fresh(tmp_path / "run")
+    p = printe(run, *GENOME, *FIXED, *RUN, "-ge", "100", env=env_with(PRINTE_MUTATOR=built_mutator),
+               script=checkout / "PrinTE.sh")
+    assert p.returncode == 1, p.out
+    assert "The genomes are complete, but the summary failed; see pipeline.error." in p.stdout
+    assert "plot_solo_intact stand-in: failing on purpose" in text(run / "pipeline.error")
+    assert "Error: plot_solo_intact failed." in p.stderr
+    # the tools after the one that failed still ran, and the counts are still shown
+    assert (run / "stat_overall.tsv").is_file() and (run / "genome_size_plot.pdf").is_file()
+    assert any(ln.startswith("Intact TE") for ln in p.stdout.splitlines())
+    assert (run / "gen100_final.fasta").is_file() and (run / "gen100_final.lib").is_file()
+
+
+# --- the processed TE library: kept by --continue, and the bundled one never aligned again ---
+
+RAW_LIB = ("-sz", "60kb", "-cn", "2", "-P", "5", "-itp", "12", "-ftp", "5",
+           "-i", "tiny_TE.lib", "-c", "tiny_cds.fa", "-r", "tiny_ratios.tsv")
+
+
+def resumed_log(rundir):
+    return text(rundir / "pipeline.log").split("=== Resumed at ")[-1]
+
+
+@pytest.mark.skipif(shutil.which("blastn") is None, reason="library processing needs blastn")
+def test_continue_keeps_the_processed_library_while_it_and_the_library_are_unchanged(tmp_path):
+    run = fresh(tmp_path / "run")
+    run_printe(run, *RAW_LIB, *FIXED, *RUN, "-ge", "100", "--no_postproc")
+    assert re.search(r"^library\t[0-9a-f]{64} ex_LTR=0 [0-9a-f]{64}$", text(run / "printe_state.tsv"), re.M)
+    clean = md5(run / "lib_clean.fa")
+
+    run_printe(run, *RUN, "-ge", "200", "--no_postproc", "--continue")
+    assert "=== Skipping TE Library Processing; lib_clean.fa is the run's ===" in resumed_log(run)
+    assert "printe.seq_divergence" not in resumed_log(run)
+    assert re.search(r"^library\t", text(run / "printe_state.tsv"), re.M)  # kept for the next one
+    straight = fresh(tmp_path / "straight")
+    run_printe(straight, *RAW_LIB, *FIXED, *RUN, "-ge", "200", "--no_postproc")
+    for name in ("gen200_final.fasta", "gen200_final.bed", "gen200_final.lib", "pipeline.report"):
+        assert md5(run / name) == md5(straight / name), name
+
+    # a lib_clean.fa that is no longer what the run made (cut short, edited) is made again
+    with open(run / "lib_clean.fa", "a") as f:
+        f.write(">half a rec")
+    run_printe(run, *RUN, "-ge", "300", "--no_postproc", "--continue")
+    assert "=== TE Library Processing ===" in resumed_log(run)
+    assert md5(run / "lib_clean.fa") == clean
+
+    # and so is the library after its file changed
+    with open(run / "tiny_TE.lib", "a") as f:
+        f.write(">extra#DNA/Helitron\n" + "ACGTTGCA" * 40 + "\n")
+    run_printe(run, *RUN, "-ge", "400", "--no_postproc", "--continue")
+    assert "=== TE Library Processing ===" in resumed_log(run)
+    assert md5(run / "lib_clean.fa") != clean
+
+
+def test_a_run_with_the_bundled_library_reads_its_saved_alignments(rundir):
+    """The bundled library's LTR-RTs are not aligned again: blastn's output for them ships
+    in data/ (data/README.md), and the library comes out as blastn would give it."""
+    bare = rundir / "bin"
+    bare.mkdir()
+    for tool in ("bash", "python", "gunzip", "gzip", "awk", "sed", "grep", "cat", "tr", "wc", "tail",
+                 "head", "mktemp", "rm", "mv", "cp", "ln", "date", "uname", "dirname", "basename",
+                 "mkdir", "tee", "sort", "cut", "ls", "env", "ps", "sleep", "id", "hostname", "kill"):
+        found = shutil.which(tool)
+        if found:
+            os.symlink(found, bare / tool)
+    p = printe(rundir, "--burnin_only", "-sz", "200kb", "-cn", "1", "-P", "4", "-itp", "10",
+               "-c", "tiny_cds.fa", "-t", "1", env=env_with(PATH=bare))  # no blastn anywhere
+    assert p.returncode == 0, p.out
+    log = text(rundir / "pipeline.log")
+    assert re.search(r"^Alignments of these \d+ LTR-RTs read from .*alignments\.gz; blastn not run\.$", log, re.M)
+    assert (rundir / "lib_clean.fa").stat().st_size > 1_000_000

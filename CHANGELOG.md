@@ -25,6 +25,11 @@ from 1.0.3 for the same seed; see [Results change for existing seeds](#results-c
 
 - `printe` accepts the option spellings the paper prints: `-TiTv` (for `-TsTv`), `--tk`,
   `--tmx`, `--mxgs`, `--mngs` and `--st`. They stopped as unknown options.
+- Every run ends with summary tables and plots (`stat_*.tsv`, `genome_size_plot.pdf`,
+  `percent_TE.pdf` and others) and prints the counts of genes and TEs at the start and the
+  end. They came only with `--postproc`, which also dates the LTR-RTs and takes far longer.
+  `--no_postproc` leaves them out, as `printe-grid` and the Nextflow sweep do.
+- `--verbose` shows every step's command on the terminal.
 - `make check-release` (`scripts/check_release_refs.py`) lists every container image, git tag
   and release file the docs pin and whether it exists; CONTRIBUTING.md has the release
   checklist that uses it.
@@ -62,6 +67,20 @@ from 1.0.3 for the same seed; see [Results change for existing seeds](#results-c
 
 ### Changed
 
+- The terminal shows each phase, each generation and the result. Each step's command and
+  output go to `pipeline.log`, which holds what the terminal used to show.
+- The bundled TE library is processed in seconds: the alignments of its LTR-RTs ship in
+  `data/` and are read back in place of running blastn, which was two thirds of a short run.
+  The result is the same file. A library of your own is aligned as before.
+- `--continue` uses the run's `lib_clean.fa` again when it and the library are unchanged
+  (`printe_state.tsv` keeps their checksums), where it processed the library afresh.
+- `--postproc` now means the LTR-RT dating and its age plot; the other tables and plots come
+  with every run.
+- `printe-grid` searches the length bias from 0 to 10 in steps of 1 by default (was 0 to 20
+  in steps of 2), and the Nextflow sweep and `emit_combos` try 0, 1 and 2 (was 0, 5 and 10),
+  to suit the scale `-k` has now.
+- The six summary tools run in one Python process (`printe.util.summary`), and the
+  superfamily plot takes its colours from matplotlib, the same ones, without loading seaborn.
 - Pins: LTR_peel `d6516d4` (expected situations no longer print as warnings, a genome with X
   no longer loses chunks, and a lost chunk says how much went unsearched) and Kmer2LTR
   `bf617bd` on `legacy` (no "Primary WFA failed" on machines that need its second build).

@@ -138,13 +138,15 @@ RESUME = ("-cl", "tiny_TE.lib", "-r", "tiny_ratios.tsv", "-st", "100", "-s", "7"
 
 @pytest.fixture
 def finished(rundir):
-    """A folder as a run that completed generations 100 and 200 leaves it; the last BED
-    flags a new TE as an earlier PrinTE did, which --continue would mutate first."""
+    """A folder as a run that completed generations 100 and 200 leaves it, its summary
+    written; the last BED flags a new TE as an earlier PrinTE did, which --continue would
+    mutate first."""
     for gen in (100, 200):
         (rundir / f"gen{gen}_final.fasta").write_text(">chr1\nACGTACGTAC\n")
         (rundir / f"gen{gen}_final.bed").write_text("chr1\t2\t6\tx#DNA/hAT\tNA\t+\tnew_TE\n")
         (rundir / f"gen{gen}_final.lib").write_text(">x#DNA/hAT\nACGT\n")
     (rundir / "printe_state.tsv").write_text(STATE)
+    (rundir / "stat_overall.tsv").write_text("Category\tgen100_final_Count\tgen200_final_Count\n")
     (rundir / "pipeline.log").write_text(LOG)
     (rundir / "pipeline.error").write_text(LOG.splitlines()[0] + "\n")
     return rundir
@@ -160,6 +162,15 @@ def test_continue_at_the_last_generation_has_nothing_to_do(finished):
     assert p.returncode == 0, p.out
     assert p.out == "--continue: the run is already at generation 200; nothing to do.\n", p.out
     # no banner, no legacy pass, no temporary folder: the folder is as it was
+    assert snapshot(finished) == before
+
+
+def test_no_postproc_has_nothing_to_do_on_a_finished_run_without_a_summary(finished):
+    (finished / "stat_overall.tsv").unlink()
+    before = snapshot(finished)
+    p = printe(finished, *RESUME, "-ge", "200", "--no_postproc")
+    assert p.returncode == 0, p.out
+    assert p.out == "--continue: the run is already at generation 200; nothing to do.\n", p.out
     assert snapshot(finished) == before
 
 

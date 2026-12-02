@@ -61,8 +61,8 @@ def build_parser():
     p.add_argument("--sr-end", type=int, default=95, help="Solo-LTR percent, high end")
     p.add_argument("--sr-step", type=int, default=5, help="Solo-LTR percent step")
     p.add_argument("--k-start", type=int, default=0, help="Length-bias slope, low end")
-    p.add_argument("--k-end", type=int, default=10, help="Length-bias slope, high end")
-    p.add_argument("--k-step", type=int, default=5, help="Length-bias slope step")
+    p.add_argument("--k-end", type=int, default=2, help="Length-bias slope, high end")
+    p.add_argument("--k-step", type=int, default=1, help="Length-bias slope step")
     p.add_argument("--out", default="-", help="Output CSV, or - for stdout (default: -)")
     return p
 

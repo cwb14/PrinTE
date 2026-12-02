@@ -18,14 +18,11 @@ plant-genome-scale data, on a laptop or a cluster. Published in
 New here? [Install it](#install) and [check that it works](#check-that-it-works): a few
 minutes, on a Mac or Linux. Then pick your goal below.
 
-```
-                 Present
-Ancestor        ╭─▶▬▶─▶▬▶─▶▬◀─▶─▶▬▶─▶▬▶─▶▬▶  Expansion
-─▶▬▶──▶▬◀──▶▬▶──┤ ⟶ forward time
-                ╰─▶▬▶──▶▬▶──                 Contraction
+![How PrinTE works. a, the simulator builds a genome or reads yours, then mutates it and inserts and deletes TEs generation by generation. b, the search finds the TE rates that turn a rebuilt ancestor into a present-day genome.](docs/img/fig1.png)
 
-▶▬▶ LTR-RT · ▶▬◀ DNA transposon (TIR) · ▶ solo-LTR · ── DNA
-```
+*Fig. 1 of the paper.* **a**, the simulator builds a genome or reads yours, then mutates it
+and inserts and deletes TEs, generation by generation. **b**, the search finds the TE rates
+that turn a rebuilt ancestor into a present-day genome.
 
 ## What do you want to do?
 
@@ -97,23 +94,26 @@ With the container, type `../printe.sif` in place of `printe` (the image is in t
 above).
 
 This builds a 100 Mb test genome (one chromosome, 4% genes, 10% intact TEs), then evolves it
-for 10,000 generations. It takes about 25 s on a 2023 MacBook Pro and 2 to 3 minutes on a
+for 10,000 generations. It takes well under a minute on a laptop and about 2 minutes on a
 cluster login node, which limits your cores (0.6 GB of memory). The very first run adds up
-to a minute to compile a small helper program. `burnin.stat` describes the starting genome:
+to a minute to compile a small helper program. It ends with the genes and TEs in the genome
+at the start and at the end, and you should see these numbers:
 
 ```
-The burn-in genome is 100002225bp in length with 2732 genes (4.00%) and 3588 TEs (10.01%).
-```
-
-and `pipeline.report` shows how many TEs were inserted and deleted:
-
-```
-Generation  TE_inserts(nest/nonnest)  Calculated_TE_deletions  Actual_TE_deletions
-10000       1069(185/884)             1084                     1084
+=== Summary tables and plots ===
+                    generation 0  generation 10000
+Intact gene                 2732              2692
+Fragmented gene                0                81
+Intact TE                   3588              3507
+SoloLTR                        0               537
+Fragmented TE                  0               197
 ```
 
 `gen10000_final.fasta` is the evolved genome, and `gen10000_final.bed` says where every gene
-and TE in it is. Run `printe` alone for a short menu of options, or `printe -h` for all of them.
+and TE in it is. `pipeline.report` counts the TEs inserted and deleted, and the `.pdf` files
+plot genome size and TE content through the run
+([every file](docs/run-folder.md#what-a-run-writes)). Run `printe` alone for a short menu of
+options, or `printe -h` for all of them.
 
 **If something fails**, read `pipeline.error` in the folder you ran from. On a run that worked
 it holds only banners, warnings and notes, so an error message there is the real problem. A
@@ -156,6 +156,12 @@ If you use PrinTE, please cite the paper and the version you used (`printe --ver
 > *Nature Communications* 17, 11126 (2026). https://doi.org/10.1038/s41467-026-78884-0
 
 [CITATION.cff](CITATION.cff) holds the same in machine-readable form.
+
+**Coming from the paper?** It used PrinTE 1.0.3, and the option names it writes work here.
+One option changed scale: the deletion length bias `--k` now defaults to 1, where the paper's
+default was 10, so choose it from
+[its description here](docs/simulator.md#solo-ltr-formation-and-deletion-length-bias) and
+not from the paper. The [changelog](CHANGELOG.md) lists every change.
 
 ## License
 

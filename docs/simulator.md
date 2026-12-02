@@ -8,7 +8,8 @@ simulator works, every option, and what a run writes.
 ---
 
 **You get** a simulated genome (FASTA) at every step you ask for, a BED of where every gene
-and TE is in it, and a table of the TEs inserted and deleted per step.
+and TE is in it, a table of the TEs inserted and deleted per step, and summary tables and
+plots of the whole run.
 
 **You need** PrinTE ([install](install.md)) and nothing else: it ships a TE library and genes.
 Your own genome or TE library are optional.
@@ -64,20 +65,19 @@ start it from. Run `printe` on its own for a short menu, or `printe -h` for ever
   printe -f genome.fasta -b genome.bed -i my_TE.lib -F 1e-9,1e-9 -ge 20000 -st 10000
   ```
 
-- **Reuse the processed TE library.** Every run starts by processing the TE library
-  (`=== TE Library Processing ===` in the log), and in a short run that is most of the run
-  time. For the bundled library it takes seconds on a laptop (the whole first recipe ran in
-  16 s on an Apple M2 Pro, peak memory 0.6 GB) and one to two minutes on a cluster login node
-  that limits your cores. A large library of your own can take longer. PrinTE writes the
-  result as `lib_clean.fa` in the run's folder. Pass it back with `-cl` on later runs,
-  `--continue` included, and the step is skipped:
+- **Reuse the processed TE library.** A run starts by processing the TE library
+  (`=== TE Library Processing ===`), which aligns each LTR-RT against itself to find its
+  LTRs. For the bundled library the alignments ship with PrinTE, so this takes seconds. For
+  a library of your own it takes a minute or more, and in a short run that is most of the
+  run time. PrinTE writes the result as `lib_clean.fa` in the run's folder, and `--continue`
+  uses it again. To skip the step in another run, pass the file with `-cl`:
 
   ```bash
   printe --burnin_only -sz 100Mb -cn 1 -P 4 -itp 10 -cl lib_clean.fa
   ```
 
-- **Add the LTR-RT dating and the plots to a finished run**: in its folder, rerun its
-  command with `--continue --postproc` and the same `-ge` (`--postproc` under
+- **Date the LTR-RTs of a finished run**: in its folder, rerun its command with
+  `--continue --postproc` and the same `-ge` (`--postproc` under
   [General options](#general-options)):
 
   ```bash
@@ -243,7 +243,12 @@ insertions shift them.
 - **`--chromatin_buffer`** - bp around genes treated as euchromatin.
 - **`--chromatin_bias_insert` / `--chromatin_bias_delete`** - euchromatin bias for insertion / deletion.
 
-**LTR / length dynamics** (both modes).
+In short: use **fixed** for simple constant-rate experiments, and **variable** for dynamics
+shaped by genome composition, selection, and chromatin.
+
+### Solo-LTR formation and deletion length bias
+
+Both apply to fixed and variable rates.
 
 - **`--solo_rate`** - when an intact LTR-RT (one carrying `~LTRlen`) is removed, the % chance
   it leaves a **solo-LTR** rather than disappearing entirely.
@@ -252,10 +257,9 @@ insertions shift them.
   95th-percentile length of the run's TE library (longer TEs count as S). At the default `--k 1`
   a TE of length S is 2.7 times as likely to be picked as a very short one; at `--k 10`, about
   22,000 times, so long elements take nearly every deletion. `--k 0` disables it. See
-  `weighted_candidate_selection.pdf`.
-
-In short: use **fixed** for simple constant-rate experiments, and **variable** for dynamics
-shaped by genome composition, selection, and chromatin.
+  `weighted_candidate_selection.pdf`. The paper's default of `--k 10` was on another scale,
+  which measured each TE against the TEs then in the genome, so a k from the paper does not
+  carry over.
 
 ## General options
 
@@ -282,11 +286,16 @@ shaped by genome composition, selection, and chromatin.
   analysis (default 2 = first + last).
 - **`--ex_LTR`** - drop library LTR-RTs that lack a detectable LTR (when PrinTE processes
   `--TE_lib`; a `--clean_lib` is used as given).
-- **`--postproc`** - date the intact LTR-RTs and make the plots and reports (off by default).
+- **`--postproc`** - also date the intact LTR-RTs and plot their ages, which is slow. Every
+  run already ends with summary tables and plots of the starting genome and each step
+  ([what a run writes](run-folder.md#what-a-run-writes)), and prints the counts at the start
+  and the end. `--no_postproc` leaves those out too.
   A step that fails is recorded in `pipeline.error`, the remaining steps still run, and PrinTE
-  exits non-zero. To add post-processing to a finished run, rerun its command with
+  exits non-zero. To date the LTR-RTs of a finished run, rerun its command with
   `--continue --postproc` and the same `-ge`: PrinTE runs only the post-processing and leaves
   the simulated generations as they are.
+- **`--verbose`** - show every step's command on the terminal. Without it the terminal shows
+  each phase, each generation and the result, and `pipeline.log` holds the rest.
 - **`--keep_temps`** - keep intermediate files, including every generation's `.lib` (only the
   last is kept otherwise).
 - **`--seed` / `--threads`** - reproducibility and parallelism. The seed is a whole number from

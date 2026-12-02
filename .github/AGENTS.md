@@ -44,9 +44,13 @@ line of `steps/06_burnin.sh`.
 
 ## Success and failure
 
-- Success: exit 0, and `pipeline.log` contains `Pipeline completed at` (with `--postproc`,
-  also `Post-processing completed at`). A `--burnin_only` run ends with `Burn-in complete`
-  instead.
+- Success: exit 0, and `pipeline.log` contains `Pipeline completed at`. The run then writes
+  its summary tables and plots, prints the counts at the start and the end, and ends with
+  `Summary written at` (with `--postproc`, with `Post-processing completed at`; with
+  `--no_postproc` it stops at `Pipeline completed at`). A `--burnin_only` run ends with
+  `Burn-in complete` instead.
+- The terminal shows each phase, each generation and the result. Each step's command and
+  output are in `pipeline.log`, or on the terminal with `--verbose`.
 - A command-line mistake (a bad value, an option missing its value, a missing input file)
   stops before any file is touched, with an `Error:` line on the terminal.
 - A failure during the run prints `Error running <module>.py (exit N):` on the terminal with
@@ -83,9 +87,11 @@ line of `steps/06_burnin.sh`.
 
 - Burn-in of 100 Mb: ~18 s, 0.6 GB. A 50 Mb genome over five 10,000-generation steps: ~40 s.
 - A cluster login node that caps each user's cores (2 on the one tested) is several times
-  slower: the README check took 2.5 min there, 100 s of it processing the bundled TE library,
-  and several runs at once share that cap. Every run without `-cl` reprocesses the library,
-  `--continue` included; `-cl lib_clean.fa` (written by the first run) skips it.
+  slower: the README check took about 2 min there, and several runs at once share that cap.
+- The bundled TE library is processed in seconds, because its alignments ship with PrinTE.
+  A library of the user's own (`-i`) is aligned in every fresh run, which takes a minute or
+  more. `--continue` uses the run's `lib_clean.fa` again, and `-cl lib_clean.fa` skips the
+  step in another run.
 - `--postproc` dates LTR-RTs with Kmer2LTR and takes far longer than the simulation: ~14 min
   per ~1,900 intact LTR-RTs on 8 threads (37 min for two genomes of ~3,800 on 10 threads),
   for the starting genome and the last generation (`-pgs`). It can be added later with
@@ -105,9 +111,12 @@ settings, from `printe_state.tsv`); options given change the steps that follow.
   BED column 7 is an element ID, `e<G>.<K>`, shared by the pieces of one element (G: the
   generation that inserted it, 0 for the starting genome).
 - `pipeline.report`: insertions and deletions per step.
-- Intact, solo-LTR and fragment counts of genes and TEs without `--postproc` (under a second):
-  `python -m printe.util.stats_report --bed burnin.bed gen<N>_final.bed --out_prefix stat`
-  writes `stat_overall.tsv`, and `stat_intact.tsv` and `stat_frag.tsv` by superfamily.
+- Intact, solo-LTR and fragment counts of genes and TEs, for the starting genome and every
+  step: `stat_overall.tsv`, and `stat_intact.tsv` and `stat_frag.tsv` by superfamily. Every
+  run writes them at its end, with plots (`genome_size_plot.pdf`, `percent_TE.pdf`,
+  `solo_intact.pdf` and others), except with `--no_postproc`, which `printe-grid` passes.
+  For a run without them:
+  `python -m printe.util.stats_report --bed burnin.bed gen<N>_final.bed --out_prefix stat`.
   Genome size is the summed sequence length of `gen<N>_final.fasta`; `burnin.stat` gives the
   starting size.
 - Benchmark: `printe-benchmark -pass_scn calls.pass -bed truth.bed --printe-intact -r 0.9`.

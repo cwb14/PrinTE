@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 
 import argparse
+import gzip
+import hashlib
+import io
 import math
 import subprocess
 import sys
@@ -54,6 +57,15 @@ def parse_arguments():
     parser.add_argument(
         "--blast_outfmt", type=str, default="6 qseqid sseqid sstart send slen qstart qend qlen length nident btop",
         help="BLAST output format. Default is '6 qseqid sseqid sstart send slen qstart qend qlen length nident btop'."
+    )
+    parser.add_argument(
+        "--alignments", metavar="FILE",
+        help="Alignments that --save_alignments wrote. They are used, and blastn is not run, "
+             "only when FILE was made from these same sequences and --blast_outfmt."
+    )
+    parser.add_argument(
+        "--save_alignments", metavar="FILE",
+        help="Save blastn's alignments (gzip) for a later run to read with --alignments."
     )
     return parser.parse_args()
 
@@ -125,6 +137,12 @@ def calculate_divergence(n_transition: int, n_transversion: int, nident: int, ql
     K2P_T = K2P_d / (2 * miu)
     return (raw_d, K2P_d, JC69_d, raw_T, K2P_T, JC69_T)
 
+def align_record(record: SeqRecord, blast_path: str, blast_outfmt: str) -> list[str]:
+    """Align one LTR-RT against itself with blastn. Returns blastn's output lines."""
+    subject_record = SeqRecord(Seq.Seq(str(record.seq).upper()), id=record.id, description="")
+    return run_blastn(blast_path, record, subject_record, blast_outfmt)
+
+
 def process_sequence(
     record: SeqRecord,
     blast_path: str,
@@ -133,22 +151,17 @@ def process_sequence(
     miu: float,
     blast_outfmt: str
 ) -> str:
+    """Align one LTR-RT against itself and summarize the alignments (see summarize)."""
+    return summarize(record.id, align_record(record, blast_path, blast_outfmt), min_align, max_off, miu)
+
+
+def summarize(qseqid: str, blast_results: list[str], min_align: int, max_off: int, miu: float) -> str:
     """
-    Process a single LTR sequence:
-    - Perform self-BLAST
-    - Parse BLAST results
+    Summarize the self-alignments of one LTR-RT:
+    - Keep the alignments between its two LTRs
     - Calculate divergence
     Returns a formatted result string.
     """
-    qseqid = record.id
-    seq_str = str(record.seq).upper()
-
-    # Create a SeqRecord for subject (self)
-    subject_record = SeqRecord(Seq.Seq(seq_str), id=qseqid, description="")
-
-    # Run BLAST
-    blast_results = run_blastn(blast_path, record, subject_record, blast_outfmt)
-
     if not blast_results:
         return ""
 
@@ -250,6 +263,52 @@ def process_sequence(
 
     return result_line
 
+ALIGNMENTS_MAGIC = "#printe.seq_divergence blastn self-alignments"
+
+
+def records_key(records: list[SeqRecord], blast_outfmt: str) -> str:
+    """Checksum of all that the alignments depend on: each sequence, its id, the format."""
+    h = hashlib.sha256(blast_outfmt.encode())
+    for record in records:
+        h.update(b"\n>" + record.id.encode() + b"\n" + str(record.seq).encode())
+    return h.hexdigest()
+
+
+def save_alignments(path: str, key: str, records: list[SeqRecord], alignments: list[list[str]],
+                    blastn_version: str) -> None:
+    """Write each record's blastn lines, under a line naming the record and counting them."""
+    # mtime=0: the same alignments always give the same bytes
+    with open(path, "wb") as raw, gzip.GzipFile(filename="", fileobj=raw, mode="wb", mtime=0) as gz, \
+         io.TextIOWrapper(gz, encoding="utf-8", newline="\n") as out:
+        out.write(f"{ALIGNMENTS_MAGIC}\n#key\t{key}\n#blastn\t{blastn_version}\n")
+        for record, lines in zip(records, alignments):
+            out.write(f"@\t{len(lines)}\t{record.id}\n")
+            for line in lines:
+                out.write(line + "\n")
+
+
+def load_alignments(path: str, key: str, records: list[SeqRecord]) -> list[list[str]] | None:
+    """The alignments saved in path, one list of blastn lines per record. None when the
+    file was made from other sequences or another format, or cannot be read."""
+    try:
+        with gzip.open(path, "rt", encoding="utf-8", newline="\n") as f:
+            if f.readline().rstrip("\n") != ALIGNMENTS_MAGIC or f.readline().rstrip("\n") != f"#key\t{key}":
+                return None
+            f.readline()  # the blastn that made them
+            alignments = []
+            for record in records:
+                mark, count, rid = f.readline().rstrip("\n").split("\t", 2)
+                if mark != "@" or rid != record.id:
+                    return None
+                lines = [f.readline().rstrip("\n") for _ in range(int(count))]
+                if lines and not lines[-1]:
+                    return None  # cut short
+                alignments.append(lines)
+            return alignments if not f.readline() else None
+    except (OSError, EOFError, ValueError):
+        return None
+
+
 def main():
     args = parse_arguments()
 
@@ -258,13 +317,6 @@ def main():
         blastn_path = Path(args.fasta_path) / "blastn"
     else:
         blastn_path = "blastn"  # Assume blastn is in PATH
-
-    # Verify blastn is accessible
-    try:
-        subprocess.run([blastn_path, "-version"], capture_output=True, check=True)
-    except Exception as e:
-        print(f"Error: blastn not found or not executable. {e}", file=sys.stderr)
-        sys.exit(1)
 
     # Read and filter sequences
     try:
@@ -278,19 +330,28 @@ def main():
         print("No sequences with 'LTR' found in the input FASTA.", file=sys.stderr)
         sys.exit(1)
 
-    # Prepare for multiprocessing
-    process_func = partial(
-        process_sequence,
-        blast_path=str(blastn_path),
-        min_align=args.min_align,
-        max_off=args.max_off,
-        miu=args.miu,
-        blast_outfmt=args.blast_outfmt
-    )
+    # The alignments: saved ones made from these very sequences, or blastn's
+    key = records_key(ltr_records, args.blast_outfmt)
+    alignments = load_alignments(args.alignments, key, ltr_records) if args.alignments else None
+    if alignments is not None:
+        print(f"Alignments of these {len(ltr_records)} LTR-RTs read from {args.alignments}; blastn not run.")
+    else:
+        try:
+            version = subprocess.run([blastn_path, "-version"], capture_output=True, text=True, check=True)
+        except Exception as e:
+            print(f"Error: blastn not found or not executable. {e}", file=sys.stderr)
+            sys.exit(1)
+        align = partial(align_record, blast_path=str(blastn_path), blast_outfmt=args.blast_outfmt)
+        with Pool(processes=args.threads) as pool:
+            alignments = pool.map(align, ltr_records)
+        if args.save_alignments:
+            blastn_version = (version.stdout.splitlines() or ["unknown"])[0].strip()
+            save_alignments(args.save_alignments, key, ltr_records, alignments, blastn_version)
 
-    # Run multiprocessing pool
-    with Pool(processes=args.threads) as pool:
-        results = pool.map(process_func, ltr_records)
+    results = [
+        summarize(record.id, lines, args.min_align, args.max_off, args.miu)
+        for record, lines in zip(ltr_records, alignments)
+    ]
 
     # Write output
     header = (

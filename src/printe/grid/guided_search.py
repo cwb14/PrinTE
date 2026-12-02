@@ -887,9 +887,10 @@ def add_param_range_args(parser):
     parser.add_argument("--sr-step", type=int, default=5, help="Solo-LTR %%: step (default 5).")
     parser.add_argument("--k-start", type=int, default=0,
                         help="Length bias of deletions (PrinTE -k): first value (default 0).")
-    parser.add_argument("--k-end", type=int, default=20,
-                        help="Length bias: last value (default 20).")
-    parser.add_argument("--k-step", type=int, default=2, help="Length bias: step (default 2).")
+    parser.add_argument("--k-end", type=int, default=10,
+                        help="Length bias: last value (default 10, at which long TEs take "
+                             "nearly every deletion).")
+    parser.add_argument("--k-step", type=int, default=1, help="Length bias: step (default 1).")
 
 
 def parse_args():

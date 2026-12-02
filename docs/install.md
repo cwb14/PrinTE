@@ -146,7 +146,7 @@ LTR-RT discovery tool ([LTR_peel](ltr-annotation.md)), which its tutorial downlo
 [Present → future](track2-present-to-future.md) also needs
 [TEgenomeSimulator](https://github.com/Plant-Food-Research-Open/TEgenomeSimulator).
 
-Post-processing, which is off unless you pass `--postproc`, dates the LTR-RTs with
+LTR-RT dating, which runs only when you pass `--postproc`, uses
 [Kmer2LTR](https://github.com/cwb14/Kmer2LTR). The container has it built in. From source, the
 first `--postproc` run clones it into `PrinTE/Kmer2LTR/`, so that one run needs internet.
 

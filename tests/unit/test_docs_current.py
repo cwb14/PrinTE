@@ -276,7 +276,7 @@ def test_docs_describe_continue_at_ge_as_the_driver_runs_it():
     for line in (": post-processing only ===", "The run stopped early, as logged then:",
                  "so it stays unfinished."):
         assert line in src, line
-    assert ("To add post-processing to a finished run, rerun its command with `--continue "
+    assert ("To date the LTR-RTs of a finished run, rerun its command with `--continue "
             "--postproc` and the same `-ge`: PrinTE runs only the post-processing and leaves the "
             "simulated generations as they are.") in _flat(SIMULATOR)
     page = _flat(ROOT / "docs" / "run-folder.md")

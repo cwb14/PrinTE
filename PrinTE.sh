@@ -118,7 +118,7 @@ ensure_mutator() {
   else
     api="$("$bin" -version 2>/dev/null </dev/null | head -n 1)"
     if [[ "$api" == "$MUTATOR_API" ]]; then
-      echo "Mutator binary OK: ${bin}" | tee -a "$LOG"
+      echo "Mutator binary OK: ${bin}" | detail
       return 0
     fi
     problem="reports '${api:-no version}'"
@@ -163,10 +163,10 @@ ensure_mutator() {
   if [[ "$target" =~ $make_safe ]] && command -v make &>/dev/null && [[ -f "${TOOL_DIR}/Makefile" ]]; then
     if make -B -C "${TOOL_DIR}" ltr-mutator MUTATOR="$target" >> "$LOG" 2>> "$ERR"; then
       check_built_mutator "$bin"
-      echo "Build succeeded." | tee -a "$LOG"
+      echo "Build succeeded." | detail
       return 0
     fi
-    echo "make failed; falling back to a direct compile." | tee -a "$LOG"
+    echo "make failed; falling back to a direct compile." | detail
   fi
 
   # The compiler writes a temporary file, renamed into place once complete, as the
@@ -205,10 +205,10 @@ ensure_mutator() {
     build_cmd=("$cxx" -std=c++17 -O3 -fopenmp "$src" -o "$tmp_bin")
   fi
 
-  echo "Running: $(printf '%q ' "${build_cmd[@]}")" | tee -a "$LOG"
+  echo "Running: $(printf '%q ' "${build_cmd[@]}")" | detail
   if "${build_cmd[@]}" >> "$LOG" 2>> "$ERR" && mv -f "$tmp_bin" "$bin"; then
     check_built_mutator "$bin"
-    echo "Build succeeded." | tee -a "$LOG"
+    echo "Build succeeded." | detail
   else
     rm -f "$tmp_bin"
     echo "Error: Building ltr_mutator failed. See ${ERR} for details." | tee -a "$ERR"
@@ -373,12 +373,20 @@ decompress_if_gz() {
     exit 1
   fi
   decompressed="${dir}/$(basename "$file" .gz)"
-  echo "Decompressing ${file} to ${decompressed}" | tee -a "$LOG"
+  echo "Decompressing ${file} to ${decompressed}" | detail
   if ! gunzip -c "$file" > "$decompressed"; then
     echo "Error decompressing ${file}" | tee -a "$ERR"
     exit 1
   fi
 }
+
+# --- What the terminal shows ---
+# A milestone (each phase, each generation, how the run ended) goes to the terminal and
+# the log:  echo ... | tee -a "$LOG". A detail (each step's command, files removed, counts
+# and bookkeeping) goes to the log, and to the terminal only with --verbose:
+# echo ... | detail. Warnings and errors always reach the terminal.
+verbose=0
+detail() { if [[ "$verbose" -eq 1 ]]; then tee -a "$LOG"; else cat >> "$LOG"; fi; }
 
 # --- One step of the run, and what it tells the terminal ---
 # run_step WHAT CMD [OUT [OK]] runs the command string CMD, as its "Running:" line shows it,
@@ -391,6 +399,26 @@ decompress_if_gz() {
 # output when it wrote no error), or, when it ran out of memory, what to do about that.
 # Returns the step's exit status.
 size_of() { if [[ -f "$1" ]]; then wc -c < "$1" | tr -d ' '; else echo 0; fi; }
+
+# The stamp of the processed TE library: checksums of the library as given (TE_lib) and of
+# lib_clean.fa, and whether --ex_LTR was on. A run keeps it in its state once the library is
+# processed; --continue makes lib_clean.fa again unless the stamp still holds. Empty when
+# either file cannot be read.
+library_stamp_now() {
+  python - "$TE_lib" lib_clean.fa "$ex_ltr" <<'PY' 2>/dev/null
+import hashlib
+import sys
+
+def checksum(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+print(f"{checksum(sys.argv[1])} ex_LTR={sys.argv[3]} {checksum(sys.argv[2])}")
+PY
+}
 
 # The last 5 lines of file $1 that are not blank, from byte $2 on.
 last_words() { tail -c "+$(( $2 + 1 ))" "$1" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -n 5; }
@@ -789,13 +817,15 @@ Phase 1 is skipped when you supply --fasta/--bed or --continue.
   -md,  --model {raw,K2P,JC69} Substitution model for LTR-RT dating (default: K2P).
   -pgs, --pergen_select N      How many generations get per-gen LTR-RT dating (default: 2 = first + last).
   -ex,  --ex_LTR               Drop library LTR-RTs that lack a detectable LTR.
-  -pp,  --postproc             Date LTR-RTs with Kmer2LTR and make plots and reports.
-  -np,  --no_postproc          Stop after the final genome, with no plots or reports (default).
+                               A run ends with summary tables and plots (stat_*.tsv, *.pdf).
+  -pp,  --postproc             Also date the LTR-RTs with Kmer2LTR and plot their ages (slow).
+  -np,  --no_postproc          Stop after the final genome, with no tables or plots.
   -kt,  --keep_temps           Keep per-generation intermediate files.
 
 --------------------------------------- GENERAL -------------------------------------------------
   -s,   --seed N               Random seed (default: 42).
   -t,   --threads N            Threads (default: 4).
+        --verbose              Show every step's command on the terminal, as pipeline.log does.
   -h,   --help                 Show this help and exit.
   -v,   --version              Print the version and exit.
 
@@ -834,7 +864,8 @@ command_line="$(python -c 'import shlex, sys; print(shlex.join(sys.argv[1:]))' "
 cont_flag=0
 keep_temps=0
 burnin_only=0
-no_postproc=1
+no_postproc=1  # 0: date the LTR-RTs too (--postproc)
+no_summary=0   # 1: no summary tables and plots either (--no_postproc)
 euch_bias_insert=1.0
 euch_bias_excise=1.0
 euch_buffer=10000
@@ -935,10 +966,10 @@ while [[ $# -gt 0 ]]; do
       ex_ltr=1; given+="ex_ltr "
       shift;;
     -pp|--postproc)
-      no_postproc=0
+      no_postproc=0; no_summary=0
       shift;;
     -np|--no_postproc)
-      no_postproc=1
+      no_postproc=1; no_summary=1
       shift;;
     -dg|--disable_genes)
       disable_genes=1; given+="disable_genes "
@@ -961,6 +992,9 @@ while [[ $# -gt 0 ]]; do
     -v|--version)
       echo "PrinTE $(printe_version)"
       exit 0;;
+    --verbose)
+      verbose=1
+      shift;;
     *)
       unknown_option "$@";;
   esac
@@ -998,7 +1032,7 @@ KEPT_OPTIONS="TE_lib:--TE_lib clean_lib_arg:--clean_lib TE_ratio:--TE_ratio ex_l
   euch_bias_excise:--chromatin_bias_delete euch_buffer:--chromatin_buffer
   sel_coeff:--sel_coeff promoter_boundary:--promoter-boundary disable_genes:--disable_genes"
 state_seed="" state_step="" state_n0="" state_fasta="" state_bed="" state_bp=""
-state_last_gen="" state_version="" state_unknown=""
+state_last_gen="" state_version="" state_unknown="" state_library=""
 for pair in $KEPT_OPTIONS; do
   unset "state_has_${pair%%:*}" "state_opt_${pair%%:*}"
 done
@@ -1015,6 +1049,7 @@ read_state() {
       start_bed) state_bed="$value" ;;
       start_bp) state_bp="$value" ;;
       last_gen) state_last_gen="$value" ;;
+      library) state_library="$value" ;;
       option)
         IFS=$'\t' read -r name val <<< "$value"
         var=""
@@ -1319,8 +1354,9 @@ fi
 # steps that reach them overwrite them, and post-processing leaves them out. A folder whose
 # state has no last_gen, or that has no state (an earlier PrinTE's), resumes after its
 # largest gen*_final generation, which must be complete.
-# postproc_only: --continue --postproc on a run already at -ge runs its post-processing and
-# nothing else: no step, no legacy pass, no mutator check, no library processing.
+# postproc_only: --continue on a run already at -ge runs what is left of its end (the
+# summary; with --postproc the whole post-processing) and nothing else: no step, no legacy
+# pass, no mutator check, no library processing.
 start_iter=1
 last_gen=0
 postproc_only=0
@@ -1375,12 +1411,13 @@ if [[ "$cont_flag" -eq 1 ]]; then
   if (( last_gen > 0 )); then
     start_iter=$(( last_gen / step + 1 ))
   fi
-  # A run already at -ge has no step left to run (with --postproc, its post-processing
-  # runs), and one past it cannot go back.
+  # A run already at -ge has no step left to run, and one past it cannot go back. What can
+  # be left is what a run ends with: its summary, when the folder has none yet, and with
+  # --postproc the whole post-processing.
   if (( last_gen > generation_end )); then
     die "--continue: the run is already at generation ${last_gen}, past -ge ${generation_end}; to extend it, give a larger -ge."
   elif (( last_gen > 0 && last_gen == generation_end )); then
-    if [[ "$no_postproc" -eq 1 ]]; then
+    if [[ "$no_postproc" -eq 1 && ( "$no_summary" -eq 1 || -s stat_overall.tsv ) ]]; then
       echo "--continue: the run is already at generation ${last_gen}; nothing to do."
       exit 0
     fi
@@ -1682,13 +1719,13 @@ if [[ ${#not_the_runs[@]} -gt 0 ]]; then
        "overwrite them; post-processing leaves them out." >> "$LOG"
 fi
 if [[ "$burnin_only" -eq 0 ]]; then
-  echo "Seed list for Phase 2 iterations: ${seed_list[*]}" | tee -a "$LOG"
+  echo "Seed list for Phase 2 iterations: ${seed_list[*]}" | detail
 fi
 if [[ -n "$max_bp" ]]; then
-  echo "Max genome size set to ${max_size} → ${max_bp} bp" | tee -a "$LOG"
+  echo "Max genome size set to ${max_size} → ${max_bp} bp" | detail
 fi
 if [[ -n "$min_bp" ]]; then
-  echo "Min genome size set to ${min_size} → ${min_bp} bp" | tee -a "$LOG"
+  echo "Min genome size set to ${min_size} → ${min_bp} bp" | detail
 fi
 
 # The check of the starting genome (above), as it ran.
@@ -1700,8 +1737,10 @@ fi
 # --- printe_state.tsv, written whole ---
 # Under a temporary name renamed into place, so --continue never reads half of one: the
 # run's seed, step, N0 (once counted), starting genome, last completed generation
-# (done_gen) and kept settings. version stays the one the run started with.
+# (done_gen), the stamp of its processed TE library (library_stamp, set where the library is
+# processed) and kept settings. version stays the one the run started with.
 run_version="${state_version:-$(printe_version)}"
+library_stamp=""
 done_gen="$last_gen"
 birth_N0=""
 start_bp=""
@@ -1718,6 +1757,7 @@ write_state() {
     printf 'start_bed\t%s\n' "$state_start_bed"
     [[ -z "$start_bp" ]] || printf 'start_bp\t%s\n' "$start_bp"
     printf 'last_gen\t%s\n' "$done_gen"
+    [[ -z "$library_stamp" ]] || printf 'library\t%s\n' "$library_stamp"
     for pair in $KEPT_OPTIONS; do
       var="${pair%%:*}"
       case "$var" in
@@ -1798,6 +1838,8 @@ if [[ "$skip_burnin" -eq 0 ]]; then
   cds="$decompressed"
 fi
 if [[ -z "$clean_lib_arg" && "$postproc_only" -eq 0 ]]; then
+  # Alignments saved for this library, if it has any: the bundled one does (data/README.md).
+  lib_alignments="${TE_lib%.gz}.alignments.gz"
   decompress_if_gz "$TE_lib"
   TE_lib="$decompressed"
 fi
@@ -1817,12 +1859,24 @@ elif [[ -n "$clean_lib_arg" ]]; then
     decompress_if_gz "$clean_lib_arg"
     clean_lib="$decompressed"
     echo "=== Skipping TE Library Processing; using user-provided clean library: ${clean_lib} ===" | tee -a "$LOG"
+elif [[ "$cont_flag" -eq 1 && -n "$state_library" && -f lib_clean.fa &&
+        "$(library_stamp_now)" == "$state_library" ]]; then
+    # --continue: lib_clean.fa is what the run made from this very library, whole and
+    # unchanged, so it is not made again.
+    clean_lib="lib_clean.fa"
+    library_stamp="$state_library"
+    echo "=== Skipping TE Library Processing; lib_clean.fa is the run's ===" | tee -a "$LOG"
 else
     echo "=== TE Library Processing ===" | tee -a "$LOG"
 
-    # (A) Compute divergence info from the TE library.
+    # (A) Compute divergence info from the TE library. The slow part is aligning each
+    # LTR-RT against itself with blastn; seq_divergence skips it when the alignments saved
+    # next to the library were made from the same sequences.
     cmd="python -m printe.seq_divergence -i $(q "$TE_lib") -o lib.txt -t ${threads} --min_align 100 --max_off 20 --miu ${mutation_rate} --blast_outfmt '6 qseqid sseqid sstart send slen qstart qend qlen length nident btop'"
-    echo "Running: $cmd" | tee -a "$LOG"
+    if [[ -f "$lib_alignments" ]]; then
+        cmd+=" --alignments $(q "$lib_alignments")"
+    fi
+    echo "Running: $cmd" | detail
     run_step "seq_divergence.py" "$cmd" || exit 1
 
     # (B) Append LTR lengths to TE library.
@@ -1831,17 +1885,19 @@ else
         cmd+=" -exclude_no_hits"
     fi
     cmd+=" > lib.fa"
-    echo "Running: $cmd" | tee -a "$LOG"
+    echo "Running: $cmd" | detail
     run_step "LTR_fasta_header_appender.py" "$cmd" || exit 1
 
     # (C) Extract only intact TEs into a cleaned library
-    echo "=== Extracting intact TEs to lib_clean.fa ===" | tee -a "$LOG"
+    echo "=== Extracting intact TEs to lib_clean.fa ===" | detail
     cmd="python -m printe.extract_intact_TEs --lib lib.fa --out_fasta lib_clean.fa"
-    echo "Running: $cmd" | tee -a "$LOG"
+    echo "Running: $cmd" | detail
     run_step "extract_intact_TEs.py" "$cmd" || exit 1
 
     # Now use lib_clean.fa for all downstream insertions
     clean_lib="lib_clean.fa"
+    # The stamp of this library as processed, which the run state keeps for --continue.
+    library_stamp="$(library_stamp_now)"
 fi
 
 ###############################################################################
@@ -1857,7 +1913,7 @@ if [[ "$skip_burnin" -eq 0 ]]; then
     elif [[ -n "$cds_percent" ]]; then
         cmd+=" -cds_percent ${cds_percent}"
     fi
-    echo "Running: $cmd" | tee -a "$LOG"
+    echo "Running: $cmd" | detail
     run_step "synthetic_genome.py" "$cmd" || exit 1
 
     # (1b) Insert TEs into the synthetic genome using the parallel inserter.
@@ -1885,7 +1941,7 @@ if [[ "$skip_burnin" -eq 0 ]]; then
         # Default behavior: exponential decay model + PDF plot
         cmd+=" -k ${TE_mut_k} -Mmax ${TE_mut_Mmax} -pdf_out burnin_mut_dist.pdf -m ${threads}"
     fi
-    echo "Running: $cmd" | tee -a "$LOG"
+    echo "Running: $cmd" | detail
     run_step "shared_ltr_inserter.py" "$cmd" || exit 1
 fi
 
@@ -1905,7 +1961,11 @@ fi
 ###############################################################################
 
 if [[ "$postproc_only" -eq 1 ]]; then
-  echo "=== The run is already at generation ${last_gen}: post-processing only ===" | tee -a "$LOG"
+  if [[ "$no_postproc" -eq 1 ]]; then
+    echo "=== The run is already at generation ${last_gen}: summary only ===" | tee -a "$LOG"
+  else
+    echo "=== The run is already at generation ${last_gen}: post-processing only ===" | tee -a "$LOG"
+  fi
 else
   echo "=== Phase 2: Looping Generations ===" | tee -a "$LOG"
 fi
@@ -1982,7 +2042,7 @@ mutate_flagged_tes() {
     -TsTv ${TsTv} \
     -seed ${seed} \
     -out_prefix gen$3_newte"
-  echo "Running: $cmd" | tee -a "$LOG"
+  echo "Running: $cmd" | detail
   run_step "ltr_mutator on the new TEs flagged in $2" "$cmd" || exit 1
 }
 has_bare_new_te() { awk -F'\t' '$7 == "new_TE" { f = 1; exit } END { exit !f }' "$1"; }
@@ -2008,7 +2068,7 @@ start_copy=""
 start_te_count=""
 if (( start_iter == 1 && start_is_burnin == 0 )); then
   cmd="python -m printe.te_classify survey --bed $(q "$state_start_bed")"
-  echo "Running: $cmd" | tee -a "$LOG"
+  echo "Running: $cmd" | detail
   make_run_tmp
   : > "${run_tmp}/survey.tsv"
   run_step "te_classify survey of ${state_start_bed}" "$cmd" "${run_tmp}/survey.tsv" || exit 1
@@ -2024,7 +2084,7 @@ if (( start_iter == 1 && start_is_burnin == 0 )); then
   fi
   start_copy="gen0_start.bed"
   cmd="python -m printe.te_classify assign-ids --bed $(q "$state_start_bed") --out ${start_copy}"
-  echo "Running: $cmd" | tee -a "$LOG"
+  echo "Running: $cmd" | detail
   run_step "te_classify assign-ids, which writes ${state_start_bed} as generation 0 of this run" "$cmd" || exit 1
   step1_bed="$start_copy"
 elif (( start_iter > 1 && ! postproc_only )) && has_bare_new_te "gen${last_gen}_final.bed"; then
@@ -2036,7 +2096,7 @@ elif (( start_iter > 1 && ! postproc_only )) && has_bare_new_te "gen${last_gen}_
   make_run_tmp
   resume_bed="${run_tmp}/gen${last_gen}_final.bed"
   cmd="python -m printe.te_classify assign-ids --bed gen${last_gen}_final.bed --out $(q "$resume_bed")"
-  echo "Running: $cmd" | tee -a "$LOG"
+  echo "Running: $cmd" | detail
   run_step "te_classify assign-ids, which gives gen${last_gen}_final.bed element IDs" "$cmd" || exit 1
 fi
 
@@ -2053,18 +2113,18 @@ if [[ "$postproc_only" -eq 1 ]]; then
   birth_N0=""  # no step runs
 elif [[ -n "$state_n0" ]]; then
   birth_N0="$state_n0"
-  echo "TEs in the starting genome (N0 for --birth_rate): ${birth_N0}, from ${STATE}" | tee -a "$LOG"
+  echo "TEs in the starting genome (N0 for --birth_rate): ${birth_N0}, from ${STATE}" | detail
 else
   if [[ "$cont_flag" -eq 1 && -f "$STATE" ]]; then
     echo "${STATE} has no N0 yet: counting the TEs of ${state_start_bed} for --birth_rate" \
-         "(N0)." | tee -a "$LOG"
+         "(N0)." | detail
   elif [[ "$cont_flag" -eq 1 ]]; then
     echo "No ${STATE} in this folder: counting the TEs of ${state_start_bed} for --birth_rate" \
-         "(N0) and writing ${STATE}." | tee -a "$LOG"
+         "(N0) and writing ${STATE}." | detail
   fi
   if [[ -z "$start_te_count" ]]; then
     cmd="python -m printe.te_classify survey --bed $(q "$step1_bed")"
-    echo "Running: $cmd" | tee -a "$LOG"
+    echo "Running: $cmd" | detail
     make_run_tmp
     : > "${run_tmp}/survey.tsv"
     run_step "te_classify survey of ${step1_bed}" "$cmd" "${run_tmp}/survey.tsv" || exit 1
@@ -2075,7 +2135,7 @@ else
     fi
   fi
   birth_N0="$start_te_count"
-  echo "TEs in the starting genome (N0 for --birth_rate): ${birth_N0}" | tee -a "$LOG"
+  echo "TEs in the starting genome (N0 for --birth_rate): ${birth_N0}" | detail
 fi
 # The state now holds N0 and the settings this run's steps use.
 if [[ "$postproc_only" -eq 0 ]]; then
@@ -2097,7 +2157,7 @@ breach_anchor=""
 if [[ "$postproc_only" -eq 0 && ( -n "$max_size" || -n "$min_size" ) ]]; then
   if [[ -n "$start_bp" ]]; then
     breach_anchor="$start_bp"
-    echo "Hard-breach anchor (iteration 0): ${breach_anchor} bp from ${state_start_fasta}" | tee -a "$LOG"
+    echo "Hard-breach anchor (iteration 0): ${breach_anchor} bp from ${state_start_fasta}" | detail
   else
     echo "Warning: no hard-breach anchor for the size bounds: ${STATE} does not record the" \
          "starting genome's size, and ${state_start_fasta} is missing." | tee -a "$ERR"
@@ -2109,17 +2169,17 @@ fi
 genome_size_iters=()
 genome_size_bp=()
 if [[ "$cont_flag" -eq 1 && $start_iter -gt 1 && "$postproc_only" -eq 0 && ( -n "$max_size" || -n "$min_size" ) ]]; then
-  echo "Backfilling genome size history from existing generations for projection..." | tee -a "$LOG"
+  echo "Backfilling genome size history from existing generations for projection..." | detail
   for (( bi=1; bi<start_iter; bi++ )); do
     bf="gen$(( bi * step ))_final.fasta"
     if [[ -f "$bf" ]]; then
       bsz=$(fasta_bases "$bf")
       genome_size_iters+=("$bi")
       genome_size_bp+=("$bsz")
-      echo "  iteration $bi (gen$(( bi * step ))): ${bsz} bp" | tee -a "$LOG"
+      echo "  iteration $bi (gen$(( bi * step ))): ${bsz} bp" | detail
     fi
   done
-  echo "Backfilled ${#genome_size_iters[@]} data points for projection." | tee -a "$LOG"
+  echo "Backfilled ${#genome_size_iters[@]} data points for projection." | detail
 fi
 
 # --- Back-of-napkin estimate (observe-only) ---
@@ -2127,12 +2187,12 @@ fi
 # terminal genome size and cumulative event counts; writes napkin_estimate.tsv.
 if [[ -n "$fix" && "$postproc_only" -eq 0 && ( -n "$max_size" || -n "$min_size" ) ]]; then
   if [[ -f "$start_fasta" && -f "$start_bed" ]]; then
-    echo "=== Back-of-napkin genome-size estimate (observe-only) ===" | tee -a "$LOG"
+    echo "=== Back-of-napkin genome-size estimate (observe-only) ===" | detail
     python -m printe.estimate_genome_size \
       --fasta "$start_fasta" --bed "$start_bed" \
       --lib "$clean_lib" --ratios "$TE_ratio" \
       --ins "$fix_in" --del "$fix_ex" --step "$step" --ge "$generation_end" \
-      --solo-rate "$solo_rate" --k "$k" --out "napkin_estimate.tsv" 2>&1 | tee -a "$LOG"
+      --solo-rate "$solo_rate" --k "$k" --out "napkin_estimate.tsv" 2>&1 | detail
     if [[ ${PIPESTATUS[0]} -ne 0 ]]; then
       echo "WARNING: napkin estimate failed (non-fatal; observe-only)." | tee -a "$LOG"
     fi
@@ -2167,7 +2227,7 @@ for (( i=start_iter; i<=iterations; i++ )); do
     -TsTv ${TsTv} \
     -seed ${current_seed} \
     -out_prefix ${mut_prefix}"
-  echo "Running: $cmd" | tee -a "$LOG"
+  echo "Running: $cmd" | detail
   run_step "ltr_mutator for generation ${current_gen}" "$cmd" || exit 1
 
   # BEDs keep their seventh column (element IDs); nothing here rewrites them.
@@ -2191,7 +2251,7 @@ for (( i=start_iter; i<=iterations; i++ )); do
   fi
   # The TEs inserted in this step get element IDs e<current_gen>.<k>.
   cmd+=" --generation ${current_gen}"
-  echo "Running: $cmd" | tee -a "$LOG"
+  echo "Running: $cmd" | detail
   run_step "nest_inserter.py for generation ${current_gen}" "$cmd" || exit 1
 
   # (2b') The TEs inserted in this step (element IDs e<current_gen>.<K>) mutate only for
@@ -2209,7 +2269,7 @@ for (( i=start_iter; i<=iterations; i++ )); do
     -TsTv ${TsTv} \
     -seed ${current_seed} \
     -out_prefix ${newte_prefix}"
-  echo "Running: $cmd" | tee -a "$LOG"
+  echo "Running: $cmd" | detail
   run_step "ltr_mutator on the new TEs of generation ${current_gen}" "$cmd" || exit 1
 
   # (2c) Purge some TEs and convert intact TEs to soloLTRs using TE excision. The debt of
@@ -2219,12 +2279,12 @@ for (( i=start_iter; i<=iterations; i++ )); do
   if [ $i -ne 1 ]; then
     cmd+=" --no_fig"
   fi
-  echo "Running: $cmd" | tee -a "$LOG"
+  echo "Running: $cmd" | detail
   run_step "TE_exciser.py for generation ${current_gen}" "$cmd" || exit 1
 
   # If --keep_temps is not provided, remove intermediate files.
   if [[ "$keep_temps" -ne 1 ]]; then
-    echo "Removing temporary files for generation ${current_gen}" | tee -a "$LOG"
+    echo "Removing temporary files for generation ${current_gen}" | detail
     rm -f "${mut_prefix}.fa" "${nest_prefix}.bed" "${nest_prefix}.fasta" "${newte_prefix}.fa" \
           ${legacy_fa:+"$legacy_fa"} ${start_copy:+"$start_copy"} "backbone.fa" "backbone.cds" \
           "backbone.bed" "lib.fa"
@@ -2235,14 +2295,14 @@ for (( i=start_iter; i<=iterations; i++ )); do
   # (2d) Build the new per‑gen TE library. It is written under a temporary name and moved
   # into place once complete: the library is the last file of a step, so --continue takes
   # a generation whose library exists for finished.
-  echo "=== Extracting intact TEs for generation ${current_gen} into lib file ===" | tee -a "$LOG"
+  echo "=== Extracting intact TEs for generation ${current_gen} into lib file ===" | detail
   cmd="python -m printe.extract_intact_TEs \
     --genome gen${current_gen}_final.fasta \
     --bed    gen${current_gen}_final.bed \
     --weight_by $(q "$clean_lib") --exclude_missing_ltr_len \
     --exclude_truncated --seed ${current_seed} \
     --out_fasta gen${current_gen}_final.lib.tmp"
-  echo "Running: $cmd" | tee -a "$LOG"
+  echo "Running: $cmd" | detail
   if ! run_step "extract_intact_TEs.py for generation ${current_gen}" "$cmd"; then
       rm -f "gen${current_gen}_final.lib.tmp"
       exit 1
@@ -2254,7 +2314,7 @@ for (( i=start_iter; i<=iterations; i++ )); do
   fi
   # An empty library is no reason to stop: born TEs come from the clean library.
   if [[ ! -s "gen${current_gen}_final.lib" ]]; then
-    echo "Library for generation ${current_gen} is empty" | tee -a "$LOG"
+    echo "Library for generation ${current_gen} is empty" | detail
   fi
 
   # Remove .fai index created by pysam (temp artifact)
@@ -2265,9 +2325,9 @@ for (( i=start_iter; i<=iterations; i++ )); do
   write_state
 
   # (2e) Update pipeline report
-  echo "=== Step 2e: Updating insertion/deletion pipeline report ===" | tee -a "$LOG"
+  echo "=== Step 2e: Updating insertion/deletion pipeline report ===" | detail
   cmd="python -m printe.util.log_to_report -in ${LOG} -out pipeline.report"
-  echo "Running: $cmd" | tee -a "$LOG"
+  echo "Running: $cmd" | detail
   run_step "log_to_report.py" "$cmd" || exit 1
 
   # clean up the *previous* lib file unless the user wants to keep temps
@@ -2420,7 +2480,7 @@ print(f'{int(proj)} {actual_lo} {actual_hi} {r2:.4f}')
         read -r proj_point proj_lo proj_hi proj_r2 <<< "$projection_result"
         frac_pct=$(( 100 * ${#genome_size_iters[@]} / iterations ))
 
-        echo "Projection (iter $i, n=${#genome_size_iters[@]}, ${frac_pct}% observed, R²=${proj_r2}): point=${proj_point}, empirical 95% PI=[${proj_lo}..${proj_hi}]" | tee -a "$LOG"
+        echo "Projection (iter $i, n=${#genome_size_iters[@]}, ${frac_pct}% observed, R²=${proj_r2}): point=${proj_point}, empirical 95% PI=[${proj_lo}..${proj_hi}]" | detail
 
         if [[ -n "$min_size" ]] && python -c 'import sys; sys.exit(0 if int(sys.argv[1]) < int(sys.argv[2]) else 1)' "$proj_hi" "$min_bp"; then
           echo "Empirical PI upper bound (${proj_hi} bp) is below minimum (${min_bp} bp)." | tee -a "$LOG"
@@ -2434,7 +2494,7 @@ print(f'{int(proj)} {actual_lo} {actual_hi} {r2:.4f}')
           break
         fi
 
-        echo "Projection within bounds [${min_bp:-0}..${max_bp:-inf}]. Continuing." | tee -a "$LOG"
+        echo "Projection within bounds [${min_bp:-0}..${max_bp:-inf}]. Continuing." | detail
       fi
     else
       echo "Warning: expected output '$fasta' not found." | tee -a "$ERR"
@@ -2450,15 +2510,15 @@ if [[ ${#genome_size_iters[@]} -gt 0 ]]; then
   for (( ti=0; ti<${#genome_size_iters[@]}; ti++ )); do
     echo -e "${genome_size_iters[$ti]}\t${genome_size_bp[$ti]}" >> "$trajectory_file"
   done
-  echo "Genome size trajectory written to ${trajectory_file} (${#genome_size_iters[@]} data points)" | tee -a "$LOG"
+  echo "Genome size trajectory written to ${trajectory_file} (${#genome_size_iters[@]} data points)" | detail
 fi
 
 # --- Napkin check (observe-only): predicted vs actual per-step ---
 if [[ "$postproc_only" -eq 0 && -f "napkin_estimate.tsv" && -f "genome_size_trajectory.tsv" ]]; then
-  echo "=== Napkin check (predicted vs actual) ===" | tee -a "$LOG"
+  echo "=== Napkin check (predicted vs actual) ===" | detail
   python -m printe.estimate_genome_size --check \
     --estimate-in "napkin_estimate.tsv" --trajectory "genome_size_trajectory.tsv" \
-    --check-out "napkin_check.tsv" 2>&1 | tee -a "$LOG"
+    --check-out "napkin_check.tsv" 2>&1 | detail
   if [[ ${PIPESTATUS[0]} -ne 0 ]]; then
     echo "WARNING: napkin check failed (non-fatal; observe-only)." | tee -a "$LOG"
   fi
@@ -2476,15 +2536,15 @@ else
   echo "Warning: the run reached generation ${last_gen} but its log never recorded how it ended (it was interrupted after its last step), so it stays unfinished." | tee -a "$LOG" "$ERR"
 fi
 
-if [[ "$no_postproc" -eq 1 ]]; then
-  echo "Skipping post-processing (add --postproc to run it)." | tee -a "$LOG"
+if [[ "$no_summary" -eq 1 ]]; then
+  echo "Skipping the summary tables and plots (--no_postproc)." | tee -a "$LOG"
   exit 0
 fi
 
 ###############################################################################
-# Supplemental Post-Processing (Global)
+# The summary every run ends with: tables and plots of the whole run
 ###############################################################################
-echo "=== Global Post-Processing ===" | tee -a "$LOG"
+echo "=== Summary tables and plots ===" | tee -a "$LOG"
 
 # The density plot of the dated LTR-RTs is drawn again below; one left by an earlier
 # post-processing in this folder must not stay looking current when nothing is dated now.
@@ -2497,12 +2557,17 @@ rm -f all_LTR_density.pdf
 postproc_failed=0
 run_post() {
   local cmd="$1" rc errf
-  echo "Running: $cmd" | tee -a "$LOG"
+  echo "Running: $cmd" | detail
   make_run_tmp
   errf="${run_tmp}/step.stderr"
   # The step's stderr reaches the terminal as it runs, and tee keeps a copy. The shell
-  # waits for both ends of the pipe, so the copy is complete when it is read below.
-  { eval "$cmd" 2>&1 1>&3 3>&- | tee "$errf" >&2 3>&-; rc=${PIPESTATUS[0]}; } 3>&1
+  # waits for both ends of the pipe, so the copy is complete when it is read below. Its
+  # output is a detail: it goes to the log, or with --verbose to the terminal.
+  if [[ "$verbose" -eq 1 ]]; then
+    { eval "$cmd" 2>&1 1>&3 3>&- | tee "$errf" >&2 3>&-; rc=${PIPESTATUS[0]}; } 3>&1
+  else
+    { eval "$cmd" 2>&1 1>&3 3>&- | tee "$errf" >&2 3>&-; rc=${PIPESTATUS[0]}; } 3>> "$LOG"
+  fi
   if [[ $rc -ne 0 ]]; then
     { echo "Error: post-processing step failed (exit ${rc}): ${cmd}"; cat "$errf"; } >> "$ERR"
     if out_of_memory "$rc" "$errf" 0; then
@@ -2552,26 +2617,45 @@ for (( g = step; g <= done_gen; g += step )); do
   fi
 done
 
-# 1. Plot TE fraction (the starting genome and this run's generations)
-run_post "python -m printe.util.plot_TE_frac --bed ${gen0_beds}${run_beds}--fasta ${gen0_fastas}${run_fastas}--feature Intact_TE:SoloLTR:Fragmented_TE --out_prefix percent_TE"
+# Six small tools, of the starting genome and this run's generations, in one Python
+# process (printe.util.summary): starting Python and loading the plotting library takes
+# longer than their work, many times longer on a cluster's shared file system.
+#  1. percent_TE.pdf, percent_TE_pies.pdf: the genome's TE fraction
+#  2. solo_intact.pdf: solo-LTRs against intact LTR-RTs
+#  3. stat_overall.tsv, stat_intact.tsv, stat_frag.tsv: counts per generation
+#  4. stat_intact_plot.pdf, stat_frag_plot.pdf: the counts per superfamily
+#  5. grouped_line_plot.pdf: the counts per category
+#  6. genome_size_plot.pdf: genome size through time
+rm -f stat_overall.tsv
+run_post "python -m printe.util.summary \
+  plot_TE_frac --bed ${gen0_beds}${run_beds}--fasta ${gen0_fastas}${run_fastas}--feature Intact_TE:SoloLTR:Fragmented_TE --out_prefix percent_TE \
+  :: plot_solo_intact --bed ${gen0_beds}${run_beds}--out_prefix solo_intact \
+  :: stats_report --bed ${gen0_beds}${run_beds}--out_prefix stat \
+  :: plot_superfamily_count \
+  :: plot_category_bar \
+  :: genome_plot${run_fastas:+ --fasta ${run_fastas% }}"
 
-# 2. Plot solo versus intact TE proportions.
-run_post "python -m printe.util.plot_solo_intact --bed ${gen0_beds}${run_beds}--out_prefix solo_intact"
+# The counts at the start and at the end of the run, for the terminal.
+if [[ -s stat_overall.tsv ]]; then
+  awk -F'\t' '
+    function label(name) { sub(/_final_Count$/, "", name); sub(/^gen0*/, "", name); return "generation " (name == "" ? 0 : name) }
+    NR == 1 { n = NF; a = label($2); b = label($n); w = length(b) > 16 ? length(b) : 16
+              printf "%-16s%16s%s\n", "", a, (n > 2 ? sprintf("  %" w "s", b) : ""); next }
+    { printf "%-16s%16s%s\n", $1, $2, (n > 2 ? sprintf("  %" w "s", $n) : "") }
+  ' stat_overall.tsv | tee -a "$LOG"
+fi
 
-# 3. Generate overall statistics report.
-run_post "python -m printe.util.stats_report --bed ${gen0_beds}${run_beds}--out_prefix stat"
-
-# 4. Plot superfamily count.
-run_post "python -m printe.util.plot_superfamily_count"
-
-# 5. Plot category bar.
-run_post "python -m printe.util.plot_category_bar"
-
-# 6. Genome size through time.
-run_post "python -m printe.util.genome_plot${run_fastas:+ --fasta ${run_fastas% }}"
+if [[ "$no_postproc" -eq 1 ]]; then
+  if [[ $postproc_failed -gt 0 ]]; then
+    echo "The genomes are complete, but the summary failed; see ${ERR}." | tee -a "$LOG"
+    exit 1
+  fi
+  echo "Summary written at $(date): stat_*.tsv (tables) and *.pdf (plots)." | tee -a "$LOG"
+  exit 0
+fi
 
 ###############################################################################
-# Supplemental Post-Processing (Per-Generation Analysis)
+# With --postproc: date the LTR-RTs of chosen generations (Per-Generation Analysis)
 ###############################################################################
 echo "=== Per-Generation Post-Processing ===" | tee -a "$LOG"
 
@@ -2652,8 +2736,8 @@ for idx in "${selected_idx[@]}"; do
 done
 
 # For logging: show selections in ascending by generation
-echo "Selected generations (by gen number): ${selected_gens[*]}" | tee -a "$LOG"
-echo "Selected labels: ${selected_labels[*]}" | tee -a "$LOG"
+echo "Selected generations (by gen number): ${selected_gens[*]}" | detail
+echo "Selected labels: ${selected_labels[*]}" | detail
 
 # Iterate in descending order of generation, driven by the labels so the right files
 # are found without any step arithmetic. Index array sorted by descending generation
@@ -2729,7 +2813,7 @@ if [[ "$dated" -ne 3 ]]; then
   for t in "${dated_tables[@]}"; do
     ln -s "$(pwd -P)/${t}" "${dens_dir}/${t}"
   done
-  echo "Density plot of the dated generations: ${dated_tables[*]}" | tee -a "$LOG"
+  echo "Density plot of the dated generations: ${dated_tables[*]}" | detail
   run_post "(cd $(q "$dens_dir") && python -m printe.ltr_dens --model ${model} --output $(q "$(pwd -P)/all_LTR_density.pdf") --miu ${mutation_rate} --gradient)"
 else
   echo "No generation has dated LTR-RTs; all_LTR_density.pdf skipped." | tee -a "$LOG"

@@ -19,7 +19,6 @@ import pandas as pd
 
 matplotlib.use("Agg")  # for non-interactive / cluster use
 import matplotlib.pyplot as plt
-import seaborn as sns
 
 from ._figure import add_title_args, resolve_title
 
@@ -85,9 +84,10 @@ def main():
     # Get unique TE categories
     unique_classes = sorted(set(intact_data["TE_class/TE_superfamily"].unique()) | set(frag_data["TE_class/TE_superfamily"].unique()))
 
-    # Assign consistent colors using seaborn palette
-    color_palette = sns.color_palette("tab20", len(unique_classes))
-    color_map = {cat: color_palette[i] for i, cat in enumerate(unique_classes)}
+    # Assign consistent colors: the 20 of matplotlib's tab20, in order, used again from
+    # the first when there are more classes
+    tab20 = matplotlib.colormaps["tab20"].colors
+    color_map = {cat: tab20[i % len(tab20)] for i, cat in enumerate(unique_classes)}
 
     # Generate plots; a table with no TE in any generation has nothing to draw
     _t = resolve_title(args, "Stacked TE Count Across Generations")
