@@ -157,14 +157,14 @@ $PRINTE printe --version
 
 ```
 PrinTE 1.0.4
-LTR_peel commit: fa364825c8a7310e97aa607aabdc5795ddd4e26a
+LTR_peel commit: d6516d4be5d30e422d7282feea4288fd8661401c
 ```
 
 **What it means**
 
 - `printe.sif` and `ltr_peel.sif`, about 1.1 GB each, now sit in this folder; a rerun keeps
   them.
-- LTR_peel is pinned by its commit, `fa36482`, so you run exactly the code we tested.
+- LTR_peel is pinned by its commit, `d6516d4`, so you run exactly the code we tested.
 - If this version of PrinTE has no published image yet (a checkout newer than the latest
   release), the step builds one from the checkout instead, in about 20 minutes, and says so.
   The build's output, with warnings that are normal, goes only to `work/logs/00.log`.

@@ -506,3 +506,22 @@ def test_the_bundled_library_and_ratios_match(repo):
     for ratios in ("ratios.tsv", "ratios_ltr_only.tsv"):
         rows = cc.read_ratios(config_file(ratios))
         assert cc.library_ratio_check(counts, rows, "lib.fa", ratios) is None, ratios
+
+
+def test_letters_that_are_not_dna_in_the_library_become_n(world):
+    """A library's stray X (masking) or other non-DNA letter must not reach the genome:
+    genometools, which LTR_peel runs, refuses a chunk holding one and drops it."""
+    d, lib = world
+    write_fasta(d / "lib.fa", {name: seq[:40] + "x" + seq[41:80] + "X*" + seq[82:]
+                               for name, seq in lib.items()})
+    p = burnin(d, 25, "400kb", 3, "-n_intact", 30, "-p_frag", 8)
+    genome = "".join(read_fasta(d / "burnin.fasta").values())
+    assert not set(genome) - set("ACGTRYKMSWBDHVN")
+    assert f"{3 * len(lib)} letter(s) that are not DNA (e.g. X) read as N" in p.stderr
+
+
+def test_the_evolution_library_reader_turns_non_dna_letters_into_n(tmp_path, capsys):
+    from printe.nest_inserter import read_library
+    (tmp_path / "lib.fa").write_text(">a#LTR/Gypsy\nacgtx\nRYn-\n>b#DNA/DTA\nACGT\n")
+    assert read_library(str(tmp_path / "lib.fa")) == [("a#LTR/Gypsy", "ACGTNRYNN"), ("b#DNA/DTA", "ACGT")]
+    assert "2 letter(s) that are not DNA" in capsys.readouterr().err

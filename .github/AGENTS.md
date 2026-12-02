@@ -63,9 +63,11 @@ line of `steps/06_burnin.sh`.
 - `-ir`, `-dr`, `-br`: variable rates, per intact copy-and-paste TE, per unit of
   disrupted-gene weight, per TE of the starting genome. Births (`-br`) happen only with
   variable rates.
-- Equal insertion and deletion rates do not hold genome size steady: deletions favour long
-  TEs (`-k`, default 10) and an excised LTR-RT leaves a solo-LTR 95% of the time (`-sr`). A
-  50 Mb genome at `-F 5e-10,5e-10` lost 3.6% in 50,000 generations.
+- Equal insertion and deletion rates do not hold genome size steady: an insertion adds a whole
+  element from the library, while a deletion removes one TE row of any kind, fragments
+  included, mildly favouring long ones (`-k`, default 1, against the library's 95th-percentile
+  length), and an excised LTR-RT leaves a solo-LTR 95% of the time (`-sr`).
+  `printe -sz 50Mb -cn 1 -P 4 -itp 10 -F 5e-10,5e-10 -ge 50000 -st 10000` grew 3.3%.
 - The defaults (`-sz 400Mb`, `-ir 1e-8`, `-dr 1e-7`) give almost no events in short runs
   (10 insertions in 20,000 generations).
 - `-sz` takes a kb, Mb or Gb suffix. `-ge` must be a multiple of `-st`. On a small genome,

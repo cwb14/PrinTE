@@ -247,7 +247,11 @@ insertions shift them.
 - **`--solo_rate`** - when an intact LTR-RT (one carrying `~LTRlen`) is removed, the % chance
   it leaves a **solo-LTR** rather than disappearing entirely.
 - **`--k`** - length bias of deletion: longer elements (more prone to unequal recombination) are
-  removed faster. `--k 0` disables it. See `weighted_candidate_selection.pdf`.
+  removed faster. A TE of length L is picked with weight exp(−k (1 − L/S)), where S is the
+  95th-percentile length of the run's TE library (longer TEs count as S). At the default `--k 1`
+  a TE of length S is 2.7 times as likely to be picked as a very short one; at `--k 10`, about
+  22,000 times, so long elements take nearly every deletion. `--k 0` disables it. See
+  `weighted_candidate_selection.pdf`.
 
 In short: use **fixed** for simple constant-rate experiments, and **variable** for dynamics
 shaped by genome composition, selection, and chromatin.

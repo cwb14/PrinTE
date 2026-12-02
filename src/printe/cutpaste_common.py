@@ -10,6 +10,8 @@ copy-and-paste. Blank lines and lines whose first non-blank character is '#' are
 """
 import math
 import os
+import re
+import sys
 from dataclasses import dataclass
 
 from . import te_classify as _tc
@@ -256,6 +258,23 @@ def tsd_length(family, rand):
 # --------------------------------------------------------------------------------------
 
 _COMPLEMENT = str.maketrans("ACGTRYKMSWBDHVNacgtrykmswbdhvn", "TGCAYRMKSWVHDBNtgcayrmkswvhdbn")
+
+
+_NOT_DNA = re.compile(r"[^ACGTRYKMSWBDHVN]")
+
+
+def dna_only(seq):
+    """(seq, n): an uppercase sequence with each of its n letters that are not DNA (ACGT, N or
+    an IUPAC ambiguity code), such as a masking X, replaced by N. Libraries carry a few, and
+    a genome holding them stops tools such as genometools (LTR_peel) on those regions."""
+    return _NOT_DNA.subn("N", seq)
+
+
+def not_dna_warning(path, n):
+    """The stderr line for n letters of `path` read as N (none when n is 0)."""
+    if n:
+        print(f"warning: {path}: {n} letter(s) that are not DNA (e.g. X) read as N",
+              file=sys.stderr)
 
 
 def reverse_complement(seq):

@@ -146,6 +146,31 @@ def open_text(path):
     return io.TextIOWrapper(raw)
 
 
+def length_scale(path, q=95.0):
+    """The q-th percentile (linear, as numpy's default) of the sequence lengths in a FASTA,
+    plain or gzipped: the length scale of the deletion length bias (-k), taken from the run's
+    TE library so that it is the same in every step and does not depend on how many short
+    fragments the genome holds. Raises InputError for a file without sequences."""
+    lengths, n = [], None
+    with open_text(path) as fh:
+        for line in fh:
+            if line.startswith(">"):
+                if n:
+                    lengths.append(n)
+                n = 0
+            elif n is not None:
+                n += len(line.strip())
+    if n:
+        lengths.append(n)
+    if not lengths:
+        raise InputError(f"{path}: no sequences, so it gives no length scale for -k")
+    lengths.sort()
+    pos = (len(lengths) - 1) * q / 100
+    lo = int(pos)
+    hi = min(lo + 1, len(lengths) - 1)
+    return lengths[lo] + (lengths[hi] - lengths[lo]) * (pos - lo)
+
+
 def is_eid(token: str) -> bool:
     """Is token an element ID, e<G>.<K> (non-negative integers without leading zeros)?"""
     return EID_RE.match(token) is not None

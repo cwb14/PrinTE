@@ -123,7 +123,7 @@ def test_config_values():
 
 def test_pins_are_exact():
     text = (EX / "config.sh").read_text()
-    assert "ghcr.io/cwb14/ltr_peel:sha-fa36482" in text
+    assert "ghcr.io/cwb14/ltr_peel:sha-d6516d4" in text
     assert "ghcr.io/cwb14/printe:1.0.4" in text
     assert ":latest" not in text
 

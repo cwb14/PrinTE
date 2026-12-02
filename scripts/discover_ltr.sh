@@ -9,7 +9,7 @@
 # The annotator is LTR_peel, which is not part of PrinTE. Use it from its container
 # image (default) or from an installed copy:
 #
-#   apptainer pull ltr_peel.sif docker://ghcr.io/cwb14/ltr_peel:sha-fa36482
+#   apptainer pull ltr_peel.sif docker://ghcr.io/cwb14/ltr_peel:sha-d6516d4
 #   LTR_PEEL_SIF=./ltr_peel.sif ./scripts/discover_ltr.sh              # image form
 #   LTR_PEEL=ltr_peel ./scripts/discover_ltr.sh                        # installed form
 #   LTR_PEEL_SIF=./ltr_peel.sif GENERATION=5100000 THREADS=64 ./scripts/discover_ltr.sh

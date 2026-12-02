@@ -193,16 +193,19 @@ def read_library(path, what="--TE"):
     first whitespace; several records may share a name, one per copy). Records whose name
     contains ';' (the BED tag separator) or that have no sequence cannot be inserted:
     skipped with a warning."""
-    out, skipped = [], Counter()
+    out, skipped, not_dna = [], Counter(), 0
     for name, seq in _fasta_records(path, what):
         if not name or ";" in name:
             skipped["a name that is empty or contains ';'"] += 1
         elif not seq:
             skipped["no sequence"] += 1
         else:
-            out.append((name, seq.upper()))
+            seq, n = _cc.dna_only(seq.upper())
+            not_dna += n
+            out.append((name, seq))
     for why, n in sorted(skipped.items()):
         print(f"warning: {path}: skipped {n} record(s) with {why}", file=sys.stderr)
+    _cc.not_dna_warning(path, not_dna)
     return out
 
 

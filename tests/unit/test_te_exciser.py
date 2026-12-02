@@ -597,3 +597,45 @@ def test_rows_that_share_an_eid_but_disagree_are_never_joined():
     res = apply_one(rows, "A" * 70, {1})
     assert [(f.start, f.end, f.name) for f in res["feats"]] == [(0, 10, "gene3"), (15, 20, "Y#DNA/DTA"),
                                                                (30, 40, "Z#DNA/DTT"), (45, 50, "Z#DNA/DTT")]
+
+
+def _fragments_and_two_sizes(tmp_path):
+    """600 fragments of 500 bp (chrF), 30 whole TEs of 1 kb (chrA) and 30 of 5 kb (chrB).
+    The 95th percentile of all rows is 1 kb, so a scale taken from the rows would give the 1
+    and 5 kb TEs the same top weight; a library of 5 kb elements tells them apart."""
+    chroms, rows = {}, []
+    for chrom, n, size, name in (("chrF", 600, 500, "F{}_FRAG"), ("chrA", 30, 1000, "A{}"),
+                                 ("chrB", 30, 5000, "B{}")):
+        seq, at = [], 0
+        for k in range(n):
+            seq.append("C" * 100 + rnd(size, {"chrF": 0, "chrA": 10000, "chrB": 20000}[chrom] + k))
+            rows.append((chrom, at + 100, at + 100 + size, name.format(k) + "#DNA/DTA", "NA", "+"))
+            at += 100 + size
+        chroms[chrom] = "".join(seq)
+    fa, bed = write(tmp_path, chroms, rows)
+    lib = tmp_path / "lib.fa"
+    lib.write_text("".join(f">L{k}#DNA/DTA\n{rnd(5000, k)}\n" for k in range(5)))
+    return fa, bed, lib, sum(len(s) for s in chroms.values())
+
+
+def test_length_bias_is_measured_against_the_library_not_the_fragments(tmp_path):
+    fa, bed, lib, size = _fragments_and_two_sizes(tmp_path)
+    out = run(tmp_path, "--genome", fa, "--bed", bed, "--output", "o", "--fix_ex", 20 / size,
+              "--k", 10, "--length_scale_lib", lib, "--no_fig", "--seed", 3)
+    assert f"5000 bp (95th percentile of {lib})" in out
+    removed = [line for line in out.splitlines() if line.startswith("Full excision")]
+    assert len(removed) >= 10
+    assert sum("chrB:" in line for line in removed) >= 0.9 * len(removed)
+
+
+def test_without_a_library_the_scale_ignores_fragments_and_solos(tmp_path):
+    fa, bed, _lib, size = _fragments_and_two_sizes(tmp_path)
+    out = run(tmp_path, "--genome", fa, "--bed", bed, "--output", "o", "--fix_ex", 20 / size,
+              "--k", 10, "--no_fig", "--seed", 3)
+    assert "5000 bp (95th percentile of the whole TEs in the BED)" in out
+
+
+def test_printe_passes_its_library_as_the_length_scale_and_defaults_to_k1():
+    text = (Path(SRC).parent / "PrinTE.sh").read_text()
+    assert '--k ${k} --length_scale_lib $(q "$clean_lib")' in text
+    assert 'k="${k:-1}"' in text and "(default: 1; 0 = off)" in text

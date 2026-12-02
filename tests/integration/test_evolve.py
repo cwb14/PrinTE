@@ -188,7 +188,7 @@ def test_births_scale_with_the_tes_of_the_starting_genome(evolved):
                                  "--k", "--promoter-boundary")} == {
         "--TE_lib": "", "--clean_lib": "tiny_TE.lib", "--TE_ratio": "tiny_ratios.tsv", "--fix": "",
         "--insert_rate": "3e-2", "--delete_rate": "3e-3", "--birth_rate": "2e-3",
-        "--mutation_rate": "1e-5", "--solo_rate": "95", "--k": "10", "--promoter-boundary": "3000"}
+        "--mutation_rate": "1e-5", "--solo_rate": "95", "--k": "1", "--promoter-boundary": "3000"}
 
 
 def test_the_error_log_check_lets_only_the_allowed_lines_through():

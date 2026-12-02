@@ -7,7 +7,8 @@ One step:
      The number of deletions is Poisson(lambda).
   2. Select, genome-wide, that many TE features (genes are never deleted) without
      replacement, weighted by length (exp(-k * (1 - min(L, L95) / L95)), L95 the 95th
-     percentile of TE lengths), chromatin (--euch_het_bias for midpoints within
+     percentile of the lengths in --length_scale_lib, the run's TE library, so it is the
+     same in every step; without it, of the whole TEs in the BED), chromatin (--euch_het_bias for midpoints within
      --euch_het_buffer of a gene, rate mode) and selection (a TE that alone splits a
      gene gets 1 + --sel_coeff * gene weight * --generations).
   3. Apply, chromosome by chromosome (-m sets only how many run at once):
@@ -387,7 +388,13 @@ def parse_args(argv=None):
     parser.add_argument("--soloLTR_freq", type=float, default=0,
                         help="Percent of deleted intact LTR-RTs that leave a solo LTR.")
     parser.add_argument("--sigma", type=float, default=1.0, help="Sigma of the log-normal gene weights.")
-    parser.add_argument("--k", type=float, default=1.0, help="Length bias of the deletion weights.")
+    parser.add_argument("--k", type=float, default=1.0,
+                        help="Length bias of the deletion weights: exp(-k * (1 - min(L, S) / S)) "
+                             "for a TE of length L and the length scale S (0 = off).")
+    parser.add_argument("--length_scale_lib", metavar="FASTA",
+                        help="TE library whose 95th-percentile length is the length scale S "
+                             "(PrinTE passes the run's library). Default: the 95th percentile "
+                             "of the whole TEs (not fragments or solo LTRs) in --bed.")
     parser.add_argument("--no_fig", action="store_true", help="Do not write PDF figures.")
     parser.add_argument("--fix_ex", type=float,
                         help="Fixed deletion rate per bp per generation (count = fix_ex * genome size * generations).")
@@ -458,8 +465,22 @@ def main(argv=None):
 
     eligible = [(c, i) for c, cp in parses.items() for i in cp.order
                 if not cp.feats[i].parsed.is_gene]
-    lens = [parses[c].feats[i].length for c, i in eligible]
-    L95 = float(np.percentile(lens, 95)) if lens else 0.0
+    # The length scale of -k: the library's, the same in every step; without a library, that
+    # of the whole TEs (not fragments or solo LTRs) here, so short pieces do not pull it down.
+    if args.length_scale_lib:
+        try:
+            L95 = tc.length_scale(args.length_scale_lib)
+        except (OSError, tc.InputError) as e:
+            sys.exit(f"Error: --length_scale_lib: {e}")
+        source = f"95th percentile of {args.length_scale_lib}"
+    else:
+        whole = [parses[c].feats[i].length for c, i in eligible
+                 if not (parses[c].feats[i].parsed.is_frag or parses[c].feats[i].parsed.is_solo)]
+        lens = whole or [parses[c].feats[i].length for c, i in eligible]
+        L95 = float(np.percentile(lens, 95)) if lens else 0.0
+        source = "95th percentile of the whole TEs in the BED"
+    if eligible:
+        print(f"Length scale of the deletion bias (-k {args.k:g}): {L95:.0f} bp ({source})")
     if eligible and not args.no_fig:
         plot_weighted_candidate_curve(args.k, L95, "weighted_candidate_selection.pdf")
 

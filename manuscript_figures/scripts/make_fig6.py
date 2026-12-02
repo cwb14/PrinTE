@@ -68,7 +68,7 @@ for _p in (MATRIX, REF_TSV, BEST_TSV):
 C_PTS = "0.15"       # overlaid data points
 rng = np.random.default_rng(1)
 
-# generating ("true") parameters: -F 3e-11,1e-11 with PrinTE defaults sr=95, k=10
+# generating ("true") parameters: -F 3e-11,1e-11 with PrinTE 1.0.3's defaults sr=95, k=10
 TRUE = dict(insertion_rate=3e-11, deletion_rate=1e-11, solo_ratio=95, length_bias=10)
 BOUNDS = dict(insertion_rate=(1e-14, 1e-10), deletion_rate=(1e-14, 1e-10),
               solo_ratio=(5, 95), length_bias=(0, 10))

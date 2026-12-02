@@ -823,15 +823,19 @@ def main(argv=None):
     print("Reading TE FASTA file...")
     te_records = []
     skipped = Counter()
+    not_dna = 0
     for name, seq in parse_fasta_records(args.TE, "-TE"):
         if not name or ";" in name:
             skipped["a name that is empty or contains ';'"] += 1
         elif not seq:
             skipped["no sequence"] += 1
         else:
+            seq, n = _cc.dna_only(seq)
+            not_dna += n
             te_records.append((name, seq))
     for why, n in sorted(skipped.items()):
         print(f"warning: {args.TE}: skipped {n} record(s) with {why}", file=sys.stderr)
+    _cc.not_dna_warning(args.TE, not_dna)
     if not te_records:
         sys.exit(f"Error: the TE library {args.TE} holds no usable sequence.")
     print(f"Loaded {len(te_records)} TE sequence(s).")

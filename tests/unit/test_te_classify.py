@@ -919,3 +919,21 @@ def test_join_names_of_a_nested_host_cut_by_two_families():
         f"{host};CUT_BY:X#c/d;CUT_BY:Z#e/f"
     assert tc.join_names(mid, right) == f"{host};CUT_BY:X#c/d"
     assert tc.join_names(left, f"{host};CUT_BY:X#c/d") == host
+
+
+def test_length_scale_is_the_95th_percentile_of_a_fasta(tmp_path):
+    import gzip
+
+    import numpy as np
+    lengths = [37, 5000, 120, 880, 12000, 3, 640, 9100, 77, 2500, 4100]
+    text = "".join(f">s{i}#LTR/Gypsy\n" + "\n".join(["A" * 60] * (n // 60) + ["A" * (n % 60)]) + "\n"
+                   for i, n in enumerate(lengths))
+    (tmp_path / "lib.fa").write_text(text)
+    with gzip.open(tmp_path / "lib.fa.gz", "wt") as fh:
+        fh.write(text)
+    want = float(np.percentile(lengths, 95))
+    assert tc.length_scale(tmp_path / "lib.fa") == pytest.approx(want)
+    assert tc.length_scale(tmp_path / "lib.fa.gz") == pytest.approx(want)
+    (tmp_path / "empty.fa").write_text("")
+    with pytest.raises(tc.InputError):
+        tc.length_scale(tmp_path / "empty.fa")

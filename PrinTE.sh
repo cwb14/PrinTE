@@ -57,7 +57,7 @@ fi
 # Kmer2LTR dates the LTR-RTs in post-processing. PrinTE runs the original Kmer2LTR.py,
 # kept on Kmer2LTR's legacy branch; its main branch is a rewrite with a different
 # command line and output. The Dockerfile reads this line to build the same commit in.
-KMER2LTR_REF=bce65d73bdab69a8e441f4c5b6a6c0ba4253fc17
+KMER2LTR_REF=bf617bdb9a3c8a21a37ca81624ac56d8faacaffb
 KMER2LTR_DIR="${PRINTE_CACHE:-${TOOL_DIR}}/Kmer2LTR"
 
 # --- Check the OS is one we build for ---
@@ -262,11 +262,21 @@ ensure_kmer2ltr() {
          "PrinTE will clone that version." | tee -a "$ERR"
     exit 1
   fi
-  # An older clone can lack flags PrinTE passes, so point out a mismatch. Only a clone
-  # can say what it is: the copy built into the container has no .git, and asking git
-  # elsewhere would find PrinTE's own repo.
+  # An older clone can lack flags PrinTE passes. Only a clone can say what it is: the copy
+  # built into the container has no .git, and asking git elsewhere would find PrinTE's own
+  # repo. PrinTE's clone at an earlier commit of the same branch, with no local edits, moves
+  # to KMER2LTR_REF (a fast-forward); any other mismatch is pointed out.
   kmer2ltr_head=""
   [[ -e "${KMER2LTR_DIR}/.git" ]] && kmer2ltr_head="$(git -C "${KMER2LTR_DIR}" rev-parse HEAD 2>/dev/null)"
+  if [[ -n "$kmer2ltr_head" && "$kmer2ltr_head" != "${KMER2LTR_REF}" ]] &&
+     git -C "${KMER2LTR_DIR}" diff --quiet HEAD 2>/dev/null &&
+     { git -C "${KMER2LTR_DIR}" cat-file -e "${KMER2LTR_REF}^{commit}" 2>/dev/null ||
+       GIT_TERMINAL_PROMPT=0 git -C "${KMER2LTR_DIR}" fetch --quiet origin legacy >> "$LOG" 2>&1; } &&
+     git -C "${KMER2LTR_DIR}" merge-base --is-ancestor "$kmer2ltr_head" "${KMER2LTR_REF}" 2>/dev/null &&
+     git -C "${KMER2LTR_DIR}" checkout --quiet "${KMER2LTR_REF}" >> "$LOG" 2>&1; then
+    echo "Kmer2LTR in ${KMER2LTR_DIR} moved from ${kmer2ltr_head:0:7} to ${KMER2LTR_REF:0:7}" >> "$LOG"
+    kmer2ltr_head="${KMER2LTR_REF}"
+  fi
   if [[ -n "$kmer2ltr_head" && "$kmer2ltr_head" != "${KMER2LTR_REF}" ]]; then
     echo "Warning: ${KMER2LTR_DIR} is at ${kmer2ltr_head:0:7}, not ${KMER2LTR_REF:0:7}, the Kmer2LTR" \
          "PrinTE is tested with. If LTR-RTs go undated, run: git -C ${KMER2LTR_DIR} fetch" \
@@ -756,7 +766,8 @@ Phase 1 is skipped when you supply --fasta/--bed or --continue.
   -cb,  --chromatin_buffer N       bp around genes treated as euchromatin (default: 10000).
   -pb,  --promoter-boundary N      bp up/downstream of genes where a TE overlap disrupts a gene (default: 0).
   -sr,  --solo_rate FLOAT      % chance an excised intact LTR-RT leaves a solo-LTR (default: 95).
-  -k,   --k FLOAT              Length-bias slope for deletion; longer TEs lost faster (default: 10; 0 = off).
+  -k,   --k FLOAT              Length-bias slope for deletion; longer TEs lost faster, against the
+                               library's 95th-percentile length (default: 1; 0 = off).
 
 ----------------------------------- INPUT / RESUME ----------------------------------------------
   -f,   --fasta FILE           Start-genome FASTA (skip burn-in; requires --bed).
@@ -1097,7 +1108,7 @@ birth_rate="${birth_rate:-1e-8}"
 delete_rate="${delete_rate:-1e-7}"
 solo_rate="${solo_rate:-95}"
 cutpaste_reinsertion="${cutpaste_reinsertion:-1.0}"
-k="${k:-10}"
+k="${k:-1}"
 sigma="${sigma:-1.0}"
 max_size="${max_size:-}" # If not set, remains empty
 min_size="${min_size:-}" # If not set, remains empty
@@ -2203,7 +2214,7 @@ for (( i=start_iter; i<=iterations; i++ )); do
 
   # (2c) Purge some TEs and convert intact TEs to soloLTRs using TE excision. The debt of
   # the cut-and-paste elements excised goes to gen<N>_cutpaste_debt.tsv.
-  cmd="python -m printe.TE_exciser --genome ${newte_prefix}.fa --bed ${nest_prefix}.bed --rate ${delete_rate} --generations ${step} --soloLTR_freq ${solo_rate} ${extra_fix_ex} --output gen${current_gen}_final --seed ${current_seed} --sigma ${sigma} --k ${k} --sel_coeff ${sel_coeff} -m ${threads} --euch_het_buffer ${euch_buffer} --euch_het_bias ${euch_bias_excise} --promoter-boundary ${promoter_boundary} --TE_ratio $(q "$TE_ratio") --debt_out gen${current_gen}_cutpaste_debt.tsv"
+  cmd="python -m printe.TE_exciser --genome ${newte_prefix}.fa --bed ${nest_prefix}.bed --rate ${delete_rate} --generations ${step} --soloLTR_freq ${solo_rate} ${extra_fix_ex} --output gen${current_gen}_final --seed ${current_seed} --sigma ${sigma} --k ${k} --length_scale_lib $(q "$clean_lib") --sel_coeff ${sel_coeff} -m ${threads} --euch_het_buffer ${euch_buffer} --euch_het_bias ${euch_bias_excise} --promoter-boundary ${promoter_boundary} --TE_ratio $(q "$TE_ratio") --debt_out gen${current_gen}_cutpaste_debt.tsv"
 
   if [ $i -ne 1 ]; then
     cmd+=" --no_fig"

@@ -60,6 +60,10 @@ from 1.0.3 for the same seed; see [Results change for existing seeds](#results-c
 
 ### Changed
 
+- Pins: LTR_peel `d6516d4` (expected situations no longer print as warnings, a genome with X
+  no longer loses chunks, and a lost chunk says how much went unsearched) and Kmer2LTR
+  `bf617bd` on `legacy` (no "Primary WFA failed" on machines that need its second build).
+  PrinTE moves its own clone of Kmer2LTR from an earlier `legacy` commit to the pin by itself.
 - Births: a Poisson number per step, mean `--birth_rate` × N0 × its generations (N0, the
   starting genome's TEs), copied from the original library, in `--fasta`/`--bed` runs too (they
   were a rounded count from the evolved library, none in those runs). `printe -h` gives the
@@ -193,6 +197,11 @@ from 1.0.3 for the same seed; see [Results change for existing seeds](#results-c
 
 ### Fixed
 
+- Letters in a TE library that are not DNA (the bundled library has a few `x`) become N when
+  inserted. They used to reach the genome as `X`, where genometools, which LTR_peel runs,
+  refuses the chunk that holds one, so LTR_peel skipped those regions.
+- The length bias (`-k`) told TEs apart by length only when the genome had few short
+  fragments; see Results change.
 - macOS: `ltr_mutator` builds with the conda environment's compiler and OpenMP
   (`llvm-openmp`), so a Mac without Homebrew runs evolution; Homebrew's libomp is used only
   outside the environment. (Before, the first evolution run stopped with "libomp not found".)
@@ -329,6 +338,9 @@ from 1.0.3 for the same seed; see [Results change for existing seeds](#results-c
 - An `ltr_mutator` you chose must come from this version: `make ltr-mutator MUTATOR=<path>`.
 - Update an environment with `mamba env update -n PrinTE -f environment.yml --prune`.
 - The tutorial's expected outputs were made before these fixes; a fresh run differs slightly.
+- The default `-k` is 1 (was 10), and `-k` measures each TE against the 95th-percentile length
+  of the run's TE library, so a k fitted with 1.0.3 does not mean the same here. Pass `-k 10`
+  for 1.0.3's default strength, on the new scale.
 - `printe-benchmark -print unique-bed`/`unique-input` no longer prefix lines with `bed: `/`in: `,
   and print the summary on stderr. `printe-grid harvest --run-dir` writes `training_data.tsv`
   in that folder.
@@ -351,6 +363,10 @@ These move the outputs of a run with a given seed (genome, BED, library, logs):
   `docs/grid-search.md` example differ), the Nextflow sweep simulates per-bp rates, and every
   Composite changes;
 - the per-step library resampling, now within each superfamily, from a run's second step on;
+- which TEs each deletion picks, for any `-k` other than 0: the length bias is measured against
+  the library's 95th-percentile length (1.0.3 used that of every TE row in the genome, which
+  short fragments pulled down to a few hundred bp), and the default `-k` is 1, not 10, at which
+  long elements took nearly every deletion;
 - post-processing dates only intact LTR-RTs, on a corrected time axis;
 - `printe-benchmark`, `gff_to_bed`, the counts of the plots, `stats_report` and
   `plot_bed_fa_density`, `calc_variable_per_bp_rate`, `merge_ltr_parts`, `TE_lib_stitcher`,

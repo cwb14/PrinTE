@@ -170,12 +170,14 @@ def parse_bed_elements(path) -> list[dict]:
     return out
 
 
-def expected_removal_length(elements: list[dict], k: float, solo_rate: float) -> float:
+def expected_removal_length(elements: list[dict], k: float, solo_rate: float,
+                            scale: float | None = None) -> float:
     """E[L_rem]: mean bp removed per excision, with length-bias k and solo
     conversion. Mirrors the weighting in TE_exciser.select_removals and the
     solo/TSD bp accounting in TE_exciser.simulate_excision.
 
     weight_i = exp(-k * (1 - min(L_i, L95)/L95))   # longer favored as k grows
+                                                    # L95: scale (the library's), as TE_exciser
     L_sel    = sum(w_i * L_i) / sum(w_i)            # full element length removed
     p_solo   = (solo_rate/100) * (weighted fraction that solo-qualify)
     saving   = p_solo * E[LTRlen | qualifying] + (1 - p_solo) * E[TSD]
@@ -184,7 +186,7 @@ def expected_removal_length(elements: list[dict], k: float, solo_rate: float) ->
     if not elements:
         return 0.0
     lengths = np.array([e["length"] for e in elements], dtype=float)
-    L95 = float(np.percentile(lengths, 95))
+    L95 = float(scale) if scale else float(np.percentile(lengths, 95))
     if L95 <= 0:
         L95 = float(lengths.max()) or 1.0
     L_eff = np.minimum(lengths, L95)
@@ -363,7 +365,8 @@ def main():
     p.add_argument("--ge", type=int, help="Total generations")
     p.add_argument("--solo-rate", type=float, default=95.0,
                    help="Percent chance an excised LTR-RT leaves a solo-LTR")
-    p.add_argument("--k", type=float, default=10.0, help="Length-bias slope for deletion")
+    p.add_argument("--k", type=float, default=1.0,
+                   help="Length-bias slope for deletion, against the 95th-percentile length of --lib")
     p.add_argument("--rate-sat", type=float, default=RATE_SAT_DEFAULT,
                    help="per-step-rate saturation constant s in r_cal=r/(1+|r|/s); "
                         "0 disables (raw fixed-rate model). Default %(default)s "
@@ -398,7 +401,11 @@ def main():
         elements = parse_bed_elements(args.bed)
     except (OSError, tc.BedFormatError) as e:
         p.exit(1, f"Error: {e}\n")
-    e_lrem = expected_removal_length(elements, args.k, args.solo_rate)
+    try:
+        scale = tc.length_scale(args.lib)
+    except (OSError, tc.InputError) as e:
+        p.exit(1, f"Error: {e}\n")
+    e_lrem = expected_removal_length(elements, args.k, args.solo_rate, scale)
     iterations = args.ge // args.step
     rows, r, r_raw = project_trajectory(g0, args.ins, args.dele, args.step, iterations,
                                         e_lins, e_lrem, rate_sat=args.rate_sat)

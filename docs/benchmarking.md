@@ -61,11 +61,11 @@ printe -f burnin.fasta -b burnin.bed -cl lib_clean.fa -F 1e-9,1e-9 -ge 30000 -st
 ```
 
 `-cl lib_clean.fa` reuses the TE library that step 1 processed and left in this folder. It
-took 28 s and left 555 intact LTR-RTs, about 2,400 solo-LTRs and 411 TEs nested in genes
+took 30 s and left 1,634 intact LTR-RTs, about 1,200 solo-LTRs and about 300 TEs nested in genes
 or other TEs. Annotate `gen30000_final.fasta` and use `gen30000_final.bed` as the answer key. `-F`
 sets the insertion and deletion rates per bp per generation; raise them, or `-ge`, for a more
-crowded genome. Expect lower scores on this genome: LTR_peel scored an F1 of 0.88 here
-(precision 0.89, recall 0.87), against 0.97 on the fresh one. See
+crowded genome. Expect lower scores on this genome: LTR_peel scored an F1 of 0.96 here
+(precision 0.94, recall 0.98), against 0.98 on the fresh one. See
 [Reading the score](#reading-the-score).
 
 ## 2. Run your tool
@@ -74,7 +74,7 @@ Run your tool on `burnin.fasta` (or `gen30000_final.fasta`) exactly as you run i
 genomes. For LTR_peel, the tool we use (Linux with Apptainer):
 
 ```bash
-apptainer pull ltr_peel.sif docker://ghcr.io/cwb14/ltr_peel:sha-fa36482    # once; a few minutes
+apptainer pull ltr_peel.sif docker://ghcr.io/cwb14/ltr_peel:sha-d6516d4    # once; a few minutes
 cp "$(python -m printe.paths TAIR10.pep.fa.gz)" .                         # proteins, so genes are not called
 ./ltr_peel.sif --genome burnin.fasta --proteins TAIR10.pep.fa.gz \
     --max-rounds 1 --no-plots --threads 8 --out_prefix burnin
@@ -123,21 +123,21 @@ LTR_peel on the genome of step 1, it printed:
 
 ```text
 Subset BED via --printe-intact: 1317 intact LTR-RT entries
-Overlapping entries: 1248 (1248 unique)        [TP: 1248 predicted-side / 1248 truth-side]
+Overlapping entries: 1273 (1273 unique)        [TP: 1273 predicted-side / 1273 truth-side]
 Entries unique to SCN/PASS file: 20        [FP]
-Entries unique to BED file: 69        [FN]
+Entries unique to BED file: 44        [FN]
 
-Precision = 0.9842   (TP_pred 1248 / predictions 1268)
-Recall    = 0.9476   (TP_truth 1248 / truths 1317)   [= sensitivity]
-F1        = 0.9656
-FDR       = 0.0158   (1 - precision)
+Precision = 0.9845   (TP_pred 1273 / predictions 1293)
+Recall    = 0.9666   (TP_truth 1273 / truths 1317)   [= sensitivity]
+F1        = 0.9755
+FDR       = 0.0155   (1 - precision)
 ```
 
 ## Reading the score
 
-- **Precision** = real calls / all calls. 0.9842 means about 2 calls in 100 are false (FP);
+- **Precision** = real calls / all calls. 0.9845 means about 2 calls in 100 are false (FP);
   FDR is 1 − precision.
-- **Recall** = true elements found / all true elements. 0.9476 means about 5 in 100 were missed
+- **Recall** = true elements found / all true elements. 0.9666 means about 3 in 100 were missed
   (FN).
 - **F1** = 2 × precision × recall / (precision + recall), high only when both are.
 - **`-r 0.9`**: a call is a hit when it and a true element each cover at least 90% of the

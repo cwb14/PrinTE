@@ -19,7 +19,7 @@ Get LTR_peel as a container image (1.1 GB; the download takes a few minutes and 
 progress):
 
 ```bash
-apptainer pull ltr_peel.sif docker://ghcr.io/cwb14/ltr_peel:sha-fa36482
+apptainer pull ltr_peel.sif docker://ghcr.io/cwb14/ltr_peel:sha-d6516d4
 ```
 
 **Annotate LTR-RTs in a genome** (real or simulated). `--max-rounds 1` does a single, non-nested
