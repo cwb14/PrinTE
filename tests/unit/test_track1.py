@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from printe.util.track1 import main
 
 DATA = Path(__file__).resolve().parents[1] / "data" / "track1"
@@ -295,3 +297,92 @@ def test_burnin_args_refuses_a_table_that_does_not_fit_the_genome(tmp_path, caps
     assert main(["burnin-args", "--genome", str(fa), "--ltr-table", str(table),
                  "--out-bins", str(tmp_path / "b")]) == 1
     assert "no ages to bin" in capsys.readouterr().err
+
+
+# ---- mistakes that used to print a number -------------------------------------------
+
+def _node_args(tmp_path, sizes, ltr_sizes):
+    return ["burnin-args", "--sizes", str(sizes), "--ltr-sizes", str(ltr_sizes),
+            "--bins", str(DATA / "ancestral_summary_bins.node6.tsv"), "--node", "6",
+            "--out-bins", str(tmp_path / "bins")]
+
+
+def test_burnin_args_refuses_swapped_sizes(tmp_path, capsys):
+    # --sizes and --ltr-sizes swapped gave SIZE=5.03Mb ITP=893.302 and status 0
+    genome = DATA / "ancestral_genome_size.ancestral_genome_sizes.tsv"
+    ltr = DATA / "ancestral_ltrrt_size.ancestral_genome_sizes.tsv"
+    assert main(_node_args(tmp_path, ltr, genome)) == 1
+    cap = capsys.readouterr()
+    assert cap.out == ""
+    assert "are --sizes and --ltr-sizes swapped?" in cap.err, cap.err
+    assert not (tmp_path / "bins").exists()
+    # the same file for both: ITP 100, no room for anything else
+    assert main(_node_args(tmp_path, genome, genome)) == 1
+    assert "swapped?" in capsys.readouterr().err
+
+
+def test_burnin_args_refuses_a_living_genome_that_is_all_ltr_rts(tmp_path, capsys):
+    fa, table = _living(tmp_path, [(5000, 0.01), (5000, 0.02)])   # 10,000 of 10,000 bp
+    assert main(["burnin-args", "--genome", str(fa), "--ltr-table", str(table),
+                 "--out-bins", str(tmp_path / "b")]) == 1
+    cap = capsys.readouterr()
+    assert cap.out == "" and "are they the same genome?" in cap.err, cap.err
+
+
+@pytest.mark.parametrize("tree", ["((A,B),C);", "((A:0,B:0):0,C:0);"])
+def test_branch_refuses_a_tree_without_branch_lengths(tmp_path, capsys, tree):
+    t = tmp_path / "t.nwk"
+    t.write_text(tree + "\n")
+    assert main(["branch", "--newick", str(t), "--ancestor", "A", "C", "--target", "A"]) == 1
+    cap = capsys.readouterr()
+    assert cap.out == ""
+    assert "no branch lengths" in cap.err and "millions of years" in cap.err, cap.err
+
+
+@pytest.mark.parametrize("ancestor", [["Chis"], ["Chis", "Chis"]])
+def test_branch_needs_two_different_ancestor_tips(tmp_path, capsys, ancestor):
+    t = tmp_path / "t.nwk"
+    t.write_text(TREE + "\n")
+    assert main(["branch", "--newick", str(t), "--ancestor", *ancestor, "--target", "Chis"]) == 1
+    cap = capsys.readouterr()
+    assert cap.out == "" and "two different tips" in cap.err, cap.err
+
+
+def test_branch_warns_when_the_tree_looks_dated_in_years(tmp_path, capsys):
+    t = tmp_path / "t.nwk"
+    t.write_text("((A:5100000,B:5100000):3800000,C:8900000);\n")
+    assert main(["branch", "--newick", str(t), "--ancestor", "A", "C", "--target", "C"]) == 0
+    cap = capsys.readouterr()
+    assert cap.out.strip() == "8900000"
+    assert "warning" in cap.err and "years" in cap.err, cap.err
+    t.write_text(TREE + "\n")
+    assert main(["branch", "--newick", str(t), "--ancestor", "Chis", "Atha", "--target", "Chis"]) == 0
+    assert capsys.readouterr().err == ""
+
+
+def test_gzipped_inputs_are_read(tmp_path, capsys):
+    import gzip
+
+    def gz(path):
+        out = tmp_path / (path.name + ".gz")
+        with gzip.open(out, "wb") as fh:
+            fh.write(path.read_bytes())
+        return out
+
+    t = _count_fixture(tmp_path)
+    out = tmp_path / "r.tsv"
+    assert main(["ratios", "--ltr-tables", str(gz(t)), "--filler", "MITE/DTA", "-o", str(out)]) == 0
+    assert out.read_text().splitlines()[1:3] == [
+        "LTR\tCopia\t0.666667\t0", "LTR\tGypsy\t0.333333\t0"]
+    fa, table = _living(tmp_path, [(500, 0), (500, 0.01)])
+    assert main(["burnin-args", "--genome", str(fa), "--ltr-table", str(gz(table)),
+                 "--out-bins", str(tmp_path / "b")]) == 0
+    assert capsys.readouterr().out == "SIZE=0.01Mb\nITP=10.000\n"
+    nwk = tmp_path / "t.nwk"
+    nwk.write_text(TREE + "\n")
+    assert main(["branch", "--newick", str(gz(nwk)), "--ancestor", "Chis", "Atha",
+                 "--target", "Chis"]) == 0
+    assert capsys.readouterr().out.strip() == "8.9"
+    assert main(_node_args(tmp_path, gz(DATA / "ancestral_genome_size.ancestral_genome_sizes.tsv"),
+                           gz(DATA / "ancestral_ltrrt_size.ancestral_genome_sizes.tsv"))) == 0
+    assert "ITP=11.194" in capsys.readouterr().out

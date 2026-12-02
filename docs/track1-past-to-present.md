@@ -58,8 +58,7 @@ The figure is the tutorial's result, drawn by its last step as in the paper's Fi
   genome, run fewer simulations per round (`N_RUNS`) or save less often (a larger `ST`).
 - **Big genomes:** the ancestor's genes come from the 28.6 Mb of *A. thaliana* coding sequence
   bundled with PrinTE. Above about 143 Mb at the tutorial's 20% genes, the ancestor gets a
-  smaller gene share than you asked for, and only `pipeline.log` says so (`Using all available
-  CDS`).
+  smaller gene share than you asked for, with a warning (`Using all available CDS`).
 
 ## The easy way: copy the tutorial
 

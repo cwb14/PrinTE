@@ -94,3 +94,21 @@ def test_the_sensitivity_model_uses_one_core(monkeypatch):
                         rng.uniform(0.1, 3)) for _ in range(40)], columns=COLUMNS)
     contour_plot.print_report(df, "Composite", "test", COLUMNS[:4])
     assert asked and set(asked) == {1}
+
+
+TRAINING = ("round\tins\tdel\tsr\tk\tgenome_size\tsource\tdirection\tr2\tpi_lo\tpi_hi\tweight\r\n"
+            "0\t1e-12\t1e-11\t5\t0\t1000\tcompleted\thit\t\t\t\t1.0\r\n")
+
+
+def test_harvests_table_is_refused_in_one_line_naming_what_is_needed(tmp_path):
+    """contour_plot draws printe-score's table; training_data.tsv goes to printe-grid map."""
+    (tmp_path / "cm.tsv").write_text(TRAINING)
+    r = _contour(tmp_path, "--metric", "genome_size")
+    assert r.returncode == 1 and "Traceback" not in r.stderr
+    assert r.stderr.strip().splitlines() == [
+        f"contour_plot: error: {tmp_path / 'cm.tsv'} has no deletion_rate, insertion_rate, "
+        "length_bias, solo_ratio column(s). It needs insertion_rate, deletion_rate, solo_ratio, "
+        "length_bias and the --metric column (genome_size), as printe-score writes them (its "
+        "--output, e.g. composite_matrix.tsv). This looks like printe-grid harvest's "
+        "training_data.tsv: printe-grid map draws its runs' direction over insertion x "
+        "deletion rate."]

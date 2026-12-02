@@ -296,11 +296,11 @@ def build_parser():
     parser.add_argument(
         "--exp-tsv-name",
         default=None,
-        help="Name of the run's LTR-RT table inside each simulation directory, e.g. "
-             "gen5400000_depth0_clean_ltr.tsv (what scripts/discover_ltr.sh writes with "
-             "LTR_peel). Without it, the name is derived from --gen-prefix as <genome name "
-             "without .fai, .fasta and _final>_ltr_r1_kmer2ltr_dedup, the Kmer2LTR table "
-             "name of earlier releases.",
+        help="Name of the run's LTR-RT table inside each simulation directory. Default: the "
+             "name scripts/discover_ltr.sh writes with LTR_peel, derived from --gen-prefix as "
+             "<genome name without .fai, .fasta and _final>_depth0_clean_ltr.tsv, e.g. "
+             "gen5400000_depth0_clean_ltr.tsv. Earlier releases' Kmer2LTR tables need "
+             "--exp-tsv-name <gen>_ltr_r1_kmer2ltr_dedup.",
     )
     parser.add_argument(
         "--dist-metric",
@@ -359,17 +359,19 @@ def _check_reference(args):
 
 
 def default_tsv_name(gen_prefix):
-    """The run's LTR table name derived from --gen-prefix: the genome's name without
-    .fai, .fasta/.fa and _final, plus _ltr_r1_kmer2ltr_dedup."""
+    """The run's LTR table name derived from --gen-prefix, as scripts/discover_ltr.sh names
+    it: the genome's name without .fai, .fasta/.fa and _final, plus _depth0_clean_ltr.tsv."""
     base = re.sub(r"\.fai$", "", os.path.basename(gen_prefix))
     base = re.sub(r"\.(?:fasta|fa)$", "", base)
     base = re.sub(r"_final$", "", base)
-    return base + "_ltr_r1_kmer2ltr_dedup"
+    return base + "_depth0_clean_ltr.tsv"
 
 
 def _why_unscored(d, gen_prefix, tsv_name):
-    """Why a run folder lacks the final genome or the LTR table that scoring needs."""
-    if os.path.exists(os.path.join(d, gen_prefix)):
+    """Why a run folder lacks the final genome or the LTR table that scoring needs. A final
+    genome without its index counts as finished: whoever re-annotates a run indexes it too."""
+    genome = os.path.join(d, gen_prefix)
+    if os.path.exists(genome) or (genome.endswith(".fai") and os.path.exists(genome[:-4])):
         return f"finished but not re-annotated (no {tsv_name})"
     log = os.path.join(d, "pipeline.log")
     status = run_status(log)
@@ -405,8 +407,9 @@ def main(argv=None):
     )
 
     if not candidate_dirs:
-        print("No matching directories found.", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(f"ERROR: no folder matches --pattern '{args.pattern}' in {os.getcwd()}. Run "
+                 "printe-score in the folder that holds the run folders (insertion_rates_*), "
+                 "or pass --pattern '<search folder>/insertion_rates_*'.")
 
     # --- The exp TSV's name inside each simulation directory ---
     tsv_name = args.exp_tsv_name or default_tsv_name(args.gen_prefix)

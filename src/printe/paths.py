@@ -73,13 +73,17 @@ def find(name):
     return config_file(name) if name in CONFIG_FILES else data_file(name)
 
 
-if __name__ == "__main__":
-    import sys
-
-    if len(sys.argv) > 1:
+def main(argv=None):
+    """Print where a bundled file is (or, with no name, where each one is)."""
+    argv = sys.argv[1:] if argv is None else argv
+    if argv:
+        name = argv[0]
         try:
-            print(find(sys.argv[1]))
+            print(find(name))
         except FileNotFoundError as e:
+            if name not in CONFIG_FILES + DATA_FILES:
+                sys.exit(f"Error: {name!r} is not a file PrinTE bundles; check the spelling. "
+                         f"The bundled files are: {', '.join(CONFIG_FILES + DATA_FILES)}.")
             sys.exit("Error: " + " ".join(str(e).split()))
     else:
         for name in CONFIG_FILES + DATA_FILES:
@@ -88,3 +92,7 @@ if __name__ == "__main__":
             except FileNotFoundError:
                 hint = "make fetch-data" if name in FETCHED else "use a clone or the container"
                 print(f"{name:38s} not found  ({hint})")
+
+
+if __name__ == "__main__":
+    main()

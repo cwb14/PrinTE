@@ -42,7 +42,7 @@ help:
 	@echo "  make check-release check that every image, tag and file the docs pin exists"
 	@echo "  make fetch-data    download the optional LTR-RT exemplar database into data/"
 	@echo "  make docker        build the container image"
-	@echo "  make apptainer     build a .sif from the published image"
+	@echo "  make apptainer     build a .sif from this checkout (no root needed)"
 	@echo "  make clean         remove build output and caches"
 
 all: ltr-mutator
@@ -94,7 +94,7 @@ docker:
 	docker build -t printe:$(VERSION) -t printe:latest .
 
 apptainer:
-	apptainer build --build-arg VERSION=$(VERSION) printe_$(VERSION).sif containers/printe.def
+	apptainer build --fakeroot printe_$(VERSION).sif containers/printe.def
 
 clean:
 	rm -f $(MUTATOR)

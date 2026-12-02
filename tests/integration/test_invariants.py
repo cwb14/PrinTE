@@ -36,7 +36,7 @@ def run(tmp_path_factory):
     run_printe(d, "-sz", "60kb", "-cn", "2", "-P", "10", "-pb", "3000", "-itp", "15", "-ftp",
                "5", "-cl", "tiny_TE.lib", "-c", "tiny_cds.fa", "-r", "cp_ratios.tsv", "-k", "0",
                "-ir", "3e-2", "-dr", "6e-3", "-br", "2e-3", "-cbi", "5", "-cb", "2000",
-               "-m", "1e-5", "-ge", "300", "-st", "100", "-t", "2", "-s", "7", "--no_postproc",
+               "-m", "1e-5", "-ge", "300", "-st", "100", "-t", "2", "-s", "1", "--no_postproc",
                "--keep_temps")
     return d
 
@@ -86,9 +86,9 @@ def test_the_run_exercises_every_process(run):
     repaid = [int(m) for _, b in steps.values()
               for m in re.findall(r"^Cut-and-paste relocation: \d+ excised element\(s\) -> (\d+) "
                                   r"re-inserted", b, re.M)]
-    # over seeds 1-10, in the three steps: 16-247 nested insertions, 24-106 deletions, 11-27
-    # births, 1-11 cut-and-paste re-insertions, and 1-18 solo LTRs at generation 300; every
-    # test of this file passes for each of those seeds
+    # over seeds 1-10, the three steps make 24-106 deletions and leave 0-25 solo LTRs at
+    # generation 300 (0 only with seed 7, since the library is resampled per superfamily);
+    # seed 1 exercises every process
     assert nested and solos and deleted and born and sum(repaid), (nested, solos, deleted, born, repaid)
     assert unexpected_error_lines((run / "pipeline.error").read_text()) == []
 

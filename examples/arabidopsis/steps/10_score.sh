@@ -14,35 +14,18 @@ GE=$($PRINTE python -c 'import json; print(json.load(open("search/search_state.j
 # Our full search, as shipped: for every run on target, its final genome's index (.fai) and
 # LTR-RT table, plus manifest.tsv naming the target, ancestor and generations it was made for,
 # and all_runs.tsv listing every run of the search
-# (about 19 MB, so it is a release file: downloaded once and checked against full_results/full_results.sha256)
-BUNDLE=$EXAMPLE_DIR/full_results/full_results.tar.gz
-BUNDLE_URL=${BUNDLE_URL:-https://github.com/cwb14/PrinTE/releases/download/v1.0.4/full_results.tar.gz}
-BUNDLE_SHA=$EXAMPLE_DIR/full_results/full_results.sha256
-# Without the file in full_results/, fetch it once into work/. Either copy must match its checksum.
-# (Without a checksum file there is nothing to fetch or check, and your own search is scored.)
-if [[ $FULL != 1 && -s $BUNDLE_SHA ]]; then
-  if [[ ! -s $BUNDLE ]]; then
-    BUNDLE=$WORK/full_results.tar.gz
-    if [[ ! -s $BUNDLE ]]; then
-      echo "Downloading our full results from $BUNDLE_URL"
-      if ! curl -fsSL --connect-timeout 30 --retry 3 -o "$BUNDLE.part" "$BUNDLE_URL"; then
-        rm -f "$BUNDLE.part"
-        echo "ERROR: could not download our full results ($BUNDLE_URL); check your connection and rerun this step, or set FULL=1 to score only your own search" >&2
-        exit 1
-      fi
-      mv "$BUNDLE.part" "$BUNDLE"
-    fi
-  fi
-  if [[ $(sha256sum "$BUNDLE" | cut -d' ' -f1) != $(cut -d' ' -f1 "$BUNDLE_SHA") ]]; then
-    [[ $BUNDLE == "$WORK"/* ]] && rm -f "$BUNDLE"   # a bad download is dropped so a rerun fetches it again
-    echo "ERROR: $BUNDLE failed its checksum (a cut-off or changed download); rerun this step to download it again, or set FULL=1 to score only your own search" >&2
-    exit 1
-  fi
+# (about 19 MB, so it is a release file: get_full_results in config.sh downloads it once, in
+# Step 1 or here, and checks it against full_results/full_results.sha256)
+rc=0
+get_full_results || rc=$?
+if (( rc == 4 )); then
+  echo "ERROR: $BUNDLE failed its checksum (a cut-off or changed download); rerun this step to download it again, or set FULL=1 to score only your own search" >&2
+  exit 1
 fi
 
 # Work in a temporary folder; it becomes score/ only when every command succeeded.
 rm -rf score.tmp && mkdir score.tmp && cd score.tmp
-if [[ $FULL != 1 && -s $BUNDLE ]]; then
+if (( rc == 0 )); then
   RUNS=full LABEL="our full search"
   mkdir full && tar -xzf "$BUNDLE" -C full
   if [[ ! -s full/manifest.tsv ]]; then
@@ -70,7 +53,12 @@ if [[ $FULL != 1 && -s $BUNDLE ]]; then
   fi
 else
   RUNS=../search LABEL="your search"
-  if [[ $FULL == 1 ]]; then echo "FULL=1: scoring your own search"; else echo "No full results here ($BUNDLE): scoring your own search"; fi
+  case $rc in
+    1) if [[ $FULL == 1 ]]; then echo "FULL=1: scoring your own search"; else echo "No full results here ($BUNDLE): scoring your own search"; fi ;;
+    2) echo "Our full results are not published for this version yet ($BUNDLE_URL), so this step scores your own search alone." ;;
+    3) echo "Could not download our full results ($BUNDLE_URL), so this step scores your own search alone." \
+            "To compare it with ours, rerun this step where there is internet (e.g. a login node): rm -rf work/score && bash run_all.sh --from 10" ;;
+  esac
 fi
 
 # Distance from TARGET: LTR-RT age distribution (weight 10) plus genome size (weight 1);

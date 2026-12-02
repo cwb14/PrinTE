@@ -10,15 +10,20 @@ Subcommands:
     burnin-args  genome size, LTR fraction and -mb bin file for one node, or for a living
                  genome (the settings of its digital replica)
     ratios       TE class/superfamily weights (element-count or bp share) from LTR_peel tables
+
+Every input file may be gzipped, whatever its name.
 """
 import argparse
 import gzip
 import math
 import os
 import sys
+import zlib
 from collections import defaultdict
+from contextlib import contextmanager
 
 from ..grid.summary_stats import bin_counts
+from ..te_classify import open_text
 
 
 class Track1Error(Exception):
@@ -29,6 +34,23 @@ def log(msg):
     print(msg, file=sys.stderr)
 
 
+@contextmanager
+def _reading(path):
+    """A text handle on path, plain or gzipped; a file that cannot be opened, decoded or
+    decompressed raises Track1Error naming it."""
+    try:
+        f = open_text(path)
+    except OSError as e:
+        raise Track1Error(f"cannot read {path}: {e.strerror or e}") from None
+    try:
+        with f:
+            yield f
+    except UnicodeDecodeError as e:
+        raise Track1Error(f"{path} is neither plain text nor gzip ({e.reason})") from None
+    except (EOFError, zlib.error, gzip.BadGzipFile) as e:
+        raise Track1Error(f"cannot decompress {path} ({e})") from None
+
+
 # ---------------------------------------------------------------- Newick
 
 class _Node:
@@ -36,13 +58,13 @@ class _Node:
 
     def __init__(self, parent=None):
         self.name = ""
-        self.length = 0.0
+        self.length = None             # None: the tree gives none
         self.children = []
         self.parent = parent
 
 
 def parse_newick(text):
-    """Return the root of a Newick tree; branch lengths default to 0."""
+    """Return the root of a Newick tree; a branch without a length has length None."""
     s = "".join(text.split())
     if not s.endswith(";"):
         raise Track1Error("Newick tree must end with ';'")
@@ -102,11 +124,8 @@ def tips_of(root):
 
 
 def read_tree(path):
-    try:
-        with open(path) as f:
-            return parse_newick(f.read())
-    except OSError as e:
-        raise Track1Error(f"cannot read tree {path}: {e.strerror}") from None
+    with _reading(path) as f:
+        return parse_newick(f.read())
 
 
 # ---------------------------------------------------------------- check
@@ -137,11 +156,7 @@ def cmd_check(args):
 def cmd_node(args):
     best = None
     seen = set()
-    try:
-        f = open(args.node_map)
-    except OSError as e:
-        raise Track1Error(f"cannot read {args.node_map}: {e.strerror}") from None
-    with f:
+    with _reading(args.node_map) as f:
         header = f.readline().rstrip("\n").split("\t")
         for col in ("node_id", "clade_size", "descendant_tips"):
             if col not in header:
@@ -178,6 +193,9 @@ def _fmt(x):
 
 
 def cmd_branch(args):
+    if len(set(args.ancestor)) < 2:
+        raise Track1Error(f"--ancestor needs two different tips, whose most recent common "
+                          f"ancestor is where the branch starts; got {' '.join(args.ancestor)}")
     tips = tips_of(read_tree(args.newick))
     wanted = list(args.ancestor) + [args.target]
     unknown = [t for t in wanted if t not in tips]
@@ -196,13 +214,23 @@ def cmd_branch(args):
     for ch in chains[1:]:
         common &= set(map(id, ch))
     mrca = next(nd for nd in chains[0] if id(nd) in common)
-    total, nd = 0.0, tips[args.target]
+    total, missing, nd = 0.0, False, tips[args.target]
     while nd is not mrca:
         if nd is None:
             raise Track1Error(f"target {args.target} is not below the ancestor of "
                               f"{' and '.join(args.ancestor)}")
-        total += nd.length
+        if nd.length is None:
+            missing = True
+        else:
+            total += nd.length
         nd = nd.parent
+    if missing or not total > 0:
+        raise Track1Error(f"{args.newick}: the tree has no branch lengths from the ancestor of "
+                          f"{' and '.join(args.ancestor)} down to {args.target} (missing or 0); "
+                          f"a dated tree in millions of years is needed")
+    if total > 1000:
+        log(f"warning: the branch is {_fmt(total)} long, over 1000 million years; is the tree "
+            f"dated in years rather than millions of years?")
     if args.verbose:
         log(f"MRCA of {', '.join(args.ancestor)} to {args.target}: {_fmt(total)} Myr")
     print(_fmt(total))
@@ -220,11 +248,7 @@ def _num(path, line_no, col, value, kind=float):
 
 
 def _read_table(path, need):
-    try:
-        f = open(path)
-    except OSError as e:
-        raise Track1Error(f"cannot read {path}: {e.strerror}") from None
-    with f:
+    with _reading(path) as f:
         header = f.readline().rstrip("\n").split("\t")
         for col in need:
             if col not in header:
@@ -274,12 +298,8 @@ def _genome_bp(path):
                     raise Track1Error(f"{fai}: line {n}: expected at least 2 columns")
                 total += _num(fai, n, "length", cols[1], int)
         return total
-    try:
-        f = gzip.open(path, "rt") if path.endswith(".gz") else open(path)
-    except OSError as e:
-        raise Track1Error(f"cannot read {path}: {e.strerror}") from None
     total = 0
-    with f:
+    with _reading(path) as f:
         for line in f:
             if not line.startswith(">"):
                 total += len(line.strip())
@@ -289,11 +309,7 @@ def _genome_bp(path):
 def _living_ltr_table(path, pdist_col):
     """(rows, summed seq_len, p-distances, rows without a usable p-distance) of an LTR_peel
     table."""
-    try:
-        f = open(path)
-    except OSError as e:
-        raise Track1Error(f"cannot read {path}: {e.strerror}") from None
-    with f:
+    with _reading(path) as f:
         first = _ltr_header(path, f)
         if pdist_col not in first:
             raise Track1Error(f"{path}: no '{pdist_col}' column (the LTR-LTR p-distance); "
@@ -329,9 +345,9 @@ def _burnin_args_living(args):
     if genome_bp <= 0:
         raise Track1Error(f"{args.genome}: no bases")
     rows, ltr_bp, ages, undated = _living_ltr_table(args.ltr_table, args.pdist_col)
-    if ltr_bp > genome_bp:
-        raise Track1Error(f"{args.ltr_table} holds {ltr_bp} bp of LTR-RTs, more than the "
-                          f"{genome_bp} bp of {args.genome}; are they the same genome?")
+    if ltr_bp >= genome_bp:
+        raise Track1Error(f"{args.ltr_table} holds {ltr_bp} bp of LTR-RTs, as much as or more "
+                          f"than the {genome_bp} bp of {args.genome}; are they the same genome?")
     bins = bin_counts(ages, args.n_bins, args.bin_max)
     dated = sum(c for _, _, c in bins)
     if dated == 0:
@@ -380,6 +396,13 @@ def cmd_burnin_args(args):
     genome_bp = float(gs["bp_est"])
     if genome_bp <= 0:
         raise Track1Error(f"node {node}: genome size estimate is not positive")
+    ltr_bp = float(ltr["bp_est"])
+    if ltr_bp >= genome_bp:
+        raise Track1Error(f"node {node}: the intact LTR-RT size ({ltr_bp:.0f} bp, --ltr-sizes "
+                          f"{args.ltr_sizes}) is not smaller than the genome size "
+                          f"({genome_bp:.0f} bp, --sizes {args.sizes}), which would make "
+                          f"ITP {100 * ltr_bp / genome_bp:.1f}%; are --sizes and --ltr-sizes "
+                          f"swapped?")
     ix, rows = _read_table(args.bins, ["stat_type", "node", "bin_start", "bin_end", "est"])
     bins = [(r[ix["bin_start"]], r[ix["bin_end"]],
              round(_num(args.bins, n, "est", r[ix["est"]])))
@@ -400,7 +423,7 @@ def cmd_burnin_args(args):
     if args.verbose:
         log(f"node {node}: {len(bins)} bins, {total} total count, wrote {args.out_bins}")
     print(f"SIZE={genome_bp / 1e6:.2f}Mb")
-    print(f"ITP={100 * float(ltr['bp_est']) / genome_bp:.3f}")
+    print(f"ITP={100 * ltr_bp / genome_bp:.3f}")
     print(f"SIZE_CI_BP={round(float(gs['bp_CI_lower']))}-{round(float(gs['bp_CI_upper']))}")
     return 0
 
@@ -419,11 +442,7 @@ def _ltr_header(path, f):
 
 
 def _read_ltr_table(path, shares, weights="count"):
-    try:
-        f = open(path)
-    except OSError as e:
-        raise Track1Error(f"cannot read {path}: {e.strerror}") from None
-    with f:
+    with _reading(path) as f:
         first = _ltr_header(path, f)
         i_len = first.index("seq_len")
         for n, line in enumerate(f, 2):

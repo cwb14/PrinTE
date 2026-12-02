@@ -3,15 +3,18 @@
 printe-benchmark: overlap stats between SCN/PASS calls and a BED of truth features.
 
 PASS (chr:start..end) and SCN coordinates are 1-based closed; BED is 0-based
-half-open. Calls are converted to BED coordinates before comparison.
+half-open. Calls are converted to BED coordinates before comparison. Either file may be
+gzipped, whatever its name.
 
 Usage:
     printe-benchmark -pass_scn infile.[pass.list|scn] -bed infile.bed -r 0.9 [-print overlapping]
 """
 import argparse
 import bisect
+import gzip
 import signal
 import sys
+import zlib
 from collections import defaultdict
 
 from .. import te_classify as tc
@@ -70,35 +73,31 @@ def parse_pass_scn(path):
 
     PASS ("chrom:start..end") and SCN coordinates are 1-based closed, so the
     start is shifted by one to match the 0-based BED. The format is taken from
-    the first record. Exits with a message if the file cannot be read, is an
-    SCN with fewer than 12 columns, or holds no record.
+    the first record. Comment lines and a BED's track and browser lines are skipped.
+    Exits with a message if the file cannot be read, is an SCN with fewer than 12
+    columns, or holds no record.
     """
-    try:
-        f = open(path)
-    except OSError as e:
-        sys.exit(f"Error: cannot read {path}: {e.strerror}")
     entries = []
     skipped = 0
     parser = None
-    with f:
-        for line in f:
-            raw = line.rstrip("\n")
-            s = line.strip()
-            if not s or s.startswith("#"):
-                continue
-            if parser is None:
-                tok = s.split()[0]
-                is_pass = (':' in tok) and ('..' in tok or '-' in tok)
-                if not is_pass and len(s.split()) < 12:
-                    sys.exit(f"Error: {path} is not a PASS list and its first record has "
-                             f"{len(s.split())} columns; SCN files need at least 12 "
-                             "(start end ... seqid).")
-                parser = _parse_pass_line if is_pass else _parse_scn_line
-            parsed = parser(raw, s)
-            if parsed:
-                entries.append(parsed)
-            else:
-                skipped += 1
+    for n, line in enumerate(_lines(path), 1):
+        raw = line.rstrip("\n")
+        s = line.strip()
+        if not s or s.startswith("#") or s.split()[0] in ("track", "browser"):
+            continue
+        if parser is None:
+            tok = s.split()[0]
+            is_pass = (':' in tok) and ('..' in tok or '-' in tok)
+            if not is_pass and len(s.split()) < 12:
+                sys.exit(f"Error: {path} line {n} is neither a PASS call, whose first column "
+                         f"is chrom:start..end, nor an SCN record (12 or more columns: "
+                         f"start end ... seqid). It reads: {s[:100]}")
+            parser = _parse_pass_line if is_pass else _parse_scn_line
+        parsed = parser(raw, s)
+        if parsed:
+            entries.append(parsed)
+        else:
+            skipped += 1
     if skipped:
         print(f"Warning: skipped {skipped} unparseable line(s) in {path}", file=sys.stderr)
     if not entries:
@@ -106,35 +105,52 @@ def parse_pass_scn(path):
     return entries
 
 
-def _open_input(path):
+def _unreadable(path, e):
+    """Exit naming a file that is not plain text or gzip, or cannot be read or decompressed."""
+    if isinstance(e, UnicodeDecodeError):
+        sys.exit(f"Error: {path} is neither plain text nor gzip ({e.reason}); give the file "
+                 f"itself, as text or gzipped text.")
+    if isinstance(e, (EOFError, zlib.error, gzip.BadGzipFile)):
+        sys.exit(f"Error: {path}: cannot decompress it ({e}).")
+    sys.exit(f"Error: cannot read {path}: {e.strerror or e}")
+
+
+def _lines(path):
+    """The lines of a plain or gzipped text file (told apart by its first bytes); exits with a
+    message naming the file when it cannot be opened, read or decompressed."""
     try:
-        return open(path)
+        f = tc.open_text(path)
     except OSError as e:
-        sys.exit(f"Error: cannot read {path}: {e.strerror}")
+        _unreadable(path, e)
+    with f:
+        try:
+            yield from f
+        except (OSError, EOFError, zlib.error, UnicodeDecodeError) as e:
+            _unreadable(path, e)
 
 
 def parse_bed(path):
-    """Read a BED file (0-based half-open) into (chrom, start, end, raw) tuples."""
+    """Read a BED file (0-based half-open, plain or gzipped) into (chrom, start, end, raw)
+    tuples."""
     entries = []
-    with _open_input(path) as f:
-        for line in f:
-            raw = line.rstrip("\n")
-            line = line.strip()
-            if not line or line.startswith('#'):
-                continue
-            parts = line.split('\t')
-            if len(parts) < 3:
-                continue
-            chrom = parts[0]
-            try:
-                start = int(parts[1])
-                end = int(parts[2])
-            except ValueError:
-                continue
-            # normalize coordinates
-            if start > end:
-                start, end = end, start
-            entries.append((chrom, start, end, raw))
+    for line in _lines(path):
+        raw = line.rstrip("\n")
+        line = line.strip()
+        if not line or line.startswith('#'):
+            continue
+        parts = line.split('\t')
+        if len(parts) < 3:
+            continue
+        chrom = parts[0]
+        try:
+            start = int(parts[1])
+            end = int(parts[2])
+        except ValueError:
+            continue
+        # normalize coordinates
+        if start > end:
+            start, end = end, start
+        entries.append((chrom, start, end, raw))
     return entries
 
 
@@ -251,25 +267,53 @@ def best_matches(calls, truths, r):
     return matched_calls, matched_truths, truth_to_calls
 
 
+def warn_unknown_sequences(calls, truths, calls_path, bed_path):
+    """Warn when no call lies on a sequence the answer key names: every call would score as
+    false, usually because the tool renamed the sequences (Chr1 for chr1)."""
+    known = {t[0] for t in truths}
+    if not calls or any(c[0] in known for c in calls):
+        return
+    def some(names):
+        names = sorted(names)
+        return ", ".join(names[:3]) + (", ..." if len(names) > 3 else "")
+    print(f"Warning: none of the sequence names in {calls_path} ({some({c[0] for c in calls})}) "
+          f"appear in {bed_path} ({some(known)}), so every call counts as false. Did your tool "
+          "rename the sequences? Rename them back in the calls, then score again.",
+          file=sys.stderr)
+
+
 def main():
     signal.signal(signal.SIGPIPE, signal.SIG_DFL)
     parser = argparse.ArgumentParser(description="Compute overlap stats between SCN/PASS and BED files.")
     parser.add_argument('-pass_scn', required=True,
                         help='Input SCN- or PASS-formatted file. PASS (chr:start..end) and SCN '
                              'coordinates are 1-based closed and are converted to 0-based '
-                             'half-open before comparison. An SCN needs at least 12 columns.')
-    parser.add_argument('-bed', required=True, help='Input BED-formatted file (0-based half-open)')
+                             'half-open before comparison. An SCN needs at least 12 columns. '
+                             'Plain or gzipped.')
+    parser.add_argument('-bed', required=True,
+                        help='Input BED-formatted file (0-based half-open; plain or gzipped)')
     parser.add_argument('-r', type=float, default=0.0,
                         help='Minimum reciprocal overlap (0-1) of a call and a truth feature; '
                              'at least 1 bp must overlap even at 0 (default: %(default)s). '
                              'A call is credited to the truth feature with the best reciprocal overlap.')
-    parser.add_argument('-print', dest='print_mode', choices=['overlapping', 'unique-input', 'unique-bed'], help='Lines to print')
+    parser.add_argument('-print', dest='print_mode', choices=['overlapping', 'unique-input', 'unique-bed'],
+                        help='Also list matched pairs (overlapping), the false calls as given '
+                             '(unique-input) or the missed truth lines as BED (unique-bed). The two '
+                             'unique lists go to stdout on their own, ready to save as a file, and '
+                             'the summary to stderr.')
     parser.add_argument('--printe-intact', dest='printe_intact', action='store_true',
                         help='Keep only the intact LTR-RTs of the BED (as printe.te_classify defines '
                              'them) before computing overlap. Use when the BED annotates the whole '
                              'genome but the SCN/PASS file holds only intact LTR-RTs, so false '
                              'negatives stay meaningful.')
     args = parser.parse_args()
+    if not 0 <= args.r <= 1:
+        sys.exit(f"Error: -r is the minimum reciprocal overlap as a fraction from 0 to 1, got "
+                 f"{args.r:g}; for 90% write -r 0.9.")
+    out = sys.stderr if args.print_mode in ('unique-input', 'unique-bed') else sys.stdout
+
+    def say(text=""):
+        print(text, file=out)
 
     in_entries = parse_pass_scn(args.pass_scn)
     if args.printe_intact:
@@ -277,12 +321,15 @@ def main():
             bed_entries = parse_bed_intact(args.bed)
         except tc.BedFormatError as e:
             sys.exit(f"Error: {e}")
-        print(f"Subset BED via --printe-intact: {len(bed_entries)} intact LTR-RT entries")
+        except (OSError, EOFError, zlib.error, UnicodeDecodeError) as e:
+            _unreadable(args.bed, e)
+        say(f"Subset BED via --printe-intact: {len(bed_entries)} intact LTR-RT entries")
     else:
         bed_entries = parse_bed(args.bed)
     if not bed_entries:
         sys.exit(f"Error: no usable records found in {args.bed}")
     scn_entries = in_entries
+    warn_unknown_sequences(scn_entries, bed_entries, args.pass_scn, args.bed)
 
     matched_scn, matched_bed, bed_to_scn = best_matches(scn_entries, bed_entries, args.r)
 
@@ -300,14 +347,14 @@ def main():
     def fmt(x):
         return f"{x:.4f}" if x is not None else "NA"
 
-    print(f"Overlapping entries: {overlapped_scn} ({overlapped_bed} unique)        [TP: {overlapped_scn} predicted-side / {overlapped_bed} truth-side]")
-    print(f"Entries unique to SCN/PASS file: {unique_scn}        [FP]")
-    print(f"Entries unique to BED file: {unique_bed}        [FN]")
-    print()
-    print(f"Precision = {fmt(m['precision'])}   (TP_pred {overlapped_scn} / predictions {total_scn})")
-    print(f"Recall    = {fmt(m['recall'])}   (TP_truth {overlapped_bed} / truths {total_bed})   [= sensitivity]")
-    print(f"F1        = {fmt(m['f1'])}")
-    print(f"FDR       = {fmt(m['fdr'])}   (1 - precision)")
+    say(f"Overlapping entries: {overlapped_scn} ({overlapped_bed} unique)        [TP: {overlapped_scn} predicted-side / {overlapped_bed} truth-side]")
+    say(f"Entries unique to SCN/PASS file: {unique_scn}        [FP]")
+    say(f"Entries unique to BED file: {unique_bed}        [FN]")
+    say()
+    say(f"Precision = {fmt(m['precision'])}   (TP_pred {overlapped_scn} / predictions {total_scn})")
+    say(f"Recall    = {fmt(m['recall'])}   (TP_truth {overlapped_bed} / truths {total_bed})   [= sensitivity]")
+    say(f"F1        = {fmt(m['f1'])}")
+    say(f"FDR       = {fmt(m['fdr'])}   (1 - precision)")
 
     # Optional detailed printing
     if args.print_mode == 'overlapping':
@@ -318,10 +365,10 @@ def main():
                 print(f"in: {scn_entries[idx_scn][3]}")
     elif args.print_mode == 'unique-input':
         for idx in sorted(set(range(total_scn)) - matched_scn):
-            print(f"in: {scn_entries[idx][3]}")
+            print(scn_entries[idx][3])
     elif args.print_mode == 'unique-bed':
         for idx in sorted(set(range(total_bed)) - matched_bed):
-            print(f"bed: {bed_entries[idx][3]}")
+            print(bed_entries[idx][3])
 
 if __name__ == '__main__':
     main()

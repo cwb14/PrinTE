@@ -62,10 +62,25 @@ def test_an_installed_package_finds_its_data_without_activation(tmp_path, monkey
     assert str(share) in str(e.value)
 
 
-def test_a_missing_file_is_reported_in_one_line(tmp_path):
+def test_a_missing_bundled_file_is_reported_in_one_line(tmp_path, monkeypatch):
+    monkeypatch.setenv("PRINTE_DATA", str(tmp_path / "env"))
+    monkeypatch.setattr(paths, "_PKG", tmp_path / "checkout" / "src" / "printe")
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / "prefix"))
+    with pytest.raises(SystemExit) as e:
+        paths.main(["TAIR10.cds.fa.gz"])
+    msg = str(e.value.code)
+    assert msg.startswith("Error: could not find 'TAIR10.cds.fa.gz'"), msg
+    assert "\n" not in msg and str(tmp_path / "env") in msg, msg
+
+
+def test_a_mistyped_name_says_it_is_not_bundled_and_lists_the_names(tmp_path):
+    # a typo is not a missing download: say so, and list what can be asked for
     env = dict(os.environ, PRINTE_DATA=str(tmp_path))
-    p = subprocess.run([sys.executable, "-m", "printe.paths", "nope.fa.gz"], capture_output=True,
+    p = subprocess.run([sys.executable, "-m", "printe.paths", "TAIR10.cds.fa"], capture_output=True,
                        text=True, env=env)
     assert p.returncode != 0
-    assert p.stderr.startswith("Error: could not find 'nope.fa.gz'"), p.stderr
-    assert p.stderr.count("\n") == 1 and str(tmp_path) in p.stderr, p.stderr
+    assert p.stderr.startswith("Error: 'TAIR10.cds.fa' is not a file PrinTE bundles"), p.stderr
+    assert p.stderr.count("\n") == 1, p.stderr
+    for name in paths.CONFIG_FILES + paths.DATA_FILES:
+        assert name in p.stderr, name
+    assert "PRINTE_DATA" not in p.stderr, p.stderr

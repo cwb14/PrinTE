@@ -69,6 +69,82 @@ def load_cutpaste_set(ratio_path):
     return {r.family for r in read_ratios(ratio_path) if r.cutpaste}
 
 
+# Dfam's (and newer RepeatMasker libraries') names for superfamilies the bundled ratios.tsv
+# names otherwise: the suggested renames when a library uses one and the ratios the other.
+DFAM_RENAMES = {"Ty3": "Gypsy", "Ty1": "Copia"}
+
+
+def library_ratio_check(counts, rows, lib, ratios, need=("intact",)):
+    """Check a TE library against the ratios table its TEs will be drawn by.
+
+    counts: {(class, superfamily): records of the library}; rows: read_ratios rows (a later
+    row replaces an earlier one of its family); lib, ratios: the two files, for the message;
+    need: the weight columns ('intact', 'frag') insertions will be drawn by.
+    Returns None when nothing is amiss, else (fatal, one-line message):
+      fatal: no library record is of a family with a row, or none of a family with a
+        positive weight in a needed column, so no TE of that kind could be drawn by the
+        ratios;
+      a warning: some library families have no row while some rows with a positive weight
+        have no library record (often the same superfamilies under two names, as Dfam's
+        Ty3/Ty1 for Gypsy/Copia). A family left out of the ratios while every positive row
+        has a record is a choice (the bundled library and ratios), not a warning.
+    """
+    weights = {}
+    for r in rows:
+        weights[r.family] = {"intact": r.intact or 0, "frag": r.frag or 0}
+    total = sum(counts.values())
+    if not total:
+        return None
+    unlisted = {f: n for f, n in counts.items() if f not in weights}
+
+    def label(f):
+        return f"{f[0]}/{f[1]}"
+
+    # rows of the classes the unlisted superfamilies belong to first: the likely renames
+    classes = {f[0] for f in unlisted}
+    empty = sorted((f for f, w in weights.items() if f not in counts and max(w.values()) > 0),
+                   key=lambda f: (f[0] not in classes, label(f)))
+
+    def listing(keys, n=None, show=6):
+        """keys in the order given (n: their counts), the first `show` of them."""
+        text = ", ".join(label(f) + (f" ({n[f]:,})" if n else "") for f in keys[:show])
+        return text + (f" and {len(keys) - show} more" if len(keys) > show else "")
+
+    by_label = sorted(unlisted, key=label)
+
+    renames = [f"{old} to {new}" for old, new in DFAM_RENAMES.items()
+               if any(f[1] == old and (f[0], new) in empty for f in unlisted)]
+    rows_for = f"give -r a ratios file with rows for {listing(by_label)}"
+    rename = (f"rename {' and '.join(renames)} in the library headers" if renames else
+              "rename them in the library headers to superfamilies it lists")
+    n_unlisted = sum(unlisted.values())
+    if n_unlisted == total:
+        return True, (f"Error: none of the {total:,} sequences of the TE library {lib} is of a "
+                      f"superfamily with a row in the ratios file {ratios} (the library has "
+                      f"{listing(by_label, unlisted)}), so PrinTE cannot choose any to insert: "
+                      f"{rename}, or {rows_for}.")
+    for col in need:
+        if not any(w[col] > 0 for f, w in weights.items() if f in counts):
+            what = "intact" if col == "intact" else "fragmented"
+            have = sorted((f for f in weights if f in counts), key=label)
+            return True, (f"Error: every superfamily of the TE library {lib} that has a row in "
+                          f"the ratios file {ratios} ({listing(have)}) has {what} weight 0 "
+                          f"there, so no {what} TE can be inserted: give some of them a positive "
+                          f"{what} weight, or give -r a ratios file that does.")
+    if unlisted and empty:
+        if not renames:
+            rename = ("if they are the same superfamilies under other names, rename them in "
+                      "the library headers")
+        many = n_unlisted != 1
+        return False, (f"Warning: {n_unlisted:,} of the {total:,} sequences of the TE library "
+                       f"{lib} {'are of superfamilies' if many else 'is of a superfamily'} with "
+                       f"no row in the ratios file {ratios}, so {'they are' if many else 'it is'} "
+                       f"never inserted: {listing(by_label, unlisted)}. The ratios rows "
+                       f"{listing(empty)} have no sequence in the library: {rename}, or "
+                       f"{rows_for}.")
+    return None
+
+
 def parse_family(feature_id):
     """(class, superfamily) of a feature ID or library header, as te_classify reads it:
     'name#CLASS/SUPER' with any third level ('DNA/DTC/CACTA' -> ('DNA', 'DTC')) and the

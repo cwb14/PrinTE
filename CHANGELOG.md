@@ -18,6 +18,8 @@ from 1.0.3 for the same seed; see [Results change for existing seeds](#results-c
 - `printe-benchmark` is about 40 times faster on large inputs ([Changed](#changed)).
 - A worked Arabidopsis tutorial, a page on the run folder, and the paper's citation ([Added](#added)).
 - The README is a short landing page that sends each reader to a guide for their goal ([Changed](#changed)).
+- Common mistakes stop at once with one plain message, and the tutorial builds its own image
+  when a version has none published yet ([Changed](#changed)).
 
 ### Added
 
@@ -50,6 +52,11 @@ from 1.0.3 for the same seed; see [Results change for existing seeds](#results-c
   copies the genome. The Present → future guide offers both routes.
 - The Nextflow sweep's `--pdist_col` (default `auto`), the age column SCORE reads; a citation
   of the published paper in the README and `CITATION.cff`.
+- `make apptainer` builds the image from the checkout (`containers/printe.def`), with no Docker
+  and no root, for code that has no published image yet. The tutorial's Step 0 does this by
+  itself when the version's image is not published.
+- `printe-grid map` draws each run's `direction` over insertion × deletion rate
+  (`direction_map.pdf`), the main result of Present → future.
 
 ### Changed
 
@@ -152,6 +159,37 @@ from 1.0.3 for the same seed; see [Results change for existing seeds](#results-c
   own genome) to `docs/simulator.md`; and the former Track 1 page's commands to the new
   `docs/track1-by-hand.md`. Page names are unchanged, so existing links still work. Processing
   the bundled TE library on a first run takes seconds, not the several minutes the README said.
+- The tutorial's Step 0 checks that each image is published before downloading it, and explains
+  a failed download in plain words (not published, no internet on this node, a full disk). Its
+  container commands clear `LD_PRELOAD`, so clusters that preload a usage tracker (XALT) no
+  longer print `ERROR: ld.so ...` lines. When it builds the image, the build's long output goes
+  only to `work/logs/00.log`.
+- The tutorial's Step 1 also downloads the full results Step 10 compares your runs with, so
+  Steps 0 and 1 on a login node cover every download. Without those results (not published
+  yet, or no internet), Step 10 scores your own search and says why, instead of failing.
+- `PrinTE.sh`: a failing step shows its last error lines on the terminal (not only in
+  `pipeline.error`), a run out of memory says so and how to resume, and `Warning:` lines reach
+  the terminal. One-line errors, before any work, for: an unwritable folder; `--fasta` and
+  `--bed` swapped; `-P` + `-itp` + `-ftp` of 100% or more; `-F` with `-ir`/`-dr`/`-br`;
+  burn-in options with `-f`/`-b`; a rate far too high for its units; and misplaced values
+  (`-F 1e-9 1e-9`, `--opt=value`, `-o`, a bare file name). A failed start check leaves the
+  folder's earlier logs alone, and a folder holds one run at a time (`.printe.lock`).
+- Input checks with plain messages: a protein FASTA given as `-c`; CDS that do not fit the
+  genome; library superfamilies the ratios do not name (e.g. Dfam's `LTR/Ty3`); start-BED rows
+  of unknown superfamilies or LTR-RTs without `~LTRlen`; `printe-benchmark -r` outside 0-1,
+  calls on sequences the answer key does not name, and `track`/`browser` lines;
+  `printe-track1` with swapped sizes, an undated tree or one ancestor tip; and a mistyped
+  `python -m printe.paths` name. `printe-benchmark` and `printe-track1` read gzipped input.
+- `printe-benchmark -print unique-bed` and `unique-input` write the records alone, ready to save
+  (a loadable BED for `unique-bed`), and the summary to stderr.
+- The grid: the local launcher runs at most `--threads` runs at a time; on SLURM each run's
+  memory is sized from the genome unless `--slurm-mem` is given, and `init` prints what each
+  run requests; `run_loop` harvests and purges the last round it launched; `next` fits its
+  model on at most 4 threads under SLURM; `--help` answers at once; `init` checks the solo-LTR
+  and length-bias ranges; `printe-score` defaults `--exp-tsv-name` to what `discover_ltr.sh`
+  writes; and harvest, next and printe-score say what is wrong in plain words.
+- Nextflow older than 23.10 is refused rather than warned about, and the `test` profile asks
+  for 1 hour per task.
 
 ### Fixed
 
@@ -258,6 +296,13 @@ from 1.0.3 for the same seed; see [Results change for existing seeds](#results-c
   table, not by sizes phytools estimated again on the raw bp scale.
 - The Nextflow pipeline runs under the strict syntax of current Nextflow (CI failed on 26.10.6).
   Tested on Nextflow 23.10.1, 24.04.4 and 26.10.6.
+- Each step's library is resampled by length within each superfamily, toward that
+  superfamily's lengths in the original library. It was resampled over all classes at once,
+  which pushed LTR-RTs shorter, the opposite of its purpose: in the benchmarking guide's run,
+  LTR-RTs of 5 kb or more fell from 64% of the insertion library to 16% in 30,000 generations.
+- A burn-in whose library matches no ratios row stops and says how to rename, rather than
+  drawing from the whole library.
+- `discover_ltr.sh` says "stopped early" for a run that stopped early and was purged.
 
 ### Removed
 
@@ -284,6 +329,9 @@ from 1.0.3 for the same seed; see [Results change for existing seeds](#results-c
 - An `ltr_mutator` you chose must come from this version: `make ltr-mutator MUTATOR=<path>`.
 - Update an environment with `mamba env update -n PrinTE -f environment.yml --prune`.
 - The tutorial's expected outputs were made before these fixes; a fresh run differs slightly.
+- `printe-benchmark -print unique-bed`/`unique-input` no longer prefix lines with `bed: `/`in: `,
+  and print the summary on stderr. `printe-grid harvest --run-dir` writes `training_data.tsv`
+  in that folder.
 
 ### Results change for existing seeds
 
@@ -302,6 +350,7 @@ These move the outputs of a run with a given seed (genome, BED, library, logs):
 - the grid: every round picks other runs, round 0 included (with seed 7, 42 of the 100 of the
   `docs/grid-search.md` example differ), the Nextflow sweep simulates per-bp rates, and every
   Composite changes;
+- the per-step library resampling, now within each superfamily, from a run's second step on;
 - post-processing dates only intact LTR-RTs, on a corrected time axis;
 - `printe-benchmark`, `gff_to_bed`, the counts of the plots, `stats_report` and
   `plot_bed_fa_density`, `calc_variable_per_bp_rate`, `merge_ltr_parts`, `TE_lib_stitcher`,

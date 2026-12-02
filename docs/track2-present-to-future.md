@@ -62,8 +62,11 @@ Pick one route. Both end with `replica.fa` and `replica.bed`, the genome the sea
 This is the burn-in that Ancestor → present builds for a reconstructed ancestor, made from your
 living genome's own numbers instead:
 
-1. Find your genome's intact LTR-RTs with LTR_peel ([Annotating LTR-RTs](ltr-annotation.md)):
-   `my_genome_depth0_clean_ltr.tsv` and `my_genome_depth0_clean_ltr.fa`.
+1. Find your genome's intact LTR-RTs with LTR_peel ([Annotating LTR-RTs](ltr-annotation.md)),
+   naming the output `my_genome` so the commands below find it:
+   `cp "$(python -m printe.paths TAIR10.pep.fa.gz)" .`, then
+   `./ltr_peel.sif --genome my_genome.fa --proteins TAIR10.pep.fa.gz --max-rounds 1 --no-plots --threads 16 --out_prefix my_genome`.
+   It writes `my_genome_depth0_clean_ltr.tsv` and `my_genome_depth0_clean_ltr.fa`.
 2. Build a library of your genome's elements, `lib_clean.fa`, and their superfamily weights,
    `ratios.tsv` (as the tutorial's
    [Step 5](../examples/arabidopsis/README.md#step-5-build-the-te-library) does for several
@@ -200,8 +203,9 @@ python -m printe.grid.guided_search init --samples 100 --seed 7 \
     --clean-lib ../lib_clean.fa --ratios "$RATIOS" --threads 64
 ```
 
-`--threads` is shared by all the runs of a round. `init` prints the command that launches
-the round; [Grid search](grid-search.md) explains how to run the rounds, locally or on SLURM.
+On one machine, `--threads` is shared by the runs of a round, at most that many running at a
+time. On SLURM it is each run's cores unless you pass `--slurm-cpus` (4 is plenty). `init`
+prints what each run will request and the command that launches the round; [Grid search](grid-search.md) explains how to run the rounds, locally or on SLURM.
 
 By default `init` lets runs go past the band before stopping them early: PrinTE stops a run only
 once it is confidently outside the band widened by 10% on each side (`--stop-margin 0.10`), here
@@ -218,13 +222,17 @@ writes `training_data.tsv` in the search folder, one row per run: its four setti
 
 - `hit`: it ended inside your size band, so it **held steady** in size;
 - `too_large` / `too_small`: the genome grew or shrank out of the band. `source` says whether
-  the run finished (`completed`) or was stopped early on a projection (`projected`).
+  the run finished (`completed`) or was judged on its last projection (`projected`): stopped
+  early, or not finished when harvested.
 
-The hits are your stability regime; plot `direction` over insertion × deletion rate to see its
-shape. The grid runs skip post-processing, so they draw no plots of their own. Each run's
+The hits are your stability regime; `printe-grid map`, run in the search folder, draws
+`direction` over insertion × deletion rate in `direction_map.pdf`, to show its shape. Not every hit is balanced turnover: in the low-rate corner almost nothing happens, and
+the genome holds steady because it is inactive. Each run's `pipeline.report` counts its
+insertions and deletions, which tells the two apart. The grid runs skip post-processing, so they draw no plots of their own. Each run's
 `genome_size_trajectory.tsv` holds its genome size in bp after every step (flat = stable). To
 judge TE content and ages as well as size, annotate the runs and the replica as in the grid
 search and score each run against the replica with `printe-score` (low Composite = stayed close
-to the start). Because there is no ground truth, treat Present → future as **hypothesis
+to the start). Rank Composite among the hits only: the default weights favour TE ages over
+size, so a run that grew out of the band can still score best. Because there is no ground truth, treat Present → future as **hypothesis
 generation** about genome stability - report *which rate regimes maintain the genome* and which
 let it expand or erode, not a single historical rate.

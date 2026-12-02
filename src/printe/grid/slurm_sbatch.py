@@ -6,6 +6,7 @@ renders the sbatch script, packing runner, and optional chunk submitter. No
 subprocess calls here -- fully unit-testable without a cluster.
 """
 
+import gzip
 import math
 import re
 from dataclasses import dataclass, field
@@ -32,6 +33,7 @@ class SbatchRequest:
     use_logical_cpus: bool
     no_probe: bool
     probe_timeout: int
+    run_mem_gib: int | None = None  # one run's memory need (run_memory_gib); None: unknown
 
 
 @dataclass
@@ -55,6 +57,9 @@ class SbatchPlan:
     warnings_out: list[str] = field(default_factory=list)
     limits_hit: list[str] = field(default_factory=list)   # e.g. "MaxSubmitJobs (100)"
     wait_between_chunks: bool = False   # MaxSubmitJobs: one chunk in the queue at a time
+    cpus_source: str = ""               # where cpus_per_task, the memory and the time
+    mem_source: str = ""                # came from, in words, for describe_request
+    time_source: str = ""
 
 
 SLURM_TIME_FORMATS = "minutes, MM:SS, HH:MM:SS, D-HH, D-HH:MM or D-HH:MM:SS"
@@ -79,15 +84,23 @@ def plan_sbatch(profile: ClusterProfile, req: SbatchRequest) -> SbatchPlan:
     warnings = list(profile.warnings)
     degraded = not profile.slurm_available and not req.no_probe
 
-    # --- cpus-per-task ---
-    cpus = req.cpus_per_task or req.threads
-    cap = profile.node_cpus or cpus
+    # --- cpus-per-task: --slurm-cpus, else --threads; at most the partition allows ---
+    asked = req.cpus_per_task or req.threads
+    asked_by = "--slurm-cpus" if req.cpus_per_task else "--threads"
+    cpus_source = asked_by
+    limits = []
+    if profile.node_cpus:
+        limits.append((profile.node_cpus, "the CPUs of the partition's smallest node"))
     if profile.max_cpus_per_node:
-        cap = min(cap, profile.max_cpus_per_node)
-    cpus = max(1, min(cpus, cap))
-    if cpus < req.threads:
-        warnings.append(
-            f"cpus-per-task clamped from {req.threads} to {cpus} (node CPU limit)")
+        limits.append((profile.max_cpus_per_node, "the partition's MaxCPUsPerNode"))
+    cpus = max(1, asked)
+    if limits:
+        cap, why = min(limits)
+        if cap < cpus:
+            cpus = max(1, cap)
+            cpus_source = f"{asked_by} {asked}, capped at {why}"
+            warnings.append(f"cpus-per-task clamped from {asked} ({asked_by}) to {cpus}, "
+                            f"{why}")
 
     # --- packing decision ---
     if req.pack == "on":
@@ -112,23 +125,34 @@ def plan_sbatch(profile: ClusterProfile, req: SbatchRequest) -> SbatchPlan:
     mode = "packed" if (do_pack and K > 1) else "single"
     exclusive = (mode == "packed")
 
-    # --- memory ---
+    # --- memory: --slurm-mem, else what one run needs, from its largest genome ---
     if req.mem:
-        mem_directive = f"--mem={req.mem}"
+        mem_directive, mem_source = f"--mem={req.mem}", "--slurm-mem"
     elif mode == "packed":
         mem_directive = "--mem=0"                       # all node RAM, paired w/ --exclusive
+        mem_source = "the whole node, shared by the runs packed on it"
+    elif req.run_mem_gib:
+        mem_directive = f"--mem={req.run_mem_gib}G"
+        mem_source = "sized from --mxgs: 4 x the largest genome a run may reach, plus 1 GB"
+        if profile.node_mem_mib and req.run_mem_gib * 1024 > profile.node_mem_mib:
+            warnings.append(f"a run may need {req.run_mem_gib}G, more than the "
+                            f"{profile.node_mem_mib} MiB of the partition's smallest node")
     elif profile.node_mem_mib and profile.node_cpus:
         share = math.floor(cpus * 0.92 * profile.node_mem_mib / profile.node_cpus)
         mem_directive = f"--mem={max(1, share)}"
+        mem_source = "the node's memory per CPU"
     else:
         mem_directive = "--mem-per-cpu=4000"
+        mem_source = "a portable default"
 
     # --- time ---
     req_min = slurm_time_minutes(req.time)
+    time_source = "--slurm-time"
     if profile.max_time_min and not profile.max_time_unlimited:
         eff = min(req_min, profile.max_time_min)
         if eff < req_min:
             warnings.append(f"--time capped to partition MaxTime ({_minutes_to_hms(eff)})")
+            time_source = f"--slurm-time {req.time}, capped at the partition's MaxTime"
     else:
         eff = req_min
     time_str = _minutes_to_hms(eff)
@@ -162,6 +186,10 @@ def plan_sbatch(profile: ClusterProfile, req: SbatchRequest) -> SbatchPlan:
     # --- account and QOS: the user's, else the only account's and its DefaultQOS ---
     account = req.account or profile.account
     qos = req.qos or (profile.qos if account == profile.account else None)
+    if not req.account and len(profile.accounts) > 1:
+        warnings.append(
+            f"{len(profile.accounts)} accounts ({', '.join(profile.accounts)}): --account and "
+            "--qos left to SLURM's defaults; pass --slurm-account to choose one.")
 
     # --- directives (first chunk span) ---
     first_count = chunks[0][1] if chunks else n_elements
@@ -217,7 +245,27 @@ def plan_sbatch(profile: ClusterProfile, req: SbatchRequest) -> SbatchPlan:
         chunks=chunks, directives=directives, header_comments=header,
         degraded=degraded, warnings_out=warnings,
         limits_hit=limits_hit, wait_between_chunks=wait_between_chunks,
+        cpus_source=cpus_source, mem_source=mem_source, time_source=time_source,
     )
+
+
+def describe_request(plan: "SbatchPlan") -> str:
+    """What each array task asks SLURM for, and why, in plain words."""
+    per = "array task" if plan.mode == "single" else (
+        f"array task (a whole node for {plan.combos_per_element} runs)")
+    key, val = plan.mem_directive.lstrip("-").split("=", 1)
+    if val == "0":
+        mem = "all of the node's memory"
+    else:
+        mem = (f"{val} MiB" if val.isdigit() else val) + " memory"  # SLURM's default unit
+        mem += " per CPU" if key == "mem-per-cpu" else ""
+    lines = [f"[SLURM] Each {per} requests {plan.cpus_per_task} CPU(s) ({plan.cpus_source}), "
+             f"{mem} ({plan.mem_source}) and {plan.time_str} walltime ({plan.time_source}); "
+             f"{plan.n_elements} task(s), at most {plan.array_throttle} at once."]
+    if plan.cpus_source == "--threads" and plan.cpus_per_task > 4:
+        lines.append(f"[SLURM] A run seldom keeps more than a few CPUs busy; --slurm-cpus 4 "
+                     f"asks for fewer than {plan.cpus_per_task} and costs less.")
+    return "\n".join(lines)
 
 
 def _runner_passthrough(args) -> str:
@@ -420,4 +468,38 @@ def build_request_from_args(args, n_combos: int) -> SbatchRequest:
         use_logical_cpus=bool(getattr(args, "slurm_use_logical_cpus", False)),
         no_probe=bool(getattr(args, "slurm_no_probe", False)),
         probe_timeout=int(getattr(args, "slurm_probe_timeout", None) or 8),
+        run_mem_gib=run_memory_gib(args),
     )
+
+
+def genome_bytes(path) -> int:
+    """A FASTA's size in bytes, a little above its genome's length; for a gzipped FASTA
+    (told by its first bytes) the uncompressed size, read through once."""
+    path = Path(path).expanduser()
+    with open(path, "rb") as fh:
+        if fh.read(2) != b"\x1f\x8b":
+            return path.stat().st_size
+    total = 0
+    with gzip.open(path, "rb") as fh:
+        while chunk := fh.read(1 << 24):
+            total += len(chunk)
+    return total
+
+
+def run_memory_gib(args) -> int | None:
+    """Memory (GiB) one PrinTE run needs: 4 bytes per bp of the largest genome it may hold,
+    plus 1 GiB, rounded up. The largest genome is the early-stop bound, --mxgs widened by
+    --stop-margin, or the starting genome when that is larger (its FASTA's size in bytes,
+    uncompressed, a little above its length). None without --mxgs (a caller that sets no
+    size band)."""
+    mxgs = getattr(args, "mxgs", None)
+    if not mxgs:
+        return None
+    largest = float(mxgs) * (1 + float(getattr(args, "stop_margin", 0.0) or 0.0))
+    fasta = getattr(args, "fasta", None)
+    if fasta:
+        try:
+            largest = max(largest, genome_bytes(fasta))
+        except (OSError, EOFError):
+            pass
+    return math.ceil(4 * largest / 2**30 + 1)

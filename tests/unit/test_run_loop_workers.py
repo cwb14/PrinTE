@@ -87,3 +87,53 @@ def test_slurm_messages_name_the_command_to_run(monkeypatch):
             call()
         assert "python -m printe.grid.run_loop" in str(e.value)
         assert "run_loop.py" not in str(e.value)
+
+
+# ---- the end of the loop --------------------------------------------------------------------
+
+def _loop(tmp_path, monkeypatch, scheduler, *argv):
+    """run_loop's main in a search folder, its commands recorded instead of run: harvest
+    finds no hit, next writes the round's launcher."""
+    import json
+    (tmp_path / "search_state.json").write_text(json.dumps({"slurm_args": {"scheduler": scheduler}}))
+    (tmp_path / "slurm_grid").mkdir()
+    for name in ("submit_array.sh", "submit_array.sbatch"):
+        (tmp_path / "slurm_grid" / name).write_text("")
+    (tmp_path / "slurm_grid" / "combos.tsv").write_text("ir\tdr\tsr\tlb\n")
+    calls = []
+
+    def run_cmd(label, cmd, cwd, capture_to=None):
+        calls.append((label, cmd))
+        return 0
+    monkeypatch.setattr(run_loop, "run_cmd", run_cmd)
+    monkeypatch.setattr(run_loop, "wait_for_inflight", lambda *_a, **_k: None)
+    monkeypatch.setattr(run_loop, "reconcile_round_slurm", lambda *_a: None)
+    monkeypatch.setattr(run_loop, "launch_round_slurm",
+                        lambda *_a: calls.append(("round", ["sbatch"])))
+    monkeypatch.setattr(run_loop.shutil, "which", lambda _tool: "/usr/bin/true")
+    monkeypatch.setattr(run_loop.signal, "signal", lambda *_a: None)
+    monkeypatch.setattr(sys, "argv", ["run_loop", "--run-dir", str(tmp_path), *argv])
+    run_loop.main()
+    return calls
+
+
+@pytest.mark.parametrize("scheduler", ["local", "slurm"])
+def test_the_last_round_launched_is_harvested_and_purged(tmp_path, monkeypatch, capsys, scheduler):
+    """--max-rounds 1: round 0 is harvested, one round launched, and that round harvested and
+    purged before the loop stops, so training_data.tsv holds it and its genomes are gone."""
+    calls = _loop(tmp_path, monkeypatch, scheduler, "--max-rounds", "1")
+    assert [label for label, _ in calls] == ["harvest", "purge", "next", "round",
+                                             "harvest", "purge"]
+    out = capsys.readouterr().out
+    assert "Reached --max-rounds 1 with 0 of 200 hits; every round launched has been harvested" in out
+
+
+def test_max_rounds_0_harvests_what_is_there_and_launches_nothing(tmp_path, monkeypatch):
+    calls = _loop(tmp_path, monkeypatch, "local", "--max-rounds", "0", "--no-purge")
+    assert [label for label, _ in calls] == ["harvest"]
+
+
+def test_run_loop_asks_next_not_to_print_how_to_launch_the_round(tmp_path, monkeypatch):
+    calls = _loop(tmp_path, monkeypatch, "local", "--max-rounds", "1")
+    nxt = [cmd for label, cmd in calls if label == "next"]
+    assert nxt and "--no-launch-hint" in nxt[0]

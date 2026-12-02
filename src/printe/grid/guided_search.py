@@ -6,6 +6,7 @@ Subcommands:
   init    -- Round 0 exploration using Latin Hypercube Sampling
   harvest -- Parse simulation results into training data
   next    -- Train surrogate model and select guided candidates
+  map     -- Draw each run's direction over insertion x deletion rate
 """
 
 import argparse
@@ -19,15 +20,19 @@ import pickle
 import random as stdlib_random
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import numpy as np
-from scipy.stats.qmc import LatinHypercube
-from sklearn.ensemble import RandomForestRegressor
+# numpy, scipy and scikit-learn take up to a minute to import on a busy login node, so they
+# are imported where they are used: init's Latin hypercube, next's forest. harvest and --help
+# need none of them.
+if TYPE_CHECKING:
+    from sklearn.ensemble import RandomForestRegressor
 
-from ..estimate_genome_size import read_actual_trajectory
+from . import direction_map
 from .grid_utils import (
     atomic_write_text,
     build_printe_cmd,
@@ -95,6 +100,8 @@ def lhs_sample(
     sr and k are sampled continuously; the unit interval is cut into one equal share
     per valid step value, so every value, the two ends included, is drawn equally often.
     """
+    from scipy.stats.qmc import LatinHypercube
+
     sr_values = list(range(sr_start, sr_end + 1, sr_step))
     k_values = list(range(k_start, k_end + 1, k_step))
 
@@ -202,6 +209,8 @@ def _size_when_stopped(run_dir: Path) -> int | None:
     Genome size (bp) a run had reached when it stopped: the last row of its
     genome_size_trajectory.tsv, else its last gen<N>_final.fasta; None without either.
     """
+    from ..estimate_genome_size import read_actual_trajectory  # imports numpy
+
     trajectory = run_dir / "genome_size_trajectory.tsv"
     if trajectory.exists():
         try:
@@ -469,7 +478,7 @@ def read_training_data(path: Path) -> list[dict]:
 def train_surrogate(
     rows: list[dict],
     n_jobs: int = 1,
-) -> tuple[RandomForestRegressor, float]:
+) -> "tuple[RandomForestRegressor, float]":
     """
     Train a Random Forest surrogate on training data rows, on n_jobs threads.
 
@@ -479,6 +488,9 @@ def train_surrogate(
     Returns (fitted_model, oob_r2_score).
     Raises ValueError if fewer than MIN_TRAINING_ROWS rows are provided.
     """
+    import numpy as np
+    from sklearn.ensemble import RandomForestRegressor
+
     n = len(rows)
     if n < MIN_TRAINING_ROWS:
         raise ValueError(
@@ -507,7 +519,7 @@ def train_surrogate(
 
 
 def score_candidates(
-    model: RandomForestRegressor,
+    model: "RandomForestRegressor",
     candidates: list[tuple[str, str, int, int]],
     target_midpoint: float,
     alpha: float,
@@ -521,6 +533,8 @@ def score_candidates(
 
     Returns list of (combo, score, predicted_log_gs, uncertainty).
     """
+    import numpy as np
+
     log_target = math.log10(target_midpoint)
 
     X = np.array([
@@ -554,7 +568,7 @@ def round_seed(seed: int, round_num: int) -> int:
 
 
 def select_candidates(
-    model: RandomForestRegressor,
+    model: "RandomForestRegressor",
     target_midpoint: float,
     alpha: float,
     n_select: int,
@@ -791,7 +805,9 @@ def add_printe_args(parser):
     parser.add_argument("--tstv", type=float, required=True,
                         help="Transition/transversion ratio (PrinTE -TsTv).")
     parser.add_argument("--threads", "-t", type=int, required=True,
-                        help="CPU threads for a whole round, shared by its simulations.")
+                        help="CPU threads for a whole round, shared by its simulations; "
+                             "locally, at most this many run at a time. With --scheduler "
+                             "slurm, each task's CPUs unless --slurm-cpus is given.")
     parser.add_argument("--bed", required=True, help="BED of the starting genome (PrinTE -b).")
     parser.add_argument("--fasta", required=True, help="FASTA of the starting genome (PrinTE -f).")
     lib_grp = parser.add_mutually_exclusive_group(required=True)
@@ -810,9 +826,9 @@ def add_slurm_args(parser):
     """
     parser.add_argument(
         "--scheduler", choices=["local", "slurm"], default="local",
-        help="local: emit submit_array.sh launching all combos in parallel via "
-             "nohup, splitting --threads across them. slurm: emit "
-             "submit_array.sbatch (a cluster-aware array job). Default: local.",
+        help="local: write submit_array.sh, which runs the combos on this machine, "
+             "splitting --threads between them and running at most --threads at a time. "
+             "slurm: write submit_array.sbatch (a cluster-aware array job). Default: local.",
     )
     parser.add_argument("--slurm-dir", default="slurm_grid")
     parser.add_argument("--slurm-submit", action="store_true",
@@ -825,13 +841,16 @@ def add_slurm_args(parser):
     parser.add_argument("--slurm-partition", default=None,
         help="Override partition. Default: cluster default partition (probed).")
     parser.add_argument("--slurm-account", default=None,
-        help="Override account. Default: probed/omitted.")
+        help="Account to bill. Default: your only account; with several, SLURM's default "
+             "(init names them).")
     parser.add_argument("--slurm-qos", default=None,
         help="Override QOS. Default: probed/omitted.")
     parser.add_argument("--slurm-cpus", type=int, default=None,
-        help="Override cpus-per-task. Default: auto = --threads, clamped to node.")
+        help="CPUs per task, one run each (a few are usually enough). Default: --threads, "
+             "at most a node's CPUs.")
     parser.add_argument("--slurm-mem", default=None,
-        help="Override memory (e.g. 16G). Default: auto-sized to node.")
+        help="Memory per task (e.g. 8G). Default: 4 x the largest genome a run may reach "
+             "(--mxgs widened by --stop-margin, or the starting genome if larger) plus 1 GB.")
     parser.add_argument("--slurm-time", default="24:00:00",
         help="Requested walltime; capped to partition MaxTime if known.")
 
@@ -899,10 +918,18 @@ def parse_args():
 
     # harvest
     harv_p = sub.add_parser("harvest", help="Parse simulation results")
-    harv_p.add_argument("--run-dir", default=".", help="Folder of the search (default: here).")
+    harv_p.add_argument("--run-dir", default=".",
+                        help="Folder of the search, where init ran: its runs, "
+                             "search_state.json and training_data.tsv (default: here).")
     harv_p.add_argument("--ge", type=int, default=None, help="Default: the value init saved.")
     harv_p.add_argument("--mngs", type=int, default=None, help="Default: the value init saved.")
     harv_p.add_argument("--mxgs", type=int, default=None, help="Default: the value init saved.")
+
+    # map
+    map_p = sub.add_parser(
+        "map", help="Draw where each run ended (too_large, hit, too_small) over insertion x "
+                    "deletion rate", description=direction_map.DESCRIPTION)
+    direction_map.add_arguments(map_p)
 
     # next
     next_p = sub.add_parser("next", help="Guided round using surrogate model")
@@ -922,6 +949,8 @@ def parse_args():
                         help="Seed this round's candidate draw derives from, with the round "
                              "number. Default: the seed saved by init (0 when none was "
                              "saved).")
+    # run_loop launches each round itself, so the command to launch it is not printed
+    next_p.add_argument("--no-launch-hint", action="store_true", help=argparse.SUPPRESS)
 
     return p.parse_args()
 
@@ -961,26 +990,28 @@ def _validated(args, command: str) -> None:
         raise SystemExit(f"printe-grid {command}: error: {e}") from None
 
 
-def _write_launch_script(scheduler, *, slurm_dir, args, combos_tsv, n_tasks, runner_script):
+def _write_launch_script(scheduler, *, slurm_dir, args, combos_tsv, n_tasks, runner_script,
+                         show_hint=True):
     """
     Dispatch to the scheduler-specific launcher writer.
 
     Returns (submit_path, per_task_threads). per_task_threads is an int for
-    local mode and None for slurm mode. Prints budget warnings inline.
+    local mode and None for slurm mode. Prints budget warnings inline; show_hint=False
+    leaves out the command that submits the round (run_loop submits it itself).
     """
     if scheduler == "slurm":
         sbatch_path = slurm_dir / "submit_array.sbatch"
         write_slurm_array_script(sbatch_path, args, combos_tsv,
-                                 n_tasks=n_tasks, runner_script=runner_script)
+                                 n_tasks=n_tasks, runner_script=runner_script,
+                                 show_hint=show_hint)
         return sbatch_path, None
 
     if scheduler == "local":
         total = int(args.threads)
         per = max(1, total // n_tasks)
         if total < n_tasks:
-            print(f"WARNING: --threads {total} < {n_tasks} tasks; "
-                  f"each task gets 1 thread (CPUs oversubscribed by "
-                  f"{n_tasks - total} slots).")
+            print(f"NOTE: {n_tasks} runs on --threads {total}: they run {total} at a time, "
+                  "1 thread each; the others start as those finish.")
         elif total % n_tasks != 0:
             idle = total - per * n_tasks
             print(f"NOTE: {per} thread(s) * {n_tasks} tasks = {per * n_tasks}; "
@@ -992,6 +1023,13 @@ def _write_launch_script(scheduler, *, slurm_dir, args, combos_tsv, n_tasks, run
         return sh_path, per
 
     raise SystemExit(f"Unknown --scheduler value: {scheduler!r}")
+
+
+def _local_share(per: int, threads, n_tasks: int) -> str:
+    """The local launcher's split of --threads: threads per run and runs at a time."""
+    at_once = min(n_tasks, max(1, int(threads) // per))
+    return (f"Each task: {per} thread(s), {at_once} task(s) at a time  "
+            f"({threads} threads / {n_tasks} tasks)")
 
 
 def _chunk_submitter(scheduler, submit_path) -> Path | None:
@@ -1055,6 +1093,8 @@ def cmd_init(args):
     _validated(args, "init")
     seed = args.seed if args.seed is not None else secrets.randbelow(2**31 - 1) + 1
 
+    # scipy, which draws the sample, can take a minute to load on a busy login node
+    print(f"Drawing {args.samples} settings over the ranges (Latin hypercube)...", flush=True)
     combos = lhs_sample(
         n=args.samples,
         ins_start=args.ins_start, ins_end=args.ins_end,
@@ -1119,9 +1159,14 @@ def cmd_init(args):
         print(f"Wrote sbatch:  {submit_path}")
     else:
         print(f"Wrote launcher: {submit_path}")
-        print(f"  Each task: {per_threads} thread(s)  ({args.threads} total / {len(combos)} tasks)")
+        print(f"  {_local_share(per_threads, args.threads, len(combos))}")
     print(f"Wrote state:   {state_path}")
     print(f"Array size:    {len(combos)} tasks")
+    if len(combos) < MIN_TRAINING_ROWS:
+        print(f"Note: printe-grid next (and run_loop) learns from at least {MIN_TRAINING_ROWS} "
+              f"harvested runs, and this round has {len(combos)}. That is enough to run and "
+              f"harvest these settings; to let the search choose more, start it with "
+              f"--samples {MIN_TRAINING_ROWS} or more.")
     if args.scheduler == "slurm":
         print(f"\nTo submit:  {_submit_hint(args.scheduler, submit_path)}")
     else:
@@ -1132,9 +1177,12 @@ def cmd_init(args):
 
 
 def cmd_harvest(args):
-    """Parse simulation results into training data."""
-    state_path = Path("search_state.json")
+    """Parse simulation results into training data. The search's folder (--run-dir) holds
+    its runs, its search_state.json and the training_data.tsv written here."""
     run_dir = Path(args.run_dir)
+    if not run_dir.is_dir():
+        raise SystemExit(f"printe-grid harvest: error: --run-dir {args.run_dir} is not a folder")
+    state_path = run_dir / "search_state.json"
 
     ge = args.ge
     mngs = args.mngs
@@ -1153,13 +1201,17 @@ def cmd_harvest(args):
         current_round = state["round"] - 1
 
     if ge is None or mngs is None or mxgs is None:
-        raise SystemExit("Cannot determine --ge, --mngs, --mxgs. Provide them or run 'init' first.")
+        raise SystemExit(
+            f"printe-grid harvest: error: there is no search_state.json in "
+            f"{run_dir.resolve()}. Run harvest in the folder where you ran printe-grid init, "
+            "or pass --run-dir <that folder> (to sort runs made without init, give --ge, "
+            "--mngs and --mxgs instead).")
 
     print(f"Harvesting from {run_dir}")
     print(f"  Terminal gen: gen{ge}_final.fasta")
     print(f"  Target range: [{mngs:,} .. {mxgs:,}]")
 
-    tsv_path = Path("training_data.tsv")
+    tsv_path = run_dir / "training_data.tsv"
     known_sizes, known_at = finished_sizes(tsv_path)
     if state is not None and ge != state["ge"]:
         known_sizes, known_at = {}, 0.0  # the table's sizes belong to the search's own --ge
@@ -1195,24 +1247,103 @@ def _launch_namespace(state: dict) -> argparse.Namespace:
     return argparse.Namespace(**ns)
 
 
+# Threads of next's random forest when the runs go to SLURM: next then runs where sbatch
+# works, often a shared login node, so it does not take the runs' whole --threads there.
+LOGIN_NODE_THREADS = 4
+
+
+def forest_threads(state: dict, scheduler: str) -> int:
+    """Threads next fits its random forest on: the search's --threads (its thread budget,
+    as for the runs), at most LOGIN_NODE_THREADS when the runs go to SLURM."""
+    threads = max(1, int(state.get("printe_args", {}).get("threads") or 1))
+    return min(threads, LOGIN_NODE_THREADS) if scheduler == "slurm" else threads
+
+
+def _run_counts(run_dir: Path) -> tuple[int, int]:
+    """(finished, unfinished) run folders in run_dir, by the run-status rule."""
+    finished = unfinished = 0
+    for entry in run_dir.iterdir():
+        if entry.is_dir() and parse_dir_name(entry.name) is not None:
+            if run_status(entry / "pipeline.log") == "running_or_failed":
+                unfinished += 1
+            else:
+                finished += 1
+    return finished, unfinished
+
+
+def _tasks_running(state: dict, scheduler: str) -> int | None:
+    """How many of the search's tasks are running now (SLURM tasks still queued count too),
+    or None when that cannot be told here."""
+    from . import run_loop
+    sa = state.get("slurm_args", {})
+    if scheduler == "slurm":
+        if shutil.which("squeue") is None:
+            return None
+        n = run_loop.squeue_active(sa.get("slurm_job_name") or "printe_grid")
+        return None if n < 0 else n
+    return run_loop.count_live_workers(Path(sa.get("slurm_dir") or "slurm_grid") / "combos.tsv")
+
+
+def _too_few_runs(state: dict, n_rows: int, scheduler: str) -> str:
+    """next's message when training_data.tsv holds fewer runs than the model needs: how many
+    runs the search launched, how many finished and failed, where to look, and what to do."""
+    launched = int(state.get("total_sims_launched") or 0)
+    finished, unfinished = _run_counts(Path("."))
+    not_started = max(0, launched - finished - unfinished)
+    logs = state.get("slurm_args", {}).get("slurm_outdir") or "slurm_logs"
+    lines = [f"printe-grid next: error: training_data.tsv holds {n_rows} harvested runs; "
+             f"the surrogate model needs at least {MIN_TRAINING_ROWS}."]
+    counts = f"  This search launched {launched} runs: {finished} finished"
+    running = _tasks_running(state, scheduler) if unfinished or not_started else 0
+    if not (unfinished or not_started):
+        lines.append(counts + ".")
+    elif running == 0:  # nothing of this search runs: the rest failed
+        lines.append(counts + f", {unfinished} failed before finishing"
+                     + (f", {not_started} never started" if not_started else "") + ".")
+    elif running:
+        lines.append(counts + f", {unfinished + not_started} have not finished "
+                     f"({running} task(s) still running or queued).")
+    else:
+        lines.append(counts + f", {unfinished + not_started} have not finished (still running, "
+                     "or failed).")
+    if (unfinished or not_started) and not running:
+        lines.append("  For why a run failed, see its pipeline.log and pipeline.error, and the "
+                     f"task logs in {logs}/.")
+    if running != 0:  # running, or cannot tell
+        lines.append("  Run printe-grid harvest again once more runs have finished.")
+    elif finished > n_rows:
+        lines.append("  Run printe-grid harvest again: it sorts the finished runs, and names any "
+                     "it skips and why.")
+    stuck = f"this search cannot reach {MIN_TRAINING_ROWS} runs"
+    if launched < MIN_TRAINING_ROWS or (running == 0 and max(finished, n_rows) < MIN_TRAINING_ROWS):
+        lines.append(f"  As it launched {launched}, {stuck}" if launched < MIN_TRAINING_ROWS
+                     else f"  As nothing more is running, {stuck}")
+        lines[-1] += (f": start a new search in a new folder with printe-grid init --samples "
+                      f"{MIN_TRAINING_ROWS} or more.")
+    elif running is None:
+        lines.append(f"  If no more runs will finish, {stuck}: start a new search in a new folder "
+                     f"with printe-grid init --samples {MIN_TRAINING_ROWS} or more.")
+    return "\n".join(lines)
+
+
 def cmd_next(args):
     """Train surrogate model and select guided candidates."""
     state_path = Path("search_state.json")
     tsv_path = Path("training_data.tsv")
 
     if not state_path.exists():
-        raise SystemExit("search_state.json not found. Run 'init' first.")
+        raise SystemExit(f"printe-grid next: error: there is no search_state.json in "
+                         f"{Path.cwd()}. Run next in the folder where you ran printe-grid init.")
     if not tsv_path.exists():
-        raise SystemExit("training_data.tsv not found. Run 'harvest' first.")
+        raise SystemExit("printe-grid next: error: there is no training_data.tsv here yet. "
+                         "Run printe-grid harvest first.")
 
     state = load_search_state(state_path)
     rows = read_training_data(tsv_path)
-    if len(rows) < MIN_TRAINING_ROWS:
-        raise SystemExit(f"printe-grid next: error: {tsv_path} holds {len(rows)} harvested runs; "
-                         f"the surrogate model needs at least {MIN_TRAINING_ROWS}. Run printe-grid "
-                         "harvest again once more runs have finished.")
     sa = state.get("slurm_args", {})
     scheduler = sa.get("scheduler", "slurm")  # state files predating --scheduler default to slurm
+    if len(rows) < MIN_TRAINING_ROWS:
+        raise SystemExit(_too_few_runs(state, len(rows), scheduler))
     if scheduler == "slurm":
         try:
             slurm_time_minutes(sa.get("slurm_time") or "24:00:00")
@@ -1222,10 +1353,8 @@ def cmd_next(args):
     alpha = args.alpha if args.alpha is not None else state["alpha"]
     target_midpoint = state["target_midpoint"]
 
-    print(f"Training surrogate on {len(rows)} observations...")
-    # the search's --threads is its thread budget, here as for the simulations
-    threads = int(state.get("printe_args", {}).get("threads") or 1)
-    model, oob_r2 = train_surrogate(rows, n_jobs=threads)
+    print(f"Training surrogate on {len(rows)} observations...", flush=True)
+    model, oob_r2 = train_surrogate(rows, n_jobs=forest_threads(state, scheduler))
     importances = model.feature_importances_
 
     if oob_r2 < 0.3:
@@ -1276,7 +1405,7 @@ def cmd_next(args):
     submit_path, per_threads = _write_launch_script(
         scheduler=scheduler, slurm_dir=slurm_dir, args=slurm_ns,
         combos_tsv=combos_tsv, n_tasks=len(selected),
-        runner_script=Path(__file__).resolve(),
+        runner_script=Path(__file__).resolve(), show_hint=not args.no_launch_hint,
     )
 
     # Save model
@@ -1293,9 +1422,10 @@ def cmd_next(args):
         print(f"  Wrote sbatch: {submit_path}")
     else:
         print(f"  Wrote launcher: {submit_path}")
-        print(f"  Each task: {per_threads} thread(s)  "
-              f"({pa.get('threads')} total / {len(selected)} tasks)")
+        print(f"  {_local_share(per_threads, pa.get('threads'), len(selected))}")
     print(f"  Saved model:  {model_path}")
+    if args.no_launch_hint:  # run_loop launches the round itself
+        return
     if scheduler == "slurm":
         print(f"\n  To submit:  {_submit_hint(scheduler, submit_path)}")
     else:
@@ -1344,8 +1474,10 @@ def main():
         cmd_harvest(args)
     elif args.command == "next":
         cmd_next(args)
+    elif args.command == "map":
+        direction_map.run(args)  # matplotlib loads only here
     else:
-        raise SystemExit("Usage: printe-grid {init|harvest|next}. Use --help for details.")
+        raise SystemExit("Usage: printe-grid {init|harvest|next|map}. Use --help for details.")
 
 
 if __name__ == "__main__":

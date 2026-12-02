@@ -275,14 +275,70 @@ ensure_kmer2ltr() {
 }
 
 # --- The run's private temporary folder: decompressed inputs, captured step output ---
-# Made in the working directory on first use and removed on exit.
+# Made in the working directory on first use and removed on exit, as is the folder's lock.
 run_tmp=""
+LOCK=".printe.lock"
+lock_taken=0
 cleanup() {
   if [[ -n "$run_tmp" ]]; then
     rm -rf "$run_tmp"
   fi
+  if [[ "$lock_taken" -eq 1 ]]; then
+    rm -rf "$LOCK"
+  fi
 }
 trap cleanup EXIT
+
+# --- One run at a time in a folder ---
+# Two runs in one folder (a job submitted twice) would overwrite each other's files. A run
+# holds the folder by making the folder $LOCK, which mkdir does in one step, with the PID and
+# host of its run in it; cleanup removes it, also after an interrupt. A lock whose run is gone
+# from this host (one killed outright) is taken over; a run on another host cannot be seen
+# from here, so its lock is named for the user to remove.
+pid_alive() {
+  # kill -0 fails for another user's process too; /proc or ps tell the two apart
+  kill -0 "$1" 2>/dev/null || [[ -d "/proc/$1" ]] || ps -p "$1" >/dev/null 2>&1
+}
+# slurm_job_gone ID: true when Slurm says job ID is no longer queued or running. False when
+# there is no squeue or it cannot answer (then the lock is kept, to be safe).
+slurm_job_gone() {
+  local out
+  command -v squeue > /dev/null 2>&1 || return 1
+  out="$(squeue -h -j "$1" -o %i 2>&1)"
+  [[ -z "$out" || "$out" == *"Invalid job id"* ]]
+}
+
+take_lock() {
+  local pid="" host="" job="" here_host attempt
+  here_host="$(uname -n)"
+  for attempt in 1 2; do
+    if mkdir "$LOCK" 2>/dev/null; then
+      lock_taken=1
+      echo "$$ ${here_host} ${SLURM_JOB_ID:-}" > "${LOCK}/owner"
+      return 0
+    fi
+    [[ -d "$LOCK" ]] ||
+      die "cannot write in $(pwd); PrinTE writes into the folder you run it from. Run it from a folder of your own, e.g. mkdir my_run && cd my_run."
+    # The owner file is missing only for a moment, while the run that made the lock writes it.
+    read -r pid host job 2>/dev/null < "${LOCK}/owner"
+    # A lock is stale when its run is gone: its PID is dead on this computer, or the Slurm
+    # job that made it has ended (a job killed outright, or requeued on another node).
+    if [[ "$attempt" -eq 1 && "$pid" =~ ^[0-9]+$ ]] &&
+       { { [[ "$host" == "$here_host" ]] && ! pid_alive "$pid"; } ||
+         { [[ -n "$job" ]] && { [[ "$job" == "${SLURM_JOB_ID:-}" && "$host" != "$here_host" ]] ||
+                                 slurm_job_gone "$job"; }; }; }; then
+      rm -rf "$LOCK"
+      continue
+    fi
+    break
+  done
+  if [[ -z "$pid" ]]; then
+    die "another PrinTE run is starting in this folder; wait for it or use another folder."
+  elif [[ "$host" != "$here_host" ]]; then
+    die "another PrinTE run (PID ${pid}, host ${host}) is using this folder; wait for it or use another folder. If that run is gone (its computer went down), delete ${LOCK} in this folder and start again."
+  fi
+  die "another PrinTE run (PID ${pid}, host ${host}) is using this folder; wait for it or use another folder."
+}
 
 make_run_tmp() {
   [[ -n "$run_tmp" ]] && return 0
@@ -314,6 +370,99 @@ decompress_if_gz() {
   fi
 }
 
+# --- One step of the run, and what it tells the terminal ---
+# run_step WHAT CMD [OUT [OK]] runs the command string CMD, as its "Running:" line shows it,
+# with eval. Its output is appended to OUT (default: pipeline.log) and its error output to
+# pipeline.error, as it runs. The lock keeps other runs out of this folder, so what the logs
+# gain meanwhile is the step's own, read back from where they ended before it. A step that
+# succeeds (exit 0, or a status in the list OK) shows its "Warning:" lines on the terminal.
+# One that fails adds "Error running WHAT (exit N)" to pipeline.error, and shows that line on
+# the terminal with the last lines the step wrote to explain itself (its error output, or its
+# output when it wrote no error), or, when it ran out of memory, what to do about that.
+# Returns the step's exit status.
+size_of() { if [[ -f "$1" ]]; then wc -c < "$1" | tr -d ' '; else echo 0; fi; }
+
+# The last 5 lines of file $1 that are not blank, from byte $2 on.
+last_words() { tail -c "+$(( $2 + 1 ))" "$1" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -n 5; }
+
+# The "Warning:" lines in $1 that the terminal has not shown yet in this run, at most 5 at a
+# time: a step that warns about each of many rows would push everything else off the screen.
+warned=""
+show_warnings() {
+  local line shown=0 more=0
+  while IFS= read -r line; do
+    [[ "$line" == Warning:* ]] || continue
+    [[ $'\n'"$warned" == *$'\n'"$line"$'\n'* ]] && continue
+    if (( shown < 5 )); then
+      echo "$line" >&2
+      warned+="${line}"$'\n'
+      shown=$(( shown + 1 ))
+    else
+      more=$(( more + 1 ))
+    fi
+  done <<< "$1"
+  if (( more > 0 )); then
+    echo "(${more} more warnings in ${ERR})" >&2
+  fi
+}
+
+# How to pick a run up after it stopped here, for the interrupt and out-of-memory messages.
+resume_how() {
+  if [[ "$burnin_only" -eq 1 || "$postproc_only" -eq 1 ]]; then
+    echo "run the same command again"
+  elif [[ -z "${birth_N0:-}" ]]; then
+    echo "run the same command again, without --continue (the starting genome was not finished)"
+  else
+    echo "run the same command again with --continue added; finished generations are kept"
+  fi
+}
+
+# Succeeds when a step that exited with status $1 ran out of memory, as its error output in
+# file $2 from byte $3 on shows: killed outright (137, the kernel's out-of-memory killer, or
+# a scheduler enforcing a memory limit), or an allocation that failed (Python's MemoryError,
+# numpy's _ArrayMemoryError, C++'s bad_alloc, OpenBLAS's "Memory allocation", ENOMEM).
+out_of_memory() {
+  [[ "$1" -eq 137 ]] ||
+    tail -c "+$(( $3 + 1 ))" "$2" 2>/dev/null |
+      grep -qE 'MemoryError|bad_alloc|Memory allocation|Cannot allocate memory'
+}
+memory_advice() {
+  echo "PrinTE needs about 4 times the genome's size in memory" \
+       "(docs/troubleshooting.md#how-much-memory-do-i-need). Give it more memory, or fewer" \
+       "threads (-t), then $(resume_how)."
+}
+
+run_step() {
+  local what="$1" cmd="$2" out="${3:-$LOG}" ok="${4:-}" err_at out_at rc said
+  err_at="$(size_of "$ERR")"
+  out_at="$(size_of "$out")"
+  eval "$cmd" >> "$out" 2>> "$ERR"
+  rc=$?
+  if [[ $rc -eq 0 || " $ok " == *" $rc "* ]]; then
+    show_warnings "$(tail -c "+$(( err_at + 1 ))" "$ERR" | grep '^Warning:')"
+    return "$rc"
+  fi
+  if out_of_memory "$rc" "$ERR" "$err_at"; then
+    said="$(echo "Error running ${what} (exit ${rc}): it ran out of memory."; memory_advice)"
+    echo "$said" >> "$ERR"
+    printf '%s\n(full details: %s)\n' "$said" "$ERR" >&2
+    return "$rc"
+  fi
+  said="$(last_words "$ERR" "$err_at")"
+  [[ -n "$said" ]] || said="$(last_words "$out" "$out_at")"
+  echo "Error running ${what} (exit ${rc})" >> "$ERR"
+  {
+    if [[ -n "$said" ]]; then
+      echo "Error running ${what} (exit ${rc}):"
+      sed 's/^/  /' <<< "$said"
+    else
+      echo "Error running ${what} (exit ${rc}); it gave no reason."
+    fi
+    echo "(full details: ${ERR})"
+  } >&2
+  return "$rc"
+}
+
 # Quote one word for a command string that is logged and then run with eval.
 q() { printf '%q' "$1"; }
 
@@ -334,19 +483,54 @@ strip_zeros() {
 # Option $2 sets variable $1 to the word after it ($3). A missing or empty value, or an option
 # in its place (-t --continue), stops the run here, before anything is read or written. A
 # value may start with a dash when a number follows it (-1, -5M), which the value checks
-# then judge. Records the variable in $given, the options typed on this command line.
+# then judge. Records the variable in $given, the options typed on this command line, and
+# the option and value in $taken, with the number of words left after them ($taken_left).
+taken=""
+taken_left=-1
 take() {
   if [[ $# -lt 3 || -z "$3" ]]; then
     die "$2 needs a value."
   fi
   if [[ "$3" =~ ^--?[A-Za-z] ]]; then
-    if print_help | grep -qF -e " $3," -e " $3 "; then
+    if is_option "$3"; then
       die "$2 needs a value, not the option '$3'."
     fi
     die "$2 needs a value, not '$3', which reads as an option; give a file whose name starts with a dash as ./$3."
   fi
   printf -v "$1" '%s' "$3"
   given+="$1 "
+  taken="$2 $3"
+  taken_left=$(( $# - 3 ))
+}
+
+# Succeeds when $1 is one of PrinTE's options, as the help lists them.
+is_option() { print_help | grep -qF -e " $1," -e " $1 "; }
+
+# A word on the command line ($1, followed by the rest of it) that is no option of PrinTE's,
+# explained for the ways other tools are told the same thing.
+unknown_option() {
+  local word="$1"
+  case "$word" in
+    -o|-out|-outdir|--out|--outdir|--output|--output_dir|--output-dir|--out_dir|--prefix)
+      die "PrinTE has no ${word}: PrinTE writes into the folder it runs from. Make a folder and run printe from it: mkdir ${2:-my_run} && cd ${2:-my_run}." ;;
+  esac
+  if [[ "$word" == -*=* ]] && is_option "${word%%=*}"; then
+    die "write ${word%%=*} ${word#*=}, with a space between the option and its value, not ${word}."
+  fi
+  if [[ "$word" != -* ]]; then
+    if [[ "$taken" == "-F "* || "$taken" == "--fix "* ]] && [[ "${taken#* }" != *,?* && "$word" =~ ^[0-9.] &&
+          "$taken_left" -eq $# ]]; then
+      die "-F takes one value, the insertion and deletion rates joined by a comma: -F ${fix%,},${word} (got '${taken} ${word}')."
+    fi
+    if [[ "$word" =~ \.(fa|fasta|fna|fas|bed)(\.gz)?$ ]]; then
+      die "'${word}' is not an option: give the genome with -f and its annotation with -b, e.g. printe -f genome.fa -b genome.bed -ge 20000 -st 10000 (printe -h lists every option)"
+    fi
+    if [[ "$taken_left" -eq $# ]]; then
+      die "'${word}' follows ${taken}, but each option takes one value (printe -h lists every option)"
+    fi
+    die "'${word}' is not an option; options start with a dash (printe -h lists every option)"
+  fi
+  die "Unknown option: ${word} (printe -h lists every option)"
 }
 
 # Stops unless the value of variable $1, option $2, is of kind $3: count (a whole number,
@@ -499,7 +683,7 @@ Common workflows:
   printe -sz 135Mb -cn 5 -P 20 -itp 21 -ir 1e-6 -dr 4e-6 -ge 30000 -st 10000 -t 8
 
   # Start from your own genome instead of a burn-in:
-  printe -f genome.fasta -b genome.bed -ge 20000 -st 10000
+  printe -f genome.fasta -b genome.bed -i my_TE.lib -F 1e-9,1e-9 -ge 20000 -st 10000
 
   # Resume / extend a finished run (optionally with new rates):
   printe -ge 50000 -st 10000 -F 7e-11,1e-11 --continue
@@ -767,9 +951,24 @@ while [[ $# -gt 0 ]]; do
       echo "PrinTE $(printe_version)"
       exit 0;;
     *)
-      die "Unknown option: $1 (printe -h lists every option)";;
+      unknown_option "$@";;
   esac
 done
+
+# --- The folder: PrinTE writes into it, one run at a time ---
+# Checked before anything is read from it or written to it.
+if [[ ! -w . ]]; then
+  die "cannot write in $(pwd); PrinTE writes into the folder you run it from. Run it from a folder of your own, e.g. mkdir my_run && cd my_run."
+fi
+for log in "$LOG" "$ERR"; do
+  if [[ -e "$log" && ! -w "$log" ]]; then
+    die "cannot write ${log} in $(pwd), which PrinTE writes its log to; make it writable, or run PrinTE from another folder."
+  fi
+done
+take_lock
+# Until the logs are open (on_interrupt, below), an interrupt just ends the run, and cleanup
+# removes the lock.
+trap 'exit 130' INT TERM HUP
 
 # --- The run's state: what --continue keeps as the run started ---
 # A run that steps writes printe_state.tsv (write_state, below): the base seed, the step, N0
@@ -948,8 +1147,21 @@ python -c 'import sys; sys.exit(int(sys.argv[1]) >= 2**64)' "$seed" ||
   die "--seed (-s) must be below 2^64 = 18446744073709551616, as ltr_mutator takes it as an unsigned 64-bit number (got '${seed}')."
 
 # --- Validate required parameters (if not running burn-in only) ---
+if [[ "$cont_flag" -eq 1 && ! -f "$STATE" && ! -f burnin.fasta ]] && ! compgen -G 'gen*_final.fasta' > /dev/null; then
+  die "--continue: there is no PrinTE run in this folder ($(pwd)). Run it from the folder of the run you want to extend, or leave out --continue to start a new run."
+fi
 iterations=0
 if [[ "$burnin_only" -eq 0 ]]; then
+  if [[ -z "$step" || -z "$generation_end" ]] && [[ "$cont_flag" -eq 1 ]]; then
+    # the run's own step, seed and next generation, when its state says them
+    example=""
+    if [[ -n "$state_step" ]]; then
+      example=" This run steps by ${state_step}, so for example: printe -ge $(( ${state_last_gen:-0} + state_step )) -st ${state_step}"
+      [[ "$state_seed" == 42 ]] || example+=" -s ${state_seed}"
+      example+=" --continue"
+    fi
+    die "--continue needs the generation to run to and the run's step: printe -ge <new last generation> -st <the run's step> --continue.${example}"
+  fi
   if [[ -z "$step" || -z "$generation_end" ]]; then
     echo "Error: give -ge (the last generation) and -st (generations per step) to evolve the" \
          "genome, or --burnin_only to stop after building it. printe -h lists every option." >&2
@@ -981,6 +1193,14 @@ if [[ -n "$fix" ]]; then
   extra_fix_in="--fix_in ${fix_in}"
   extra_fix_ex="--fix_ex ${fix_ex}"
 fi
+# A run uses fixed rates (-F) or variable ones (-ir, -dr, -br), and -F would silently win.
+variable_typed=""
+for pair in insert_rate:-ir delete_rate:-dr birth_rate:-br; do
+  [[ "$given" == *" ${pair%%:*} "* ]] && variable_typed+=" ${pair#*:}"
+done
+if [[ "$given" == *" fix "* && -n "$variable_typed" ]]; then
+  die "-F (fixed rates per bp) and${variable_typed} (variable rates) do not go together: a run uses one kind of rate, so give -F or -ir/-dr/-br, not both (printe -h lists every option)"
+fi
 
 # --- Genome-size bounds for the optional early stop, in bp ---
 max_bp=""
@@ -1002,9 +1222,7 @@ fi
 # --- Check for BED and FASTA input consistency ---
 if [[ -n "$input_bed" || -n "$input_fasta" ]]; then
   if [[ -z "$input_bed" || -z "$input_fasta" ]]; then
-    echo "Error: Both --bed and --fasta must be provided together." >&2
-    print_help
-    exit 1
+    die "--fasta (-f) and --bed (-b) go together: give the starting genome with -f and its annotation with -b, or neither to build a burn-in genome (printe -h lists every option)"
   fi
   skip_burnin=1
 else
@@ -1042,6 +1260,23 @@ check_value solo_rate "--solo_rate (-sr)" percent
 [[ -z "$cds_percent" ]] || check_value cds_percent "--cds_percent (-P)" percent
 [[ -z "$intact_TE_percent" ]] || check_value intact_TE_percent "--intact_TE_percent (-itp)" percent
 [[ -z "$frag_TE_percent" ]] || check_value frag_TE_percent "--frag_TE_percent (-ftp)" percent
+# The burn-in's genes (-P), intact TEs (-itp) and fragmented TEs (-ftp) are shares of its
+# genome, and the rest is the sequence between them, so they add up to less than 100. Counts
+# (-N, -itn, -ftn, or all the CDS when neither -P nor -N is given) are not shares.
+if [[ "$skip_burnin" -eq 0 ]]; then
+  shares=""
+  share_sum=0
+  for pair in cds_percent:-P intact_TE_percent:-itp frag_TE_percent:-ftp; do
+    var="${pair%%:*}"
+    [[ -n "${!var}" ]] || continue
+    shares+="${shares:+ + }${pair#*:} ${!var}"
+    [[ "$given" == *" $var "* ]] || shares+=" (the default)"
+    share_sum="$(awk -v a="$share_sum" -v b="${!var}" 'BEGIN { print a + b }')"
+  done
+  if awk -v s="$share_sum" 'BEGIN { exit !(s >= 100) }'; then
+    die "the burn-in genome cannot be ${shares} = ${share_sum}% genes and TEs: these shares must add up to less than 100, as the rest of the genome is the sequence between genes and TEs. Lower them (printe -h lists every option)"
+  fi
+fi
 case "$model" in
   raw|K2P|JC69) ;;
   *) die "--model (-md) must be raw, K2P or JC69, as written (got '${model}')." ;;
@@ -1080,9 +1315,6 @@ last_gen=0
 postproc_only=0
 not_the_runs=()
 if [[ "$cont_flag" -eq 1 ]]; then
-  if [[ ! -f "$STATE" && ! -f burnin.fasta ]] && ! compgen -G 'gen*_final.fasta' > /dev/null; then
-    die "--continue: there is no PrinTE run in this folder ($(pwd)). Run it from the folder of the run you want to extend, or leave out --continue to start a new run."
-  fi
   if [[ -f "$STATE" ]]; then
     [[ "$state_seed" == "$seed" ]] ||
       die "--continue: this run was started with --seed ${state_seed} (${STATE}); resume it with -s ${state_seed}, not ${seed}."
@@ -1151,6 +1383,37 @@ if [[ "$cont_flag" -eq 1 ]]; then
   if (( start_iter == 1 )) && [[ -z "$input_fasta" ]]; then
     for f in "${state_fasta:-burnin.fasta}" "${state_bed:-burnin.bed}"; do
       [[ -f "$f" ]] || die "--continue: no generation is complete here, and ${f}, which the run starts from, is missing. Pass the --fasta and --bed the run started from."
+    done
+  fi
+fi
+
+# --- TE insertion rates a run can get through ---
+# A rate in the wrong units (per TE for per bp, or per step for per generation) makes the
+# first step alone insert more TEs than any computer can, and the run would sit in it for
+# hours without a word. Each step inserts -F INS x genome bp x -st TEs (fixed rates), or
+# -ir x intact TEs x -st copies plus -br x the starting TEs x -st births (variable rates).
+# Stop when one step would insert a TE per 100 bp of genome (-F INS x -st >= 0.01), or make
+# 100 new copies of every TE (-ir or -br x -st >= 100), each of which multiplies the genome
+# many times over in a single step. Documented recipes stay below a twentieth of that (the
+# tutorial's widest search, 1e-9 x 445,000 generations, is 4.5e-4 a bp), and the end-to-end
+# tests below a sixth (-F 5e-6 x 300 = 1.5e-3; -br 5e-2 x 100 = 5). Deletions are not
+# checked: a step deletes at most the TEs there are.
+# per_step RATE LIMIT: prints RATE x --step, readably, and fails when that is below LIMIT.
+per_step() {
+  awk -v r="$1" -v s="$step" -v limit="$2" \
+    'BEGIN { x = r * s; fmt = x >= 100 ? "%.0f" : "%.3g"; printf fmt, x; exit !(x >= limit) }'
+}
+if [[ "$burnin_only" -eq 0 && "$postproc_only" -eq 0 ]]; then
+  if [[ -n "$fix" ]]; then
+    if per_bp="$(per_step "$fix_in" 0.01)"; then
+      die "-F ${fix} inserts ${fix_in} TEs per bp per generation, so each step of -st ${step} generations would insert ${per_bp} TEs per bp of genome (about one every $(awk -v d="$per_bp" 'BEGIN { printf "%.3g", 1 / d }') bp) and multiply the genome many times over; such a run does not finish. -F is per bp per generation; typical values are 1e-12 to 1e-9."
+    fi
+  else
+    for pair in insert_rate:-ir birth_rate:-br; do
+      var="${pair%%:*}"
+      if per_te="$(per_step "${!var}" 100)"; then
+        die "${pair#*:} ${!var} with -st ${step} would make about ${per_te} new TEs for every TE in each step (${pair#*:} x -st), multiplying the TEs about ${per_te}-fold in one step; such a run does not finish. ${pair#*:} is per TE per generation; the default is 1e-8, and the examples in printe -h use up to 1.1e-6."
+      fi
     done
   fi
 fi
@@ -1239,6 +1502,21 @@ if [[ ${#input_vars[@]} -gt 0 ]]; then
   done <<< "$checked"
 fi
 
+# --- A starting genome (--fasta/--bed) replaces the burn-in ---
+# The burn-in's options would be ignored, so they are refused. A run resumed with --continue
+# ignores them anyway, as it never builds a burn-in, so the command that started it may be
+# given again with --continue added.
+if [[ -n "$input_fasta" && "$cont_flag" -eq 0 ]]; then
+  burnin_typed=""
+  for pair in size:-sz chr_number:-cn cds:-c cds_percent:-P cds_num:-N intact_TE_percent:-itp \
+              intact_TE_num:-itn frag_TE_percent:-ftp frag_TE_num:-ftn TE_mut_k:-tk \
+              TE_mut_Mmax:-tmx mutation_bins:-mb; do
+    [[ "$given" == *" ${pair%%:*} "* ]] && burnin_typed+=" ${pair#*:}"
+  done
+  if [[ -n "$burnin_typed" ]]; then
+    die "${burnin_typed# } build a burn-in genome, which --fasta/--bed replace, so they would be ignored. Leave them out, or leave out -f/-b to build a burn-in (printe -h lists every option)"
+  fi
+fi
 # --- On --continue, --fasta/--bed must name the files the run started from ---
 if [[ "$cont_flag" -eq 1 && -n "$state_fasta" && -n "$input_fasta" ]]; then
   same_start="$(python - "$input_fasta" "$state_fasta" "$input_bed" "$state_bed" <<'PY'
@@ -1292,6 +1570,48 @@ PY
 ) )
 fi
 
+# --- A starting genome given with --fasta/--bed, checked before the logs or any work ---
+# Its BED is read strictly, every row must lie on a sequence of its FASTA and inside it,
+# and no two rows may overlap: PrinTE's annotation has no overlapping features, as a feature
+# that lies inside another is written as the outer one's pieces around it; TEs of
+# superfamilies the run's ratios file (-r) lacks are warned about. The first
+# problem is reported with the file and line the user gave, on the terminal only, as a
+# mistake on the command line is, so the logs of a run already in this folder are kept.
+# What the check prints goes to the logs once they are open. A FASTA given as the BED, or
+# the other way round, is named before it, in those terms.
+# first_char: the first character of the first line of file $1 that is not empty, read
+# through gzip for a .gz name as PrinTE reads it; nothing when the file cannot be read,
+# which the check then reports.
+first_char() {
+  if [[ "$1" == *.gz ]]; then
+    gunzip -c "$1" 2>/dev/null | awk 'NF { print substr($0, 1, 1); exit }'
+  else
+    awk 'NF { print substr($0, 1, 1); exit }' "$1" 2>/dev/null
+  fi
+}
+check_cmd=""
+if (( start_iter == 1 && start_is_burnin == 0 )); then
+  fasta_starts="$(first_char "$state_start_fasta")"
+  bed_starts="$(first_char "$state_start_bed")"
+  if [[ "$bed_starts" == ">" && -n "$fasta_starts" && "$fasta_starts" != ">" ]]; then
+    die "--fasta ${state_start_fasta} is not a FASTA file and --bed ${state_start_bed} is one: did you swap --fasta and --bed?"
+  elif [[ "$bed_starts" == ">" ]]; then
+    die "--bed ${state_start_bed} is a FASTA file (it starts with '>'), not an annotation: --bed takes the BED that annotates the genome given with --fasta."
+  elif [[ -n "$fasta_starts" && "$fasta_starts" != ">" ]]; then
+    die "--fasta ${state_start_fasta} is not a FASTA file (its first line does not start with '>'): --fasta takes the genome's sequences, and --bed its annotation."
+  fi
+  check_cmd="python -m printe.te_classify check --bed $(q "$state_start_bed") --fasta $(q "$state_start_fasta") --ratios $(q "$TE_ratio")"
+  echo "Running: $check_cmd"
+  make_run_tmp
+  if ! eval "$check_cmd" > "${run_tmp}/check.out" 2> "${run_tmp}/check.err"; then
+    said="$(last_words "${run_tmp}/check.err" 0)"
+    [[ -n "$said" ]] || said="$(last_words "${run_tmp}/check.out" 0)"
+    echo "${said:-Error: could not check ${state_start_bed} against ${state_start_fasta}.}" >&2
+    exit 1
+  fi
+  show_warnings "$(grep '^Warning:' "${run_tmp}/check.err")"
+fi
+
 ###############################################################################
 # Logs and provenance
 ###############################################################################
@@ -1318,12 +1638,8 @@ fi
 exec 7>&2
 on_interrupt() {
   trap - INT TERM HUP
-  local how="run the same command again with --continue added; finished generations are kept"
-  if [[ "$burnin_only" -eq 1 || "$postproc_only" -eq 1 ]]; then
-    how="run the same command again"
-  elif [[ -z "${birth_N0:-}" ]]; then
-    how="run the same command again, without --continue (the starting genome was not finished)"
-  fi
+  local how
+  how="$(resume_how)"
   printf '\nInterrupted. To pick up where it stopped, %s.\n' "$how" >&7
   printf '=== Interrupted at %s. To pick up where it stopped, %s. ===\n' "$(date)" "$how" |
     tee -a "$LOG" >> "$ERR"
@@ -1364,20 +1680,10 @@ if [[ -n "$min_bp" ]]; then
   echo "Min genome size set to ${min_size} → ${min_bp} bp" | tee -a "$LOG"
 fi
 
-# --- A starting genome given with --fasta/--bed, checked before any work ---
-# Its BED is read strictly, every row must lie on a sequence of its FASTA and inside it,
-# and no two rows may overlap: PrinTE's annotation has no overlapping features, as a feature
-# that lies inside another is written as the outer one's pieces around it. The first
-# problem is reported with the file and line the user gave.
-if (( start_iter == 1 && start_is_burnin == 0 )); then
-  cmd="python -m printe.te_classify check --bed $(q "$state_start_bed") --fasta $(q "$state_start_fasta")"
-  echo "Running: $cmd" | tee -a "$LOG"
-  # Its warnings are read_bed's, which the survey and assign-ids below print again.
-  check_err="$(eval "$cmd" 2>&1 >> "$LOG")"
-  if [ $? -ne 0 ]; then
-    echo "${check_err:-Error: could not check ${state_start_bed} against ${state_start_fasta}.}" | tee -a "$ERR"
-    exit 1
-  fi
+# The check of the starting genome (above), as it ran.
+if [[ -n "$check_cmd" ]]; then
+  { echo "Running: $check_cmd"; cat "${run_tmp}/check.out"; } >> "$LOG"
+  cat "${run_tmp}/check.err" >> "$ERR"
 fi
 
 # --- printe_state.tsv, written whole ---
@@ -1506,33 +1812,22 @@ else
     # (A) Compute divergence info from the TE library.
     cmd="python -m printe.seq_divergence -i $(q "$TE_lib") -o lib.txt -t ${threads} --min_align 100 --max_off 20 --miu ${mutation_rate} --blast_outfmt '6 qseqid sseqid sstart send slen qstart qend qlen length nident btop'"
     echo "Running: $cmd" | tee -a "$LOG"
-    eval "$cmd" >> "$LOG" 2>> "$ERR"
-    if [ $? -ne 0 ]; then
-        echo "Error running seq_divergence.py" | tee -a "$ERR"
-        exit 1
-    fi
+    run_step "seq_divergence.py" "$cmd" || exit 1
 
     # (B) Append LTR lengths to TE library.
     cmd="python -m printe.LTR_fasta_header_appender -fasta $(q "$TE_lib") -domains lib.txt -div_type none"
     if [[ "$ex_ltr" -eq 1 ]]; then
         cmd+=" -exclude_no_hits"
     fi
-    echo "Running: $cmd > lib.fa" | tee -a "$LOG"
-    eval "$cmd" > lib.fa 2>> "$ERR"
-    if [ $? -ne 0 ]; then
-        echo "Error running LTR_fasta_header_appender.py" | tee -a "$ERR"
-        exit 1
-    fi
+    cmd+=" > lib.fa"
+    echo "Running: $cmd" | tee -a "$LOG"
+    run_step "LTR_fasta_header_appender.py" "$cmd" || exit 1
 
     # (C) Extract only intact TEs into a cleaned library
     echo "=== Extracting intact TEs to lib_clean.fa ===" | tee -a "$LOG"
     cmd="python -m printe.extract_intact_TEs --lib lib.fa --out_fasta lib_clean.fa"
     echo "Running: $cmd" | tee -a "$LOG"
-    eval "$cmd" >> "$LOG" 2>> "$ERR"
-    if [ $? -ne 0 ]; then
-        echo "Error running extract_intact_TEs.py" | tee -a "$ERR"
-        exit 1
-    fi
+    run_step "extract_intact_TEs.py" "$cmd" || exit 1
 
     # Now use lib_clean.fa for all downstream insertions
     clean_lib="lib_clean.fa"
@@ -1552,11 +1847,7 @@ if [[ "$skip_burnin" -eq 0 ]]; then
         cmd+=" -cds_percent ${cds_percent}"
     fi
     echo "Running: $cmd" | tee -a "$LOG"
-    eval "$cmd" >> "$LOG" 2>> "$ERR"
-    if [ $? -ne 0 ]; then
-        echo "Error running synthetic_genome.py" | tee -a "$ERR"
-        exit 1
-    fi
+    run_step "synthetic_genome.py" "$cmd" || exit 1
 
     # (1b) Insert TEs into the synthetic genome using the parallel inserter.
     cmd="python -m printe.shared_ltr_inserter -genome backbone.fa -TE $(q "$clean_lib")"
@@ -1584,11 +1875,7 @@ if [[ "$skip_burnin" -eq 0 ]]; then
         cmd+=" -k ${TE_mut_k} -Mmax ${TE_mut_Mmax} -pdf_out burnin_mut_dist.pdf -m ${threads}"
     fi
     echo "Running: $cmd" | tee -a "$LOG"
-    eval "$cmd" >> "$LOG" 2>> "$ERR"
-    if [ $? -ne 0 ]; then
-        echo "Error running shared_ltr_inserter.py" | tee -a "$ERR"
-        exit 1
-    fi
+    run_step "shared_ltr_inserter.py" "$cmd" || exit 1
 fi
 
 if [[ "$burnin_only" -eq 1 ]]; then
@@ -1685,11 +1972,7 @@ mutate_flagged_tes() {
     -seed ${seed} \
     -out_prefix gen$3_newte"
   echo "Running: $cmd" | tee -a "$LOG"
-  eval "$cmd" >> "$LOG" 2>> "$ERR"
-  if [ $? -ne 0 ]; then
-    echo "Error running ltr_mutator on the new TEs flagged in $2" | tee -a "$ERR"
-    exit 1
-  fi
+  run_step "ltr_mutator on the new TEs flagged in $2" "$cmd" || exit 1
 }
 has_bare_new_te() { awk -F'\t' '$7 == "new_TE" { f = 1; exit } END { exit !f }' "$1"; }
 
@@ -1715,7 +1998,10 @@ start_te_count=""
 if (( start_iter == 1 && start_is_burnin == 0 )); then
   cmd="python -m printe.te_classify survey --bed $(q "$state_start_bed")"
   echo "Running: $cmd" | tee -a "$LOG"
-  start_te_count="$(eval "$cmd" 2>> "$ERR" | awk -F'\t' '$1 == "te" { print $2 }')"
+  make_run_tmp
+  : > "${run_tmp}/survey.tsv"
+  run_step "te_classify survey of ${state_start_bed}" "$cmd" "${run_tmp}/survey.tsv" || exit 1
+  start_te_count="$(awk -F'\t' '$1 == "te" { print $2 }' "${run_tmp}/survey.tsv")"
   if [[ ! "$start_te_count" =~ ^[0-9]+$ ]]; then
     echo "Error: ${state_start_bed} is not a BED PrinTE can start from (python -m printe.te_classify survey)." | tee -a "$ERR"
     exit 1
@@ -1728,11 +2014,7 @@ if (( start_iter == 1 && start_is_burnin == 0 )); then
   start_copy="gen0_start.bed"
   cmd="python -m printe.te_classify assign-ids --bed $(q "$state_start_bed") --out ${start_copy}"
   echo "Running: $cmd" | tee -a "$LOG"
-  eval "$cmd" >> "$LOG" 2>> "$ERR"
-  if [ $? -ne 0 ]; then
-    echo "Error writing ${state_start_bed} as generation 0 of this run (python -m printe.te_classify assign-ids)" | tee -a "$ERR"
-    exit 1
-  fi
+  run_step "te_classify assign-ids, which writes ${state_start_bed} as generation 0 of this run" "$cmd" || exit 1
   step1_bed="$start_copy"
 elif (( start_iter > 1 && ! postproc_only )) && has_bare_new_te "gen${last_gen}_final.bed"; then
   echo "TEs flagged new_TE in gen${last_gen}_final.bed, inserted in the last step of an earlier" \
@@ -1744,11 +2026,7 @@ elif (( start_iter > 1 && ! postproc_only )) && has_bare_new_te "gen${last_gen}_
   resume_bed="${run_tmp}/gen${last_gen}_final.bed"
   cmd="python -m printe.te_classify assign-ids --bed gen${last_gen}_final.bed --out $(q "$resume_bed")"
   echo "Running: $cmd" | tee -a "$LOG"
-  eval "$cmd" >> "$LOG" 2>> "$ERR"
-  if [ $? -ne 0 ]; then
-    echo "Error writing gen${last_gen}_final.bed with element IDs (python -m printe.te_classify assign-ids)" | tee -a "$ERR"
-    exit 1
-  fi
+  run_step "te_classify assign-ids, which gives gen${last_gen}_final.bed element IDs" "$cmd" || exit 1
 fi
 
 # The starting genome's size: the hard-breach anchor (iteration 0) of the size bounds. A
@@ -1776,7 +2054,10 @@ else
   if [[ -z "$start_te_count" ]]; then
     cmd="python -m printe.te_classify survey --bed $(q "$step1_bed")"
     echo "Running: $cmd" | tee -a "$LOG"
-    start_te_count="$(eval "$cmd" 2>> "$ERR" | awk -F'\t' '$1 == "te" { print $2 }')"
+    make_run_tmp
+    : > "${run_tmp}/survey.tsv"
+    run_step "te_classify survey of ${step1_bed}" "$cmd" "${run_tmp}/survey.tsv" || exit 1
+    start_te_count="$(awk -F'\t' '$1 == "te" { print $2 }' "${run_tmp}/survey.tsv")"
     if [[ ! "$start_te_count" =~ ^[0-9]+$ ]]; then
       echo "Error: could not count the TEs of ${step1_bed} (python -m printe.te_classify survey)." | tee -a "$ERR"
       exit 1
@@ -1876,11 +2157,7 @@ for (( i=start_iter; i<=iterations; i++ )); do
     -seed ${current_seed} \
     -out_prefix ${mut_prefix}"
   echo "Running: $cmd" | tee -a "$LOG"
-  eval "$cmd" >> "$LOG" 2>> "$ERR"
-  if [ $? -ne 0 ]; then
-    echo "Error running ltr_mutator for generation ${current_gen}" | tee -a "$ERR"
-    exit 1
-  fi
+  run_step "ltr_mutator for generation ${current_gen}" "$cmd" || exit 1
 
   # BEDs keep their seventh column (element IDs); nothing here rewrites them.
 
@@ -1904,11 +2181,7 @@ for (( i=start_iter; i<=iterations; i++ )); do
   # The TEs inserted in this step get element IDs e<current_gen>.<k>.
   cmd+=" --generation ${current_gen}"
   echo "Running: $cmd" | tee -a "$LOG"
-  eval "$cmd" >> "$LOG" 2>> "$ERR"
-  if [ $? -ne 0 ]; then
-    echo "Error running nest_inserter.py for generation ${current_gen}" | tee -a "$ERR"
-    exit 1
-  fi
+  run_step "nest_inserter.py for generation ${current_gen}" "$cmd" || exit 1
 
   # (2b') The TEs inserted in this step (element IDs e<current_gen>.<K>) mutate only for
   # the part of the step after their insertion: a decay-sampled window, the earliest
@@ -1926,11 +2199,7 @@ for (( i=start_iter; i<=iterations; i++ )); do
     -seed ${current_seed} \
     -out_prefix ${newte_prefix}"
   echo "Running: $cmd" | tee -a "$LOG"
-  eval "$cmd" >> "$LOG" 2>> "$ERR"
-  if [ $? -ne 0 ]; then
-    echo "Error running ltr_mutator on the new TEs of generation ${current_gen}" | tee -a "$ERR"
-    exit 1
-  fi
+  run_step "ltr_mutator on the new TEs of generation ${current_gen}" "$cmd" || exit 1
 
   # (2c) Purge some TEs and convert intact TEs to soloLTRs using TE excision. The debt of
   # the cut-and-paste elements excised goes to gen<N>_cutpaste_debt.tsv.
@@ -1940,11 +2209,7 @@ for (( i=start_iter; i<=iterations; i++ )); do
     cmd+=" --no_fig"
   fi
   echo "Running: $cmd" | tee -a "$LOG"
-  eval "$cmd" >> "$LOG" 2>> "$ERR"
-  if [ $? -ne 0 ]; then
-    echo "Error running TE_exciser.py for generation ${current_gen}" | tee -a "$ERR"
-    exit 1
-  fi
+  run_step "TE_exciser.py for generation ${current_gen}" "$cmd" || exit 1
 
   # If --keep_temps is not provided, remove intermediate files.
   if [[ "$keep_temps" -ne 1 ]]; then
@@ -1967,10 +2232,13 @@ for (( i=start_iter; i<=iterations; i++ )); do
     --exclude_truncated --seed ${current_seed} \
     --out_fasta gen${current_gen}_final.lib.tmp"
   echo "Running: $cmd" | tee -a "$LOG"
-  eval "$cmd" >> "$LOG" 2>> "$ERR"
-  if [ $? -ne 0 ] || ! mv -f "gen${current_gen}_final.lib.tmp" "gen${current_gen}_final.lib"; then
+  if ! run_step "extract_intact_TEs.py for generation ${current_gen}" "$cmd"; then
       rm -f "gen${current_gen}_final.lib.tmp"
-      echo "Error running extract_intact_TEs.py for generation ${current_gen}" | tee -a "$ERR"
+      exit 1
+  fi
+  if ! mv -f "gen${current_gen}_final.lib.tmp" "gen${current_gen}_final.lib"; then
+      rm -f "gen${current_gen}_final.lib.tmp"
+      echo "Error: cannot move gen${current_gen}_final.lib.tmp to gen${current_gen}_final.lib in $(pwd)." | tee -a "$ERR"
       exit 1
   fi
   # An empty library is no reason to stop: born TEs come from the clean library.
@@ -1989,11 +2257,7 @@ for (( i=start_iter; i<=iterations; i++ )); do
   echo "=== Step 2e: Updating insertion/deletion pipeline report ===" | tee -a "$LOG"
   cmd="python -m printe.util.log_to_report -in ${LOG} -out pipeline.report"
   echo "Running: $cmd" | tee -a "$LOG"
-  eval "$cmd" >> "$LOG" 2>> "$ERR"
-  if [ $? -ne 0 ]; then
-      echo "Error running log_to_report.py" | tee -a "$ERR"
-      exit 1
-  fi
+  run_step "log_to_report.py" "$cmd" || exit 1
 
   # clean up the *previous* lib file unless the user wants to keep temps
   if [[ "$keep_temps" -ne 1 && "$prev_lib" != "${clean_lib}" ]]; then
@@ -2039,12 +2303,14 @@ for (( i=start_iter; i<=iterations; i++ )); do
         clamp_lo=$(( ${min_bp:-1000000} / 4 ))
         clamp_hi=$(( ${max_bp:-1000000000} * 4 ))
         # Exit 10 or 11: a breach, the run stops; 0: it goes on; anything else is a failure.
-        breach_out=$(python -m printe.project_terminal \
-          --iters "$breach_iters" --sizes "$breach_sizes" \
-          --target "$iterations" \
-          ${max_size:+--mxgs "$max_bp"} ${min_size:+--mngs "$min_bp"} \
-          --clamp-lo "$clamp_lo" --clamp-hi "$clamp_hi" 2>> "$ERR")
+        cmd="python -m printe.project_terminal --iters ${breach_iters} --sizes ${breach_sizes}"
+        cmd+=" --target ${iterations}${max_size:+ --mxgs ${max_bp}}${min_size:+ --mngs ${min_bp}}"
+        cmd+=" --clamp-lo ${clamp_lo} --clamp-hi ${clamp_hi}"
+        make_run_tmp
+        : > "${run_tmp}/breach.txt"
+        run_step "project_terminal for generation ${current_gen}" "$cmd" "${run_tmp}/breach.txt" "10 11"
         breach_rc=$?
+        breach_out="$(cat "${run_tmp}/breach.txt")"
         if [[ -n "$breach_out" ]]; then
           echo "$breach_out" | tee -a "$LOG"
         fi
@@ -2052,7 +2318,6 @@ for (( i=start_iter; i<=iterations; i++ )); do
           echo "Stopping at generation ${current_gen}." | tee -a "$LOG"
           break
         elif [[ $breach_rc -ne 0 ]]; then
-          echo "Error running project_terminal for generation ${current_gen} (exit ${breach_rc}); see ${ERR}." | tee -a "$ERR"
           exit 1
         fi
       fi
@@ -2229,6 +2494,9 @@ run_post() {
   { eval "$cmd" 2>&1 1>&3 3>&- | tee "$errf" >&2 3>&-; rc=${PIPESTATUS[0]}; } 3>&1
   if [[ $rc -ne 0 ]]; then
     { echo "Error: post-processing step failed (exit ${rc}): ${cmd}"; cat "$errf"; } >> "$ERR"
+    if out_of_memory "$rc" "$errf" 0; then
+      { echo "It ran out of memory."; memory_advice; } | tee -a "$ERR" >&2
+    fi
     echo "Error: post-processing step failed (exit ${rc}); see ${ERR}." >&2
     postproc_failed=$(( postproc_failed + 1 ))
   fi

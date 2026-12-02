@@ -21,8 +21,6 @@ To assemble a library by hand instead, a few helpers are provided:
   unpaired parts pass through, and the messages go to stderr. No name is written twice: a
   whole record wins over parts that would merge into its name, else the first record of a
   name, and each record left out gets a warning.
-- **`python -m printe.util.fasta_to_RepeatMasker`** - normalize heterogeneous headers into
-  `>name#class/superfamily` form.
 - **`python -m printe.util.fix_non_ATGC`** - replace non-ACGT characters with `T` so downstream
   k-mer/alignment steps don't choke (streams large files; writes to stdout):
 

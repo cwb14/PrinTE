@@ -109,15 +109,24 @@ def test_next_fits_its_forest_on_the_searchs_threads(tmp_path, monkeypatch):
     _training(tmp_path)
     monkeypatch.chdir(tmp_path)
     asked = []
-    forest = gs.RandomForestRegressor
+    import sklearn.ensemble
+    forest = sklearn.ensemble.RandomForestRegressor
 
     def spy(**kw):
         asked.append(kw.get("n_jobs"))
         return forest(**{**kw, "n_jobs": 1})
-    monkeypatch.setattr(gs, "RandomForestRegressor", spy)
+    monkeypatch.setattr(sklearn.ensemble, "RandomForestRegressor", spy)
     gs.cmd_next(Namespace(samples=3, explore_frac=0.15, alpha=None, alpha_decay=0.7,
-                          candidate_pool=100, seed=None))
+                          candidate_pool=100, seed=None, no_launch_hint=False))
     assert asked == [2]
+
+
+def test_next_keeps_its_forest_to_a_few_threads_when_the_runs_go_to_slurm():
+    """With SLURM, next runs where sbatch works, often a shared login node."""
+    state = {"printe_args": {"threads": 64}}
+    assert gs.forest_threads(state, "slurm") == gs.LOGIN_NODE_THREADS == 4
+    assert gs.forest_threads(state, "local") == 64
+    assert gs.forest_threads({"printe_args": {"threads": 2}}, "slurm") == 2
 
 
 def test_latin_hypercube_draws_each_solo_ratio_and_length_bias_equally_often():
@@ -201,7 +210,7 @@ def test_usage_names_the_installed_command():
     r = subprocess.run([sys.executable, "-m", "printe.grid.guided_search"],
                        capture_output=True, text=True)
     assert r.returncode != 0
-    assert "printe-grid {init|harvest|next}" in r.stderr and "guided_search.py" not in r.stderr
+    assert "printe-grid {init|harvest|next|map}" in r.stderr and "guided_search.py" not in r.stderr
     doc = subprocess.run([sys.executable, "-m", "printe.grid.purge_intermediates", "--help"],
                          capture_output=True, text=True).stdout
     assert "printe-grid harvest" in doc and "guided_search.py" not in doc
@@ -251,16 +260,111 @@ def test_the_sbatch_plan_never_replaces_an_unreadable_walltime():
         sb.plan_sbatch(si.ClusterProfile(), req)
 
 
-def test_next_with_too_few_harvested_runs_says_how_many_it_needs(tmp_path):
+def _run_folder(root, i, log):
+    d = root / f"insertion_rates_{i}e-12_deletion_rates_1e-11_solo_ratio_5_length_bias_0"
+    d.mkdir()
+    (d / "pipeline.log").write_text(log)
+
+
+def test_next_with_too_few_harvested_runs_says_what_became_of_the_runs(tmp_path):
+    """init's 6 runs: 4 finished (one stopped early), 1 failed, 1 never started. Nothing of the
+    search runs any more (local: no worker), so they failed, and 6 can never reach 30."""
     assert _init(tmp_path).returncode == 0
-    _training(tmp_path, n=12)
+    _training(tmp_path, n=4)
+    for i in (1, 2, 3):
+        _run_folder(tmp_path, i, "Pipeline completed at today\n")
+    _run_folder(tmp_path, 4, "Stopping at generation 10\nPipeline completed at today\n")
+    _run_folder(tmp_path, 5, "Projection ...\n")
     r = _grid(tmp_path, "next", "--samples", "5", "--candidate-pool", "300")
     assert r.returncode != 0
     assert "Traceback" not in r.stderr
     assert r.stderr.strip().splitlines() == [
-        "printe-grid next: error: training_data.tsv holds 12 harvested runs; the surrogate model "
-        "needs at least 30. Run printe-grid harvest again once more runs have finished."]
+        "printe-grid next: error: training_data.tsv holds 4 harvested runs; the surrogate model "
+        "needs at least 30.",
+        "  This search launched 6 runs: 4 finished, 1 failed before finishing, 1 never started.",
+        "  For why a run failed, see its pipeline.log and pipeline.error, and the task logs in "
+        "slurm_logs/.",
+        "  As it launched 6, this search cannot reach 30 runs: start a new search in a new "
+        "folder with printe-grid init --samples 30 or more."]
     assert not (tmp_path / "slurm_grid" / "combos_round_1.tsv").exists()
+
+
+def test_next_says_to_harvest_again_while_runs_are_still_going(tmp_path, monkeypatch):
+    assert _init(tmp_path).returncode == 0
+    _training(tmp_path, n=12)
+    state = _state(tmp_path)
+    state["total_sims_launched"] = 40
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(gs, "_tasks_running", lambda *_a: 28)
+    said = gs._too_few_runs(state, 12, "local").splitlines()
+    assert said[1:] == ["  This search launched 40 runs: 0 finished, 40 have not finished "
+                        "(28 task(s) still running or queued).",
+                        "  Run printe-grid harvest again once more runs have finished."]
+
+
+def test_init_notes_that_next_needs_30_runs(tmp_path):
+    r = _init(tmp_path)                                     # --samples 6
+    assert r.returncode == 0, r.stderr
+    assert ("Note: printe-grid next (and run_loop) learns from at least 30 harvested runs, "
+            "and this round has 6.") in r.stdout
+    r = _init(tmp_path / "big", "--samples", "30")
+    assert r.returncode == 0 and "Note: printe-grid next" not in r.stdout
+
+
+@pytest.mark.parametrize("flags, error", [
+    (("--sr-end", "150"), "--sr-end 150: the solo-LTR % (PrinTE -sr) must be from 0 to 100"),
+    (("--sr-start", "-5"), "--sr-start -5: the solo-LTR % (PrinTE -sr) must be from 0 to 100"),
+    (("--k-start", "-1"), "--k-start -1: the length bias (PrinTE -k) must be 0 or more"),
+    (("--sr-start", "50", "--sr-end", "40"), "--sr-start 50 is above --sr-end 40"),
+    (("--k-step", "0"), "--k-step must be 1 or more, got 0"),
+])
+def test_init_refuses_a_solo_ltr_or_length_bias_range_prinTE_cannot_run(tmp_path, flags, error):
+    r = _init(tmp_path, *flags)
+    assert r.returncode != 0
+    assert r.stderr.strip().splitlines() == [f"printe-grid init: error: {error}"]
+    assert not (tmp_path / "search_state.json").exists()
+
+
+def test_next_under_run_loop_does_not_print_how_to_launch_the_round(tmp_path):
+    assert _init(tmp_path).returncode == 0
+    _training(tmp_path)
+    assert "To run:" in _next(tmp_path).stdout
+    out = _next(tmp_path, "--no-launch-hint").stdout
+    assert "To run:" not in out and "To submit:" not in out and "Saved model" in out
+    help_text = _grid(tmp_path, "next", "--help").stdout
+    assert "--no-launch-hint" not in help_text
+
+
+def test_harvest_outside_the_search_folder_says_where_to_run_it(tmp_path):
+    search = tmp_path / "search"
+    assert _init(search).returncode == 0
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    r = _grid(elsewhere, "harvest")
+    assert r.returncode != 0
+    assert r.stderr.strip().splitlines() == [
+        f"printe-grid harvest: error: there is no search_state.json in {elsewhere.resolve()}. "
+        "Run harvest in the folder where you ran printe-grid init, or pass --run-dir <that "
+        "folder> (to sort runs made without init, give --ge, --mngs and --mxgs instead)."]
+    r = _grid(elsewhere, "harvest", "--run-dir", str(search))      # the search's own settings
+    assert r.returncode == 0, r.stderr
+    assert "Target range: [900 .. 1,100]" in r.stdout
+    assert (search / "training_data.tsv").exists()
+    assert not (elsewhere / "training_data.tsv").exists()
+    r = _grid(elsewhere, "next")
+    assert r.returncode != 0 and r.stderr.strip() == (
+        f"printe-grid next: error: there is no search_state.json in {elsewhere.resolve()}. "
+        "Run next in the folder where you ran printe-grid init.")
+
+
+def test_help_and_harvest_do_not_load_numpy_scipy_or_sklearn():
+    """They take up to a minute to import on a busy login node; only init and next need them."""
+    code = ("import sys, printe.grid.guided_search as gs\n"
+            "heavy = [m for m in sys.modules if m.split('.')[0] in ('numpy', 'scipy', 'sklearn')]\n"
+            "print(heavy)")
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=ENV)
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip() == "[]"
 
 
 def test_next_refuses_a_saved_walltime_slurm_cannot_read_before_writing_anything(tmp_path):

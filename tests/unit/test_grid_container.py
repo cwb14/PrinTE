@@ -77,3 +77,59 @@ def test_init_inside_the_image_says_to_launch_through_it(monkeypatch, tmp_path):
     monkeypatch.delenv("APPTAINER_CONTAINER")
     monkeypatch.delenv("SINGULARITY_CONTAINER", raising=False)
     assert gs._submit_hint("local", tmp_path / "s.sh").startswith("nohup bash ")
+
+
+# A stand-in for python: notes how many runs are going when it starts, takes a moment, and
+# fails for the run with index 4
+COUNTING_PYTHON = """#!/bin/bash
+i=; while (( $# )); do [[ $1 == --combo-index ]] && i=$2; shift; done
+mkdir -p active && touch "active/$i" && ls active | wc -l >> counts.txt
+sleep 0.5; rm -f "active/$i"
+[[ $i == 4 ]] && exit 3
+exit 0
+"""
+
+
+def test_local_launcher_runs_at_most_threads_runs_at_a_time(tmp_path):
+    """7 runs on --threads 3: 3 at a time, 1 thread each, every run's status still counted."""
+    sh = tmp_path / "slurm_grid" / "submit_array.sh"
+    args = _args()
+    args.threads = 3
+    write_local_array_script(sh, args, tmp_path / "combos.tsv", 7, tmp_path / "gs.py", 1)
+    text = sh.read_text()
+    assert "MAX_JOBS=3" in text and "wait -n" not in text     # bash 3.2 (macOS) has no wait -n
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "python").write_text(COUNTING_PYTHON)
+    (fake / "python").chmod(0o755)
+    r = subprocess.run(["bash", str(sh)], cwd=tmp_path, capture_output=True, text=True,
+                       env={"PATH": f"{fake}:/usr/bin:/bin"})
+    counts = [int(n) for n in (tmp_path / "counts.txt").read_text().split()]
+    assert len(counts) == 7 and max(counts) <= 3, counts
+    assert r.returncode == 1 and "1 of 7 task(s) failed" in r.stderr
+    assert "task 4 failed; see slurm_logs/task_4.err" in r.stderr
+    assert "at most 3 at a time" in r.stdout
+    assert not list((tmp_path / "slurm_logs").glob("*.rc"))   # the statuses are cleared
+
+
+def test_local_launcher_starts_a_small_round_at_once(tmp_path):
+    """10 runs on 16 threads (the tutorial's demo): all 10 start together, 1 thread each."""
+    sh = tmp_path / "submit_array.sh"
+    args = _args()
+    args.threads = 16
+    write_local_array_script(sh, args, tmp_path / "combos.tsv", 10, tmp_path / "gs.py", 1)
+    assert "MAX_JOBS=10" in sh.read_text()
+
+
+def test_init_says_how_a_round_larger_than_threads_runs(tmp_path, capsys):
+    from printe.grid import guided_search as gs
+    args = _args()
+    args.threads = 16
+    _path, per = gs._write_launch_script("local", slurm_dir=tmp_path, args=args,
+                                         combos_tsv=tmp_path / "c.tsv", n_tasks=30,
+                                         runner_script=tmp_path / "gs.py")
+    out = capsys.readouterr().out
+    assert per == 1 and "oversubscribed" not in out
+    assert "30 runs on --threads 16: they run 16 at a time, 1 thread each" in out
+    assert gs._local_share(per, 16, 30) == ("Each task: 1 thread(s), 16 task(s) at a time  "
+                                            "(16 threads / 30 tasks)")

@@ -49,11 +49,11 @@ start it from. Run `printe` on its own for a short menu, or `printe -h` for ever
 - **Extend a finished run**, here the fixed-rate run above with new rates: in that run's
   folder, give a larger `-ge`,
   the run's own `-st` (and `--seed`, if you set one) and `--continue`. Options you leave out,
-  such as the library and ratios, keep the run's values
+  such as the library and ratios, keep the run's values, except `-t`
   ([Resuming and extending a run](run-folder.md#resuming-and-extending-a-run)):
 
   ```bash
-  printe -ge 400000 -st 100000 -F 7e-11,1e-11 --continue
+  printe -ge 400000 -st 100000 -F 7e-11,1e-11 -t 8 --continue
   ```
 
 - **Start from your own genome** instead of a simulated one. The BED must be in PrinTE's
@@ -86,8 +86,8 @@ start it from. Run `printe` on its own for a short menu, or `printe -h` for ever
 
   Dating is slow: each intact LTR-RT is aligned on its own, in the starting genome and the
   last one. For the variable-rate run above (about 3,800 intact LTR-RTs in each) it took
-  37 min on a 10-core laptop; the terminal counts down as it goes, and its first estimate
-  is high. The first time, it downloads a dating tool (Kmer2LTR), so it needs internet.
+  8 min on 8 cores of a Linux server and 37 min on a 10-core laptop; the terminal counts down
+  as it goes, and its first estimate is high. The first time, it downloads a dating tool (Kmer2LTR), so it needs internet.
 
 **If something fails,** look at `pipeline.error` in the directory you ran from. On a
 successful run it holds only banners, warnings and notes, so an error message or a traceback
@@ -127,8 +127,8 @@ PrinTE's burn-in is flexible enough to mimic the composition of almost any real 
    *Arabidopsis thaliana* TAIR10 CDS (19,621 sequences, 28.6 Mb in all). To request more genes
    than that (`--cds_percent` / `--cds_num`), supply your own CDS FASTA. Each CDS is inserted at
    most once. So with the default CDS, 20% genes fits a genome of up to 143 Mb; asked for more,
-   PrinTE places all 28.6 Mb and goes on, with a warning (`Using all available CDS`) that only
-   `pipeline.log` shows: `-P 25` in a 150 Mb genome gives 19.09%. Check `burnin.stat`.
+   PrinTE places all 28.6 Mb and goes on, with a warning (`Using all available CDS`): `-P 25` in a
+   150 Mb genome gives 19.09%. Check `burnin.stat`.
 
 2. **TE library FASTA (`--TE_lib`)** - the **TEs** to insert. Headers must use **RepeatMasker
    format**:
@@ -296,16 +296,17 @@ last generation also keeps its **evolved TE library** (earlier ones are removed 
 `--keep_temps`):
 
 ```bash
-ls gen40000_final.*
-gen40000_final.fasta   # genome
-gen40000_final.bed     # gene + TE coordinates (PrinTE BED, see below)
-gen40000_final.lib     # FASTA of the intact TEs that can transpose in the next step
+ls gen30000_final.*
+gen30000_final.fasta   # genome
+gen30000_final.bed     # gene + TE coordinates (PrinTE BED, see below)
+gen30000_final.lib     # FASTA of the intact TEs that can transpose in the next step
 ```
 
 In the `.lib`, each LTR-RT has its 3' LTR replaced by a copy of its 5' LTR, as at insertion,
-and the set is resampled by length toward the original library's lengths. Its headers are the
-bare feature IDs (e.g. `>tuteh_AC183372_584#LTR/unknown~LTRlen:126`). You can inspect it
-(`grep '>' gen40000_final.lib`) or feed it to a later run via `--clean_lib`.
+and each superfamily is resampled toward its lengths in the original library, as far as the
+elements still intact in the genome allow. Its headers are the bare
+feature IDs (e.g. `>tuteh_AC183372_584#LTR/unknown~LTRlen:126`). You can inspect it
+(`grep '>' gen30000_final.lib`) or feed it to a later run via `--clean_lib`.
 
 The **BED** has seven tab-separated columns - `chromosome`, `start`, `end`, `feature_ID`,
 `TSD`, `strand`, `element_ID` (coordinates are 0-based, half-open):
@@ -343,8 +344,8 @@ with 0-based half-open coordinates, where:
 - `TSD` is the target-site-duplication sequence, or `NA` if none;
 - rows lie on the FASTA's sequences, within their length, and never overlap: an element with
   another inside it is written as pieces on either side, as in the BED above;
-- the easiest non-nested starting line looks like:
-  `chr1  20000  25000  myCopia_1#LTR/Copia~LTRlen:430  ATGCA  +`.
+- columns are separated by tabs; the easiest non-nested starting line, written with them, is
+  `printf 'chr1\t20000\t25000\tmyCopia_1#LTR/Copia~LTRlen:430\tATGCA\t+\n' > genome.bed`.
 
 PrinTE checks the BED before any work and stops at the first problem, naming your file and
 line. A seventh column of element IDs, as PrinTE writes, says exactly which rows are pieces of

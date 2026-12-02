@@ -95,12 +95,14 @@ rows marked _FRAG.
 CLI:
   python -m printe.te_classify survey --bed X.bed               intact and TE counts
   python -m printe.te_classify assign-ids --bed X.bed --out Y.bed  a generation-0 BED
-  python -m printe.te_classify check --bed X.bed --fasta X.fa   a starting BED against its FASTA
+  python -m printe.te_classify check --bed X.bed --fasta X.fa [--ratios R.tsv]
+                                                               a starting BED against its FASTA
 """
 import argparse
 import bisect
 import enum
 import gzip
+import io
 import os
 import re
 import sys
@@ -122,6 +124,26 @@ class BedFormatError(ValueError):
 
 class InputError(ValueError):
     """An input file PrinTE cannot run from; the message names the file (and line)."""
+
+
+def open_text(path):
+    """A text handle on a plain or gzipped file, told apart by its first two bytes rather than
+    its name, so a gzipped file named without .gz reads too (and a plain pipe still does).
+    Raises OSError as open() does."""
+    raw = open(path, "rb")
+    try:
+        gz = raw.peek(2)[:2] == b"\x1f\x8b"
+    except BaseException:
+        raw.close()
+        raise
+    if gz:
+        # Decompress from the handle already open (peek consumed nothing), since a pipe or
+        # process substitution cannot be reopened. Setting myfileobj makes the GzipFile close
+        # that handle with itself, as it does for a file it opened by name.
+        gzf = gzip.GzipFile(fileobj=raw)
+        gzf.myfileobj = raw
+        return io.TextIOWrapper(gzf)
+    return io.TextIOWrapper(raw)
 
 
 def is_eid(token: str) -> bool:
@@ -274,7 +296,7 @@ def _eid_conflicts(rows):
 
 
 def read_bed(path, strict=True):
-    """Read a PrinTE BED (plain or .gz). Skips blank lines and lines starting with '#'.
+    """Read a PrinTE BED (plain or gzipped). Skips blank lines and lines starting with '#'.
     Column 7 is the eid when it is one (Feature.eid; Feature.extra holds the columns after
     it); otherwise the BED is legacy (eid None; extra holds the columns after the strand),
     and a column 7 that is neither an eid nor new_TE draws one warning. Rows that share an
@@ -287,8 +309,7 @@ def read_bed(path, strict=True):
     out, bad = [], 0
     first = None                   # (has eid, line number) of the first row
     odd = None                     # first line whose column 7 is neither an eid nor new_TE
-    opener = gzip.open if str(path).endswith(".gz") else open
-    with opener(path, "rt") as fh:
+    with open_text(path) as fh:
         for lineno, line in enumerate(fh, 1):
             line = line.rstrip("\n").rstrip("\r")
             if not line.strip() or line.startswith("#"):
@@ -1106,13 +1127,13 @@ def assign_ids(src, dst):
 # --------------------------------------------------------------------------------------
 
 def _text_lines(path):
-    """(line number, line) of a text file, plain or .gz; a file that cannot be opened, read
-    or decompressed raises InputError naming it."""
-    gz = str(path).endswith(".gz")
+    """(line number, line) of a text file, plain or gzipped; a file that cannot be opened,
+    read or decompressed raises InputError naming it."""
     try:
-        fh = gzip.open(path, "rt") if gz else open(path)
+        fh = open_text(path)
     except OSError as e:
         raise InputError(f"{path}: cannot read it ({e.strerror or e})") from None
+    gz = isinstance(getattr(fh, "buffer", None), gzip.GzipFile)
     with fh:
         try:
             yield from enumerate(fh, 1)
@@ -1123,7 +1144,7 @@ def _text_lines(path):
 
 
 def fasta_lengths(path):
-    """{name: length} of the sequences of a FASTA (plain or .gz), in file order: name = the
+    """{name: length} of the sequences of a FASTA (plain or gzipped), in file order: name = the
     header up to the first whitespace, length = its bases without line ends or whitespace at
     either end of a line, as every PrinTE module reads them. A header without a name, a name
     that appears twice and a file without sequences raise InputError naming the file (and
@@ -1187,19 +1208,32 @@ def _row(f):
     return f"{f.chrom}:{f.start}-{f.end} {f.name.partition(';')[0]}"
 
 
-def check_start(bed, fasta):
+def check_start(bed, fasta, ratios=None):
     """Check BED `bed` as the annotation of FASTA `fasta` at the start of a run: the BED read
     strictly (read_bed), every row on a sequence of the FASTA and inside it, and no two rows
     overlapping (PrinTE never writes overlapping features: a feature inside another is
     written as the outer one's pieces around it). The first problem raises BedFormatError
     or InputError naming the file and line as given: a row read_bed refuses, a FASTA it
     cannot read, else the problem on the earliest line, an overlap counted at the later of
-    its two rows. Returns (rows, sequences)."""
+    its two rows. A BED that passes is then searched for rows PrinTE would leave out
+    (start_warnings, against the ratios file `ratios` when given), each kind printed as one
+    'Warning:' line on stderr. Returns (rows, sequences)."""
+    listed = None
+    if ratios is not None:
+        # imported here, as it imports this module
+        from . import cutpaste_common as _cc
+        try:
+            listed = {r.family for r in _cc.read_ratios(ratios)}
+        except OSError as e:
+            raise InputError(f"{ratios}: cannot read the ratios file ({e.strerror or e})") from None
+        except _cc.RatiosError as e:
+            raise InputError(str(e)) from None
     try:
         feats = read_bed(bed)
-    except (OSError, EOFError, zlib.error) as e:
-        raise InputError(f"{bed}: cannot {'decompress' if str(bed).endswith('.gz') else 'read'} "
-                         f"it ({e})") from None
+    except (EOFError, zlib.error, gzip.BadGzipFile) as e:
+        raise InputError(f"{bed}: cannot decompress it ({e})") from None
+    except OSError as e:
+        raise InputError(f"{bed}: cannot read it ({e.strerror or e})") from None
     except UnicodeDecodeError as e:
         raise InputError(f"{bed}: cannot read it as text ({e.reason})") from None
     lengths = fasta_lengths(fasta)
@@ -1230,7 +1264,57 @@ def check_start(bed, fasta):
                              f"{other.lineno}); PrinTE features must not overlap{how}.")
     if problem:
         raise BedFormatError(f"{bed}:{problem[0]}: {problem[1]}")
+    for line in start_warnings(feats, bed, listed, ratios):
+        print(line, file=sys.stderr)
     return len(feats), len(lengths)
+
+
+def _family_label(name):
+    """'class/superfamily' of a parsed TE name, else the text after its '#'."""
+    if name.family:
+        return "/".join(name.family)
+    return name.base.partition("#")[2].split("~")[0] or "(nothing after '#')"
+
+
+def start_warnings(feats, bed, listed=None, ratios=None):
+    """'Warning:' lines, one per kind, for the rows of a starting BED that PrinTE reads but
+    would leave out: TE rows whose superfamily has no row in the ratios file (listed: the
+    (class, superfamily) pairs it has rows for; None skips this), and LTR-RT rows (neither
+    fragments nor solo LTRs) without ~LTRlen, when they are at least half of the LTR-RT rows.
+    Each line gives the count, the first such row and the fix."""
+    out = []
+
+    def rows(n, what):
+        return f"{n} {what} {'row' if n == 1 else 'rows'}"
+
+    if listed is not None:
+        odd = [f for f in feats if not f.parsed.is_gene and f.parsed.family not in listed]
+        if odd:
+            fams = Counter(_family_label(f.parsed) for f in odd)
+            shown = ", ".join(f"{k} ({v})" for k, v in sorted(fams.items())[:6])
+            more = f" and {len(fams) - 6} more" if len(fams) > 6 else ""
+            f = odd[0]
+            out.append(
+                f"Warning: {bed}: {rows(len(odd), 'TE')} "
+                f"{'has a superfamily' if len(odd) == 1 else 'have superfamilies'} with no row in "
+                f"the ratios file {ratios}: {shown}{more}; e.g. line {f.lineno}: "
+                f"{f.parsed.base}. Births and fixed-rate insertions draw superfamilies from that "
+                f"file, so they never gain copies that way. Give -r a ratios file with rows for "
+                f"them, or rename them in the BED to superfamilies it lists.")
+    # Only when most lack it, as when the tags were forgotten: PrinTE's own genomes keep the
+    # few LTR-RTs whose LTR its library processing could not find without one (--ex_LTR).
+    ltr = [f for f in feats if f.parsed.family and f.parsed.family[0] == "LTR"
+           and not f.parsed.is_frag and not f.parsed.is_solo]
+    no_len = [f for f in ltr if f.parsed.ltr_len is None]
+    if no_len and 2 * len(no_len) >= len(ltr):
+        f = no_len[0]
+        out.append(
+            f"Warning: {bed}: {len(no_len)} of its {rows(len(ltr), 'LTR-RT')} "
+            f"{'lacks' if len(no_len) == 1 else 'lack'} ~LTRlen:<N> (the LTR length in bp); "
+            f"e.g. line {f.lineno}: {f.parsed.base}. Without it an LTR-RT never enters the TE "
+            f"library, so it never transposes, and a deletion never leaves its solo LTR. Add it "
+            f"to the name, e.g. myCopia_1#LTR/Copia~LTRlen:430.")
+    return out
 
 
 def main(argv=None):
@@ -1243,19 +1327,24 @@ def main(argv=None):
             "e0.<K> with K the coordinate order of its first piece on its chromosome; pieces "
             "are grouped by their element IDs when the BED has them, else from their names")
     sa = sub.add_parser("assign-ids", help=what, description=what[0].upper() + what[1:] + ".")
-    sa.add_argument("--bed", required=True, help="PrinTE BED (0-based, half-open; plain or .gz)")
+    sa.add_argument("--bed", required=True, help="PrinTE BED (0-based, half-open; plain or gzipped)")
     sa.add_argument("--out", required=True,
                     help="output BED (may be --bed itself); gzip when it ends in .gz")
     what = ("check a BED as the annotation of a starting genome: read strictly, every row on a "
             "sequence of the FASTA and inside it, no two rows overlapping; the first problem is "
-            "reported with its file and line")
+            "reported with its file and line. A BED that passes gets one 'Warning:' line on "
+            "stderr for TE rows of superfamilies the ratios file lacks (with --ratios) and one "
+            "for LTR-RT rows without ~LTRlen")
     sc = sub.add_parser("check", help=what, description=what[0].upper() + what[1:] + ".")
-    sc.add_argument("--bed", required=True, help="PrinTE BED (0-based, half-open; plain or .gz)")
-    sc.add_argument("--fasta", required=True, help="the genome FASTA it annotates (plain or .gz)")
+    sc.add_argument("--bed", required=True, help="PrinTE BED (0-based, half-open; plain or gzipped)")
+    sc.add_argument("--fasta", required=True, help="the genome FASTA it annotates (plain or gzipped)")
+    sc.add_argument("--ratios", default=None,
+                    help="the run's ratios file (-r); TE rows of superfamilies it has no row for "
+                         "draw a warning")
     args = ap.parse_args(argv)
     try:
         if args.cmd == "check":
-            n, m = check_start(args.bed, args.fasta)
+            n, m = check_start(args.bed, args.fasta, args.ratios)
             print(f"{args.bed}: {n} row{'s' * (n != 1)}, on {m} sequence{'s' * (m != 1)} of "
                   f"{args.fasta}, none overlapping")
             return 0

@@ -76,19 +76,18 @@ def test_a_start_bed_that_does_not_fit_is_refused_before_any_work(rundir, case):
     rows, message = BAD[case]
     (rundir / "start.fa").write_text(FASTA)
     (rundir / "start.bed").write_text("\n".join(rows) + "\n")
+    (rundir / "pipeline.log").write_text("an earlier run's log\n")
+    (rundir / "pipeline.error").write_text("an earlier run's errors\n")
     before = {p.name: p.read_bytes() for p in rundir.iterdir()}
     p = printe(rundir, *START)
     assert p.returncode == 1, p.out
-    errors = [ln for ln in p.stdout.splitlines() if ln.startswith("Error")]
+    errors = [ln for ln in p.stderr.splitlines() if ln.startswith("Error")]
     assert len(errors) == 1 and errors[0].startswith(f"Error: {message}"), p.out
-    assert errors[0] in (rundir / "pipeline.error").read_text().splitlines()
     # nothing ran but the check: no mutator probe, no legacy pass, no step
-    log = (rundir / "pipeline.log").read_text()
-    assert commands(log) == ["python -m printe.te_classify check --bed start.bed --fasta start.fa"], log
-    assert "Mutator binary OK" not in log
-    after = {p.name for p in rundir.iterdir()}
-    assert after - set(before) == {"pipeline.log", "pipeline.error"}, after
-    assert all((rundir / n).read_bytes() == b for n, b in before.items())
+    assert commands(p.stdout) == ["python -m printe.te_classify check --bed start.bed --fasta start.fa "
+                                  "--ratios tiny_ratios.tsv"]
+    # it is reported as a mistake on the command line is: the folder, logs included, is as it was
+    assert {p.name: p.read_bytes() for p in rundir.iterdir()} == before
 
 
 def test_an_overlap_names_how_to_write_a_feature_inside_another(rundir):
@@ -96,7 +95,7 @@ def test_an_overlap_names_how_to_write_a_feature_inside_another(rundir):
     (rundir / "start.fa").write_text(FASTA)
     (rundir / "start.bed").write_text("\n".join(rows) + "\n")
     p = printe(rundir, *START)
-    assert "a TE inside a gene as a gene row before the TE and one after it" in p.stdout, p.out
+    assert "a TE inside a gene as a gene row before the TE and one after it" in p.stderr, p.out
 
 
 def test_the_same_start_written_as_pieces_passes_the_check(rundir):

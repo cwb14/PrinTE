@@ -49,4 +49,13 @@ for tip in "${SPECIES[@]}"; do
   awk -v sp="$tip" '{n++; bp += $2} END {printf "%s\t%d record(s)\t%.2f Mb\n", sp, n, bp / 1e6}' "$tip.fa.fai"
 done
 
+# Our full results for Step 10 too, so that a cluster job can run Steps 2 to 10 without internet
+rc=0
+get_full_results || rc=$?
+case $rc in
+  2) echo "Our full results for Step 10 are not published for this version yet. Step 10 will score your own runs alone." ;;
+  3) echo "Could not download our full results for Step 10 (no internet here?). Step 10 will try again." ;;
+  4) echo "Our full results for Step 10 failed their checksum and were deleted. Step 10 will download them again." ;;
+esac
+
 if (( new )); then end_step; else echo "== step 01: already done (every checksum matches)"; fi

@@ -38,8 +38,15 @@ nothing to continue: run the command again without `--continue`.
   ([Ancestor → present](track1-past-to-present.md) and its tutorial) run on a Linux server.
 - **On a Linux server or cluster:** load it first (`module load apptainer`; if that fails,
   `module spider apptainer` lists what your cluster has), or install it into your own space
-  with `mamba install -y -c conda-forge apptainer`. If it sits in a conda environment that is
+  with `mamba create -y -n apptainer -c conda-forge apptainer && conda activate apptainer`. If it sits in a conda environment that is
   not active, give the tutorial its full path: `APPTAINER=/path/to/apptainer bash run_all.sh`.
+
+### `ERROR: ld.so: object ... from LD_PRELOAD cannot be preloaded ... ignored`
+
+Harmless. Your cluster adds a usage tracker (often XALT) to every program it runs, and that
+tracker does not exist inside PrinTE's image; the program runs normally after the line. To
+silence it, run `unset LD_PRELOAD` first, or add `--env=LD_PRELOAD=` after `apptainer exec`.
+The tutorial does this for you.
 
 ### How much memory do I need?
 
@@ -66,7 +73,6 @@ the `printe` that `pip install -e .` puts in your conda environment. Depending o
 Apptainer is on your `PATH` you will either get an error like
 
 ```
-printe: line 2: exec: apptainer: not found
 /usr/bin/env: 'run-singularity': No such file or directory
 ```
 
@@ -87,22 +93,28 @@ rm ~/.local/bin/printe
 ```
 
 If you did mean to use the container, the message means Apptainer is not available in this
-shell - load the module that provides it, or `mamba install -y -c conda-forge apptainer` (Linux only).
+shell - load the module that provides it, or install it yourself (Linux only): `mamba create -y -n apptainer -c conda-forge apptainer && conda activate apptainer`.
 You can always skip the launcher entirely and run the image directly as
 `/full/path/to/printe.sif --burnin_only ...`.
 
 ### Building the Apptainer image yourself
 
-`apptainer pull printe.sif docker://ghcr.io/cwb14/printe:1.0.4` (route 1 of [Install](install.md)) needs no
-build, once version 1.0.4 is released: each version's image is built when it is released.
-`make apptainer` builds the same image from `containers/printe.def`, which starts from the
-published image of the same version, `ghcr.io/cwb14/printe:<version>`, so it too works only
-once that release image exists. An unprivileged build runs under fakeroot; on a host that
-lists you in `/etc/subuid` but has no `newuidmap`, it stops with `newuidmap was not found in
-PATH`. Adding `--ignore-subuid` gets past that:
+Each released version's image is published, so `apptainer pull` (route 1 of
+[Install](install.md)) needs no build. To run code that has no published image yet, such as a
+checkout newer than the latest release, build the image from the checkout, with no Docker and
+no root (about 20 minutes and 3 GB of disk, with network access):
 
 ```bash
-apptainer build --fakeroot --ignore-subuid --build-arg VERSION=1.0.4 printe_1.0.4.sif containers/printe.def
+make apptainer        # writes printe_<version>.sif
+```
+
+The tutorial's Step 0 does this by itself when it finds no published image. An unprivileged
+build runs under fakeroot; on a host that lists you in `/etc/subuid` but has no `newuidmap`,
+it stops with `newuidmap was not found in PATH`. Adding `--ignore-subuid` gets past that, and
+Step 0 adds it by itself:
+
+```bash
+apptainer build --fakeroot --ignore-subuid printe_1.0.4.sif containers/printe.def
 ```
 
 ### ltr_mutator will not build
@@ -116,7 +128,7 @@ the error:
 
 ```bash
 conda activate PrinTE
-make ltr-mutator
+make -C /path/to/PrinTE ltr-mutator      # the folder you cloned
 ```
 
 Outside the conda environment, install a compiler (`mamba install cxx-compiler` on Linux, no
@@ -212,8 +224,14 @@ C++ libraries of Linux and macOS turn the same random numbers into mutations dif
 PrinTE's pipeline needs Nextflow 23.10 or newer; an older one (a cluster's module, often)
 warns that the version does not match and can fail later. Install a current one into its own
 environment ([Nextflow](nextflow.md#try-it)). If a run says the project is "stickied on
-revision", add `-r main` (or a release, `-r v1.0.4`). `-profile conda` needs `conda` on your
-`PATH`: activate an environment first.
+revision", add `-r main` (or a release, `-r v1.0.4`). If it says `Script compilation failed`,
+Nextflow is running an old copy of the pipeline it saved earlier: `nextflow pull cwb14/PrinTE`
+updates it.
+
+`-profile conda` failing with `Failed to create Conda environment ... conda: command not
+found` means Nextflow's tasks cannot see `conda` (common when it comes from `module load
+conda`). After `conda activate nextflow`, run `export PATH="$PATH:$(dirname "$CONDA_EXE")"`
+and start again.
 
 ### The grid search cannot find sbatch
 

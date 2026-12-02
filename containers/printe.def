@@ -1,17 +1,53 @@
 Bootstrap: docker
-From: ghcr.io/cwb14/printe:{{ VERSION }}
+From: mambaorg/micromamba:1.5-jammy
 
-# Needs Apptainer >= 1.2 or SingularityCE >= 4 for %arguments and {{ VERSION }}.
-# Apptainer needs no daemon and no root to pull or run this, which is what shared
-# clusters allow. Build a local .sif with:  make apptainer
-# Or skip the build entirely:  apptainer pull docker://ghcr.io/cwb14/printe:1.0.4
+# Builds the PrinTE image from this checkout's code, as the Dockerfile does, but with
+# Apptainer alone: no Docker and no root, which is what shared clusters allow. From the
+# top of the checkout:
+#     make apptainer        (about 15 minutes and 3 GB of disk; needs network access)
+# A released version needs no build: pull its published image (README.md, Install).
+# Build this to run code that has no published image yet, such as an unreleased version.
 
-%arguments
-    VERSION=1.0.4
+%files
+    environment.yml          /src/environment.yml
+    pyproject.toml           /src/pyproject.toml
+    README.md                /src/README.md
+    LICENSE                  /src/LICENSE
+    Makefile                 /src/Makefile
+    src                      /src/src
+    PrinTE.sh                /opt/printe/PrinTE.sh
+    data                     /opt/printe/data
+    R                        /opt/printe/R
+    containers/entrypoint.sh /usr/local/bin/printe-entrypoint.sh
+
+%post
+    set -eu
+    export MAMBA_ROOT_PREFIX=/opt/conda
+    # make builds the mutator; everything else comes from environment.yml.
+    micromamba install -y -n base -f /src/environment.yml make
+    micromamba clean -afy
+    eval "$(micromamba shell hook -s posix)"
+    micromamba activate base
+    cd /src
+    cp /opt/printe/PrinTE.sh .          # pyproject.toml installs it as a data file too
+    make ltr-mutator PREFIX=/opt/conda
+    pip install --no-deps --no-cache-dir .
+    # The Kmer2LTR commit that PrinTE.sh pins, so post-processing never fetches it at runtime.
+    ref="$(sed -n 's/^KMER2LTR_REF=//p' /opt/printe/PrinTE.sh)"
+    test -n "$ref"
+    python -c 'import io, sys, tarfile, urllib.request; url = "https://github.com/cwb14/Kmer2LTR/archive/%s.tar.gz" % sys.argv[1]; tarfile.open(fileobj=io.BytesIO(urllib.request.urlopen(url, timeout=300).read())).extractall("/tmp/k2l")' "$ref"
+    mv "/tmp/k2l/Kmer2LTR-$ref" /opt/printe/Kmer2LTR
+    chmod 0755 /usr/local/bin/printe-entrypoint.sh
+    labels="${APPTAINER_LABELS:-${SINGULARITY_LABELS:-/dev/null}}"
+    echo "org.opencontainers.image.version $(python -c 'import printe; print(printe.__version__)')" >> "$labels"
+    echo "org.opencontainers.image.description PrinTE, built from a local checkout by containers/printe.def" >> "$labels"
+    cd /
+    rm -rf /src /tmp/k2l
 
 %labels
-    Maintainer Chris Benson
-    Source     https://github.com/cwb14/PrinTE
+    org.opencontainers.image.title    PrinTE
+    org.opencontainers.image.source   https://github.com/cwb14/PrinTE
+    org.opencontainers.image.licenses GPL-3.0-or-later
 
 %environment
     export PRINTE_MUTATOR=/opt/conda/bin/ltr_mutator

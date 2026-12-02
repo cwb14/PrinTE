@@ -38,7 +38,15 @@ Every sampled generation N leaves its genome and annotation, `gen<N>_final.fasta
   `genome_size_plot.pdf`, `all_LTR_density.pdf` (LTR-RT age distribution across generations).
   A generation without intact LTR-RTs is not dated (the log says so). `all_LTR_density.pdf`
   shows only the generations this run dated (dating tables an earlier run left in the folder
-  are ignored, never deleted), and is not drawn when nothing was dated.
+  are ignored, never deleted), and is not drawn when nothing was dated. Also
+  `grouped_line_plot.pdf` and `percent_TE_pies.pdf`.
+- **Tables behind the figures** (with `--postproc`) - `stat_overall.tsv`, `stat_intact.tsv` and
+  `stat_frag.tsv`: gene and TE counts at every sampled generation, overall and by superfamily.
+- **LTR-RT ages** (with `--postproc`) - `burnin_LTR.tsv` and `gen<N>_final_LTR.tsv`, one row
+  per intact LTR-RT, no header: an ID (named in the matching `_LTR.fasta.key.tsv`), LTR
+  length, aligned length, substitutions, transitions and transversions, then the divergence
+  and age in generations by three models (raw, JC69, K2P).
+- **`lib.txt`** - the age of each library TE, from library processing.
 
 If a generation's TE library comes out empty (no intact TE left), the log says `Library for
 generation N is empty` and the run goes on: born TEs still come from the original library.
@@ -75,8 +83,8 @@ the starting files and the run's settings.
   and is kept for the next `--continue`; `pipeline.log` lists the settings kept and those
   changed. Giving `-i` or `-cl` replaces the library; giving `-ir`, `-dr` or `-br` without
   `-F` turns a fixed-rate run to variable rates. `-dg` and `--ex_LTR` cannot be turned off on a
-  resume. The bundled library and ratios are kept as "bundled", so a newer PrinTE resumes with
-  its own copies. Not kept: `-t`, the size bounds, `--keep_temps` and the post-processing
+  resume. The bundled library and ratios are kept as "bundled" (an empty value in
+  `printe_state.tsv`), so a newer PrinTE resumes with its own copies. Not kept: `-t`, the size bounds, `--keep_temps` and the post-processing
   options.
 - **Only the run's own generations count.** `printe_state.tsv` names the last completed
   generation. `gen*_final` files past it or off the run's step (a step that was cut off, or

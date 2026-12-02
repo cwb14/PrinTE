@@ -238,6 +238,12 @@ def weighted_resample(entries, guide_fasta, out_base, *,
     dens_te     = kde_te(te_lengths)
     dens_guide  = kde_guide(te_lengths)
     weights     = dens_guide / (dens_te + 1e-8)          # importance weights
+    # A guide whose density is zero at every copy (e.g. a superfamily whose few library
+    # members cluster far from the copies) gives nothing to resample toward.
+    if not np.isfinite(weights).all() or weights.sum() <= 0:
+        print("warning: not resampled by length: the guide's lengths lie far from every "
+              f"copy's ({out_base})", file=sys.stderr, flush=True)
+        return entries
 
     # ------------------------------------------------------------------
     #  --duplication_mode : keep the original behavior (all originals +
@@ -302,6 +308,35 @@ def weighted_resample(entries, guide_fasta, out_base, *,
         print(f"KDE plot saved to {pdf}", flush=True)
 
     return resampled
+
+
+def resample_by_superfamily(entries, guide_lengths, out_base, *, rand, plot=False,
+                            duplication_mode=False):
+    """weighted_resample of each class/superfamily toward the guide's lengths of the same
+    class/superfamily. An insertion draws its superfamily first (ratios or the genome's
+    composition) and then a member, so the library must keep each superfamily's lengths;
+    one density over all superfamilies would trade them for the guide's class mix.
+    A superfamily without a density (resample_problem) is kept as extracted."""
+    def fam(name):
+        return tc.parse_name(name).family or ("unknown", "unknown")
+    groups, guides = {}, {}
+    for h, s in entries:
+        groups.setdefault(fam(h), []).append((h, s))
+    for h, n in guide_lengths.items():
+        guides.setdefault(fam(h), {})[h] = n
+    out = []
+    for key in sorted(groups):
+        ents, guide = groups[key], guides.get(key, {})
+        problem = resample_problem(ents, guide.values())
+        if problem:
+            print(f"warning: {key[0]}/{key[1]} not resampled by length: {problem}",
+                  file=sys.stderr, flush=True)
+        else:
+            ents = weighted_resample(ents, None, f"{out_base}_{key[0]}_{key[1]}", plot=plot,
+                                     rand=rand, duplication_mode=duplication_mode,
+                                     precomputed_guide_lengths=guide)
+        out += ents
+    return out
 
 
 # ========= NEW helper: build guide length dict =========
@@ -406,20 +441,13 @@ def main():
               f"{args.out_fasta}", file=sys.stderr, flush=True)
     # Genome-mode: weighted resampling (applied *after* truncation filter)
     elif (not args.lib) and args.weight_by:
-        problem = resample_problem(entries, guide_lengths.values())
-        if problem:
-            print(f"warning: library not resampled by length: {problem}", file=sys.stderr, flush=True)
-        else:
-            base = os.path.splitext(os.path.basename(args.out_fasta))[0]
-            entries = weighted_resample(
-                entries,
-                args.weight_by,
-                out_base=base,
-                plot=args.plot_kde_comparison,
-                rand=_rng.np_rng(args.seed, _rng.LIBRARY_KDE),
-                duplication_mode=args.duplication_mode,
-                precomputed_guide_lengths=guide_lengths,
-            )
+        base = os.path.splitext(os.path.basename(args.out_fasta))[0]
+        entries = resample_by_superfamily(
+            entries, guide_lengths, base,
+            rand=_rng.np_rng(args.seed, _rng.LIBRARY_KDE),
+            plot=args.plot_kde_comparison,
+            duplication_mode=args.duplication_mode,
+        )
 
     write_fasta(entries, args.out_fasta)
     print(f"Processed {len(entries)} entries → {args.out_fasta}", flush=True)

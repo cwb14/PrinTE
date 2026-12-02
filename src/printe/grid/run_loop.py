@@ -4,8 +4,9 @@ Unattended driver for the guided-search loop.
 
 Each round runs:
   1. printe-grid harvest --run-dir .
-  2. (count hits in training_data.tsv; stop if >= --target-hits)
-  3. python -m printe.grid.purge_intermediates --execute     (skipped with --no-purge)
+  2. python -m printe.grid.purge_intermediates --execute     (skipped with --no-purge)
+  3. (count hits in training_data.tsv; stop if >= --target-hits, or once --max-rounds
+     rounds have been launched: the last one is harvested and purged before that stop)
   4. printe-grid next --samples N --explore-frac F
   5. Launch sims — mode depends on scheduler detected from search_state.json:
        local  : bash slurm_grid/submit_array.sh  (FOREGROUND — blocks until done)
@@ -510,7 +511,8 @@ def main():
     ap.add_argument("--target-hits", type=int, default=200,
                     help="Stop when training_data.tsv has this many 'hit' rows (default: 200)")
     ap.add_argument("--max-rounds", type=int, default=100,
-                    help="Hard cap on rounds (safety; default: 100)")
+                    help="Most new rounds to launch (safety; default: 100). The last one is "
+                         "still waited for, harvested and purged before the loop stops.")
     ap.add_argument("--samples", type=int, default=100,
                     help="--samples passed to 'next' (default: 100)")
     ap.add_argument("--explore-frac", type=float, default=0.1,
@@ -569,9 +571,13 @@ def main():
     else:
         wait_for_inflight(run_dir, args.poll_seconds, args.stale_secs, slurm_dir)
 
-    for r in range(args.start_round, args.start_round + args.max_rounds):
-        log(f"=== Round {r} ===")
-
+    # Every round launched is harvested (and purged) before the loop ends: each pass harvests
+    # what the round before launched, and --max-rounds stops the loop only after that
+    # harvest, never right after a launch.
+    launched = 0
+    r = args.start_round
+    while True:
+        log("=== Harvest ===")
         if run_cmd("harvest",
                    guided_search_cmd("harvest", "--run-dir", "."),
                    cwd=run_dir) != 0:
@@ -581,9 +587,8 @@ def main():
         hits = count_hits(tsv_path)
         log(f"  Hits so far: {hits} / target {args.target_hits}")
 
-        # Run purge before the target-reached check so the final round's
-        # intermediates get cleaned up too — otherwise the last 100 sims keep
-        # ~14 GB each of gen*_final.{fasta,bed,lib,mut.txt} on disk forever.
+        # Purge every harvested round, the last included, so the final round's runs do not
+        # keep their saved genomes (gen*_final.{fasta,bed,lib,mut.txt}) on disk forever.
         if not args.no_purge:
             # Don't abort on purge failure — it's housekeeping, not pipeline.
             run_cmd("purge", purge_cmd(), cwd=run_dir)
@@ -591,10 +596,16 @@ def main():
         if hits >= args.target_hits:
             log("Target hit count reached. Done.")
             return
+        if launched >= args.max_rounds:
+            log(f"Reached --max-rounds {args.max_rounds} with {hits} of {args.target_hits} "
+                "hits; every round launched has been harvested. Done.")
+            return
 
+        log(f"=== Round {r} ===")
         if run_cmd("next",
                    guided_search_cmd("next", "--samples", str(args.samples),
-                                     "--explore-frac", str(args.explore_frac)),
+                                     "--explore-frac", str(args.explore_frac),
+                                     "--no-launch-hint"),
                    cwd=run_dir) != 0:
             log("'next' failed; aborting.")
             sys.exit(2)
@@ -615,7 +626,7 @@ def main():
             n_exp, _, n_done = round_progress(run_dir, combos)
             if n_done < n_exp:
                 log(f"  WARNING: round {r}: {n_done}/{n_exp} sims completed; "
-                    f"harvesting partial results next round.")
+                    f"harvesting partial results next.")
         else:
             if not submit_script.exists():
                 log(f"Expected {submit_script} after 'next', but it is missing. "
@@ -629,8 +640,8 @@ def main():
             if rc != 0:
                 log(f"  WARNING: submit_array.sh exited non-zero ({rc}). "
                     "Continuing — harvest will pick up whatever finished.")
-
-    log(f"Reached --max-rounds {args.max_rounds} without hitting target. Done.")
+        launched += 1
+        r += 1
 
 
 if __name__ == "__main__":

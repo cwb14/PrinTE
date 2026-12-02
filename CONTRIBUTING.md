@@ -63,6 +63,9 @@ The docs pin exact versions (the container image, the tutorial's git tag, its re
 file), so they work only once the release exists. A user whose first command fails rarely
 comes back, so check before and after:
 
+0. Test the new version on a server before tagging. Its image is not published yet, so
+   `make apptainer` builds it from the checkout (no Docker, no root), and the tutorial's
+   Step 0 does the same by itself.
 1. `make check-release` lists every image, tag and release file the docs name. Before
    tagging, only the new version's own may be missing.
 2. Push the tag `vX.Y.Z`. The Release workflow runs the full test suite, then pushes

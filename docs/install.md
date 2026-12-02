@@ -14,19 +14,21 @@ Three ways to install PrinTE, and the systems it runs on.
 | a Mac, Linux without Apptainer, or you want to read or change the code | [2. From source](#2-from-source---if-you-want-to-read-or-change-the-code) |
 | many parameter sets, on a cluster or on AWS | [3. Nextflow](#3-nextflow---if-you-want-to-run-many-parameter-sets-or-use-a-cluster) |
 
-Pick **one** of the three routes below and paste the whole block. Each one ends with the
-same check, so you know it worked before you go any further. None of them needs root, and
-after any of them the `printe` command works the same way.
+Pick **one** of the three routes below and paste its block. Each ends with a check, so you
+know it worked before you go any further. None of them needs root.
 
 ## 1. Container - least trouble on a shared cluster
 
-Nothing to compile and nothing to resolve. Most HPC systems already have Apptainer
-(check with `apptainer --version`; on many clusters, run `module load apptainer` first). If
-yours does not, the first line installs it into your own space (Linux only).
+Nothing to compile and nothing to resolve. Most HPC systems already have Apptainer: check
+with `apptainer --version`. If that fails, try `module load apptainer`; if your cluster has
+none, install it into your own space (Linux only, no admin rights):
+`mamba create -y -n apptainer -c conda-forge apptainer && conda activate apptainer`.
+
+The download needs about 5 GB of memory, so run it on the login node rather than in a small
+batch job. If your home folder is small, first move Apptainer's download cache:
+`export APPTAINER_CACHEDIR=$SCRATCH/.apptainer` (or your cluster's equivalent of `$SCRATCH`).
 
 ```bash
-mamba install -y -c conda-forge apptainer     # skip if `apptainer --version` already works
-
 apptainer pull printe.sif docker://ghcr.io/cwb14/printe:1.0.4
 
 ./printe.sif --version
@@ -75,7 +77,8 @@ of your conda environment on `PATH` and would shadow the other copy.
 This route needs `mamba` (or `conda`). No `mamba` yet? On a cluster, try
 `module load conda` (`module avail conda` lists what yours has). Elsewhere, install
 [Miniforge](https://conda-forge.org/download/): one installer, no admin rights, then open a
-new terminal. The environment takes 2 to 15 minutes to build and about 3 GB of disk.
+new terminal. The environment takes 2 to 15 minutes to build and about 3 GB of disk, plus a
+download cache of up to 5 GB that `conda clean -a -y` empties afterwards.
 
 ```bash
 git clone --depth 1 https://github.com/cwb14/PrinTE.git
@@ -91,17 +94,19 @@ You should see `PrinTE 1.0.4`. The `pip install -e .` line is the one that puts 
 on your PATH - without it the commands in the guides will not run. You can also call
 `bash PrinTE.sh` from inside the clone instead; it is the same program.
 
-Remember to `conda activate PrinTE` in every new terminal.
+Remember to `conda activate PrinTE` in every new terminal (after `module load conda`, if that
+is how you got conda).
 
-If `printe --version` fails with `apptainer: not found` or `'run-singularity': No such file
-or directory`, you have a leftover launcher from route 1 shadowing this install. Run
-`command -v printe` to confirm, then `rm ~/.local/bin/printe`.
+If `printe --version` fails with `'run-singularity': No such file or directory`, you have a
+leftover launcher from route 1 shadowing this install. Run `command -v printe` to confirm,
+then `rm ~/.local/bin/printe`.
 
 ## 3. Nextflow - if you want to run many parameter sets, or use a cluster
 
 ```bash
 mamba create -y -n nextflow -c conda-forge -c bioconda nextflow    # needs Nextflow 23.10 or newer
 conda activate nextflow
+export PATH="$PATH:$(dirname "$CONDA_EXE")"    # so the pipeline's own tasks find conda
 
 nextflow run cwb14/PrinTE -profile test,conda
 ```
@@ -130,9 +135,7 @@ mkdir -p my_run && cd my_run
 ```
 
 `squeue -u $USER` shows whether it is waiting or running; what it prints goes to
-`slurm-<job number>.out`. If your home folder is small, keep the image and Apptainer's
-download cache elsewhere: `export APPTAINER_CACHEDIR=$SCRATCH/.apptainer` (or your
-cluster's equivalent of `$SCRATCH`) before `apptainer pull`.
+`slurm-<job number>.out`.
 
 ## Not available yet
 

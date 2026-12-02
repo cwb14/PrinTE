@@ -4,6 +4,7 @@ overlapping. The first problem is reported with the file and line the user gave.
 coordinates are 0-based, half-open."""
 
 import gzip
+import os
 import subprocess
 import sys
 
@@ -130,3 +131,86 @@ def test_the_command_reports_the_first_problem_in_one_line(tmp_path):
                         "--fasta", "start.fa"], cwd=tmp_path, capture_output=True, text=True)
     assert p.returncode == 0 and p.stderr == "", p.stderr
     assert p.stdout == "start.bed: 4 rows, on 2 sequences of start.fa, none overlapping\n", p.stdout
+
+
+# ---- rows PrinTE accepts but would silently leave out ----------------------------------
+
+ODD = GOOD[:3] + [
+    ("chr1", 120, 140, "myFoo_1#LTR/Foo~LTRlen:5", "ACGTA", "+"),   # superfamily not in the ratios
+    ("chr1", 140, 160, "noLen#LTR/Copia", "ACGTA", "-"),           # LTR-RT without ~LTRlen
+    ("chr1", 160, 170, "bit_FRAG#LTR/Copia", "NA", "+"),           # fragments need no ~LTRlen
+    ("chr1", 170, 180, "old#LTR/Copia~LTRlen:5_SOLO", "NA", "+"),  # a solo LTR as PrinTE names it
+    ("chr1", 180, 200, "myFoo_2#LTR/Foo", "ACGTA", "+"),           # both
+] + GOOD[3:]
+
+
+def check(tmp_path, *extra):
+    return subprocess.run([sys.executable, "-m", "printe.te_classify", "check", "--bed", "start.bed",
+                           "--fasta", "start.fa", *extra], cwd=tmp_path, capture_output=True,
+                          text=True)
+
+
+def test_rows_the_ratios_lack_and_ltr_rts_without_ltrlen_warn_once_per_kind(tmp_path):
+    write(tmp_path / "start.bed", ODD)
+    (tmp_path / "r.tsv").write_text("# class\tsuperfamily\tintact\tfrag\nLTR\tCopia\t1\t1\n"
+                                    "DNA\thAT\t1\t1\n")
+    p = check(tmp_path, "--ratios", "r.tsv")
+    assert p.returncode == 0, p.stderr
+    assert p.stdout == "start.bed: 9 rows, on 2 sequences of start.fa, none overlapping\n", p.stdout
+    warns = p.stderr.splitlines()
+    assert len(warns) == 2 and all(w.startswith("Warning: start.bed: ") for w in warns), p.stderr
+    fam, ltr = warns
+    assert "2 TE rows" in fam and "LTR/Foo" in fam and "r.tsv" in fam, fam
+    assert "line 4: myFoo_1#LTR/Foo~LTRlen:5" in fam and "-r" in fam, fam
+    assert "2 of its 4 LTR-RT rows lack ~LTRlen" in ltr and "line 5: noLen#LTR/Copia" in ltr, ltr
+    assert "solo" in ltr and "transpose" in ltr, ltr
+
+
+def test_a_few_ltr_rts_without_ltrlen_are_not_a_warning(tmp_path):
+    # PrinTE's own genomes keep the LTR-RTs whose LTR its library processing could not find
+    # without ~LTRlen (unless --ex_LTR): 1 of 4 such rows is not a mistake
+    rows = list(ODD)
+    rows[7] = ("chr1", 180, 200, "myFoo_2#LTR/Foo~LTRlen:5", "ACGTA", "+")
+    write(tmp_path / "start.bed", rows)
+    p = check(tmp_path)
+    assert p.returncode == 0 and p.stderr == "", p.stderr
+
+
+def test_without_ratios_only_the_ltrlen_check_runs(tmp_path):
+    write(tmp_path / "start.bed", ODD)
+    p = check(tmp_path)
+    assert p.returncode == 0, p.stderr
+    assert p.stderr.count("Warning:") == 1 and "~LTRlen" in p.stderr, p.stderr
+
+
+def test_a_bed_the_ratios_cover_raises_no_warning(tmp_path):
+    write(tmp_path / "start.bed", GOOD)
+    (tmp_path / "r.tsv").write_text("LTR\tCopia\t1\t1\nDNA\thAT\t0\t0\n")
+    p = check(tmp_path, "--ratios", "r.tsv")
+    assert p.returncode == 0 and p.stderr == "", p.stderr
+
+
+def test_an_unreadable_ratios_file_is_an_error(tmp_path):
+    write(tmp_path / "start.bed", GOOD)
+    (tmp_path / "r.tsv").write_text("LTR\tCopia\n")
+    p = check(tmp_path, "--ratios", "r.tsv")
+    assert p.returncode == 1
+    assert p.stderr.startswith("Error: r.tsv:1: ") and p.stderr.count("\n") == 1, p.stderr
+    p = check(tmp_path, "--ratios", "missing.tsv")
+    assert p.returncode == 1 and p.stderr.startswith("Error: ") and "missing.tsv" in p.stderr
+    assert "Traceback" not in p.stderr
+
+
+
+@pytest.mark.skipif(not os.path.exists("/dev/fd"), reason="needs /dev/fd")
+def test_open_text_reads_gzip_from_a_pipe():
+    # A pipe cannot be reopened: the bytes read to recognize gzip must not be lost, as they
+    # would be for `printe-benchmark -bed <(zcat ...)` or any process substitution.
+    r, w = os.pipe()
+    os.write(w, gzip.compress(b"chr1\t0\t10\tTE1#LTR/Copia\tNA\t+\n"))
+    os.close(w)
+    try:
+        with tc.open_text(f"/dev/fd/{r}") as f:
+            assert f.read() == "chr1\t0\t10\tTE1#LTR/Copia\tNA\t+\n"
+    finally:
+        os.close(r)

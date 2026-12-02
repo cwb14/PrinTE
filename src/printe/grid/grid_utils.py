@@ -210,9 +210,27 @@ def validate_inputs(args):
         value = getattr(args, name, None)
         if value is not None and not value > 0:
             raise ValueError(f"--{name.replace('_', '-')} must be above 0, got {value:g}")
+    _check_step_range(args, "sr", "solo-LTR % (PrinTE -sr)", 0, 100)
+    _check_step_range(args, "k", "length bias (PrinTE -k)", 0, None)
     if getattr(args, "slurm_time", None) is not None:
         from .slurm_sbatch import slurm_time_minutes
         slurm_time_minutes(args.slurm_time)
+
+
+def _check_step_range(args, name, what, lo, hi):
+    """init's --<name>-start/-end/-step: whole numbers from lo (up to hi), start <= end,
+    step >= 1. Skipped for callers without the range (a run's own arguments)."""
+    start, end, step = (getattr(args, f"{name}_{part}", None) for part in ("start", "end", "step"))
+    if start is None or end is None or step is None:
+        return
+    for part, value in (("start", start), ("end", end)):
+        if value < lo or (hi is not None and value > hi):
+            bound = f"from {lo} to {hi}" if hi is not None else f"{lo} or more"
+            raise ValueError(f"--{name}-{part} {value}: the {what} must be {bound}")
+    if start > end:
+        raise ValueError(f"--{name}-start {start} is above --{name}-end {end}")
+    if step < 1:
+        raise ValueError(f"--{name}-step must be 1 or more, got {step}")
 
 
 def build_printe_cmd(
@@ -290,17 +308,19 @@ def write_slurm_array_script(
     combos_tsv: Path,
     n_tasks: int,
     runner_script: Path,
+    show_hint: bool = True,
 ):
     """Probe the cluster, plan an efficient/portable sbatch array, and write it.
 
     Thin orchestrator over slurm_introspect (discover) + slurm_sbatch (plan +
     render). `n_tasks` is the number of combos; the emitted array size may be
-    smaller when combos are packed onto exclusive whole nodes. Signature kept
-    stable for guided_search.py and the Nextflow sweep.
+    smaller when combos are packed onto exclusive whole nodes. Prints the plan, what
+    each task requests, and (unless show_hint is False) how to submit chunks.
     """
     from .slurm_introspect import probe_cluster
     from .slurm_sbatch import (
         build_request_from_args,
+        describe_request,
         plan_sbatch,
         render_chunk_submitter,
         render_sbatch_script,
@@ -327,7 +347,8 @@ def write_slurm_array_script(
         sub_path.unlink(missing_ok=True)  # an earlier round's: this round is one array
 
     print(summarize_plan(plan))
-    if submitter:
+    print(describe_request(plan))
+    if submitter and show_hint:
         why = f"[SLURM] {plan.n_elements} array tasks exceed {' and '.join(plan.limits_hit)}"
         if plan.wait_between_chunks:
             print(f"{why} -> submit in {len(plan.chunks)} chunks, each once the one before "
@@ -347,13 +368,15 @@ def write_local_array_script(
     threads_per_sample: int,
 ):
     """
-    Write a non-SLURM launcher: a bash script that backgrounds all combos via
-    `nohup ... &`, splitting `args.threads` across them so each task gets
-    `threads_per_sample` threads.
+    Write a non-SLURM launcher: a bash script that runs the combos in the background on
+    this machine, `threads_per_sample` threads each and at most args.threads //
+    threads_per_sample at a time, so a round larger than --threads does not start every
+    run at once. The script runs on bash 3.2 (macOS): without `wait -n`, it polls for a
+    free slot every second, a task being done once it has written its exit status to
+    <args.slurm_outdir>/task_<i>.rc (or once its process is gone).
 
-    Per-task stdout/stderr go to <args.slurm_outdir>/task_<i>.{out,err}.
-    The script `wait`s on all backgrounded children at the end so a single
-    wrapper PID indicates overall completion.
+    Per-task stdout/stderr go to <args.slurm_outdir>/task_<i>.{out,err}. The script waits
+    for every task and exits 1, naming each failed task, when any failed.
 
     Recommended invocation (so processes survive logout):
         nohup bash <sh_path> > submit.log 2>&1 &
@@ -364,34 +387,37 @@ def write_local_array_script(
 
     last_idx = n_tasks - 1
     logdir = args.slurm_outdir or "slurm_logs"
-    total_threads = args.threads
+    total_threads = int(args.threads)
+    max_jobs = min(n_tasks, max(1, total_threads // max(1, threads_per_sample)))
 
     clean_lib = getattr(args, "clean_lib", None)
     lib_arg = f'--clean-lib "{clean_lib}"' if clean_lib else f'--te-lib "{args.te_lib}"'
 
     contents = f"""#!/bin/bash
-# Non-SLURM launcher: runs all {n_tasks} combos in parallel.
-# Each combo gets {threads_per_sample} thread(s)  ({total_threads} total / {n_tasks} tasks).
+# Non-SLURM launcher: runs the {n_tasks} combos on this machine, at most {max_jobs} at a time.
+# Each combo gets {threads_per_sample} thread(s)  ({total_threads} threads / {n_tasks} tasks).
 #
 # Recommended (survives logout):
 #   nohup bash "$0" > submit.log 2>&1 &
 
 set -u
+trap '' HUP    # as under nohup: a closed session does not stop the runs
 
 LOGDIR="{logdir}"
+MAX_JOBS={max_jobs}
 mkdir -p "$LOGDIR"
 
 echo "[INFO] Host: $(hostname)"
 echo "[INFO] Date: $(date)"
 echo "[INFO] PWD:  $(pwd)"
-echo "[INFO] Launching {n_tasks} task(s), {threads_per_sample} thread(s) each"
+echo "[INFO] Launching {n_tasks} task(s), {threads_per_sample} thread(s) each, at most $MAX_JOBS at a time"
 
-PIDS=()
-for i in $(seq 0 {last_idx}); do
-  nohup python -m printe.grid.guided_search \\
+# One combo; its exit status goes to $LOGDIR/task_<i>.rc
+run_task() {{
+  python -m printe.grid.guided_search \\
     --run-one \\
     --combo-file "{combos_tsv}" \\
-    --combo-index "$i" \\
+    --combo-index "$1" \\
     --printe-script "{args.printe_script}" \\
     --ge "{args.ge}" \\
     --st "{args.st}" \\
@@ -405,18 +431,41 @@ for i in $(seq 0 {last_idx}); do
     --fasta "{args.fasta}" \\
     {lib_arg} \\
     --ratios "{args.ratios}" \\
-    > "$LOGDIR/task_${{i}}.out" 2> "$LOGDIR/task_${{i}}.err" &
-  PIDS+=($!)
+    > "$LOGDIR/task_$1.out" 2> "$LOGDIR/task_$1.err"
+  echo $? > "$LOGDIR/task_$1.rc"
+}}
+
+# The tasks started so far that are still running: polled, as bash 3.2 (macOS) cannot
+# wait for whichever task ends first
+PIDS=()
+running() {{
+  local n=0 j=0
+  while (( j < ${{#PIDS[@]}} )); do
+    if [[ ! -e "$LOGDIR/task_$j.rc" ]] && kill -0 "${{PIDS[$j]}}" 2> /dev/null; then
+      n=$((n + 1))
+    fi
+    j=$((j + 1))
+  done
+  echo "$n"
+}}
+
+for i in $(seq 0 {last_idx}); do
+  while (( i >= MAX_JOBS )) && (( $(running) >= MAX_JOBS )); do sleep 1; done
+  rm -f "$LOGDIR/task_$i.rc"
+  run_task "$i" &
+  PIDS[$i]=$!
 done
 
-echo "[INFO] Launched ${{#PIDS[@]}} background task(s). PIDs: ${{PIDS[*]}}"
-echo "[INFO] Per-task logs: $LOGDIR/task_<i>.{{out,err}}"
+echo "[INFO] Launched all {n_tasks} task(s). Per-task logs: $LOGDIR/task_<i>.{{out,err}}"
 echo "[INFO] Waiting for all tasks to finish..."
+wait
 # A run that stops early, outside the size band, still exits 0; any other exit is a
 # failure, named here so a round that ran nothing does not pass for a finished one.
 FAILED=0
-for i in "${{!PIDS[@]}}"; do
-  if ! wait "${{PIDS[$i]}}"; then
+for i in $(seq 0 {last_idx}); do
+  rc=$(cat "$LOGDIR/task_$i.rc" 2> /dev/null) || rc="none"
+  rm -f "$LOGDIR/task_$i.rc"
+  if [[ $rc != 0 ]]; then
     FAILED=$((FAILED + 1))
     echo "[ERROR] task $i failed; see $LOGDIR/task_$i.err" >&2
   fi

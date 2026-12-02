@@ -80,9 +80,11 @@ if [[ -z ${APPTAINER:-} ]]; then
     APPTAINER=singularity
   fi
 fi
-PRINTE="$APPTAINER exec -B $BINDS $PRINTE_SIF"
-LTR_PEEL="$APPTAINER exec -B $BINDS $LTR_PEEL_SIF"
-KMER2LTR="$APPTAINER exec -B $BINDS $LTR_PEEL_SIF env PYTHONPATH=/opt/ltr_peel/tools/Kmer2LTR/src python -m kmer2ltr"
+# env -u LD_PRELOAD: many clusters preload a usage tracker (XALT) that does not exist inside
+# the images, and every command would print a harmless "ERROR: ld.so: ... cannot be preloaded".
+PRINTE="env -u LD_PRELOAD $APPTAINER exec -B $BINDS $PRINTE_SIF"
+LTR_PEEL="env -u LD_PRELOAD $APPTAINER exec -B $BINDS $LTR_PEEL_SIF"
+KMER2LTR="$LTR_PEEL env PYTHONPATH=/opt/ltr_peel/tools/Kmer2LTR/src python -m kmer2ltr"
 
 # ---- Used by the step scripts; no need to edit --------------------------------
 for path in "$EXAMPLE_DIR" "$BINDS" "$PRINTE_SIF" "$LTR_PEEL_SIF" "$APPTAINER"; do
@@ -112,6 +114,8 @@ check_platform() {
       "Apptainer was not found ('$APPTAINER'). The tutorial runs its tools inside Apptainer images." \
       "Nothing was changed." \
       "- On a cluster, load it first:  module load apptainer   (if that fails: module spider apptainer)" \
+      "- Or install it yourself, no admin rights needed:" \
+      "    mamba create -y -n apptainer -c conda-forge apptainer && conda activate apptainer" \
       "- If it is installed off your PATH, e.g. in a conda environment, give its full path:" \
       "    APPTAINER=/path/to/apptainer bash run_all.sh" \
       "- If your server has neither Apptainer nor Singularity, ask its administrators for Apptainer."
@@ -132,6 +136,39 @@ check_platform() {
 # GE = n x ST. Prints "n ST GE".
 fit_snapshots() {
   awk -v ge="$1" -v st="$2" 'BEGIN {n = int(ge / st + 0.5); if (n < 1) n = 1; st = int(ge / n + 0.5); printf "%.0f %.0f %.0f\n", n, st, n * st}'
+}
+
+# get_full_results: set BUNDLE to our full results, which Step 10 scores your runs next to
+# (19 MB, a file of PrinTE's release), downloading them into work/ once and checking them
+# against full_results/full_results.sha256. Steps 1 and 10 call it, so that every download is
+# done once Step 1 has run. A copy put in full_results/ is used instead (unchecked when there is
+# no checksum file). Returns 0 when BUNDLE is ready, 1 when there are none to use (FULL=1, or no
+# checksum file), 2 when they are not published, 3 when they cannot be downloaded from here,
+# 4 when they failed the checksum (a download is then deleted, so the next try fetches it again).
+BUNDLE_URL=${BUNDLE_URL:-https://github.com/cwb14/PrinTE/releases/download/v1.0.4/full_results.tar.gz}
+get_full_results() {
+  local sha=$EXAMPLE_DIR/full_results/full_results.sha256 code
+  BUNDLE=$EXAMPLE_DIR/full_results/full_results.tar.gz
+  [[ $FULL != 1 ]] || return 1
+  if [[ ! -s $sha ]]; then
+    [[ -s $BUNDLE ]] && return 0
+    return 1
+  fi
+  [[ -s $BUNDLE ]] || BUNDLE=$WORK/full_results.tar.gz
+  if [[ ! -s $BUNDLE ]]; then
+    echo "Downloading our full results for Step 10 (19 MB) from $BUNDLE_URL"
+    mkdir -p "$WORK"
+    if ! code=$(curl -fsSL --connect-timeout 30 --retry 3 -o "$BUNDLE.part" -w '%{http_code}' "$BUNDLE_URL" 2> /dev/null); then
+      rm -f "$BUNDLE.part"
+      [[ $code == 404 ]] && return 2
+      return 3
+    fi
+    mv "$BUNDLE.part" "$BUNDLE"
+  fi
+  if [[ $(sha256sum "$BUNDLE" | cut -d' ' -f1) != $(cut -d' ' -f1 "$sha") ]]; then
+    [[ $BUNDLE == "$WORK"/* ]] && rm -f "$BUNDLE"
+    return 4
+  fi
 }
 
 # start_step NN "what it does" [OUTPUT...]: go to work/, log everything to

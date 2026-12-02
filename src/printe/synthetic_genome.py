@@ -3,8 +3,14 @@
 evenly spaced intervals (genes named gene<N>). BED output is 0-based, half-open."""
 
 import argparse
+import os
 import random
 import sys
+
+# The share of A, C, G, T and N below which a CDS file is taken for protein, and the letters
+# looked at (from the start of the file).
+MIN_DNA_SHARE = 0.9
+DNA_SAMPLE = 100_000
 
 
 def parse_arguments():
@@ -57,8 +63,31 @@ def read_fasta(filepath):
             if current_seq:
                 sequences.append(''.join(current_seq).upper())
     except OSError as e:
-        sys.exit(f"Error reading CDS file: {e}")
+        sys.exit(f"Error: cannot read the CDS file {filepath}: {e.strerror or e}")
     return headers, sequences
+
+
+def size_text(bp):
+    """A length for a message: '28.6 Mb', '80 kb'."""
+    return f"{round(bp / 1e6, 1):g} Mb" if bp >= 1e6 else f"{round(bp / 1e3, 1):g} kb"
+
+
+def check_dna(name, sequences):
+    """Exit when the CDS look like protein: fewer than MIN_DNA_SHARE of the first DNA_SAMPLE
+    letters (sequences in file order, upper case) are A, C, G, T or N. Soft-masked bases and a
+    few ambiguity codes pass."""
+    seen = dna = 0
+    for seq in sequences:
+        part = seq[:DNA_SAMPLE - seen]
+        seen += len(part)
+        dna += sum(part.count(b) for b in "ACGTN")
+        if seen >= DNA_SAMPLE:
+            break
+    if seen and dna < MIN_DNA_SHARE * seen:
+        sys.exit(f"Error: -c needs coding DNA (CDS), not protein: only {100 * dna / seen:.0f}% of "
+                 f"the first {seen:,} letters of {name} are A, C, G, T or N. Give a CDS FASTA, "
+                 f"e.g. TAIR10.cds.fa.gz.")
+
 
 def distribute_cds_to_chromosomes(cds_list, chr_number):
     chr_cds = [[] for _ in range(chr_number)]
@@ -84,7 +113,8 @@ def generate_chromosome_sequence(chrom_size, cds_list, rand):
     total_cds_length = sum(len(cds) for _, cds in cds_list)
 
     if total_cds_length > chrom_size:
-        sys.exit("Error: Total length of CDS sequences exceeds chromosome size.")
+        sys.exit(f"Error: {num_cds} CDS of {total_cds_length} bp in all do not fit in a "
+                 f"chromosome of {chrom_size} bp.")
 
     # Calculate the number of random regions (num_cds + 1)
     num_regions = num_cds + 1
@@ -164,14 +194,18 @@ def main():
 
     cds_list = None
     if args.cds:
+        # PrinTE.sh passes a decompressed copy of a gzipped file, under the same base name
+        cds_name = os.path.basename(args.cds)
         original_headers, cds_seqs = read_fasta(args.cds)
         if not cds_seqs:
-            sys.exit("No CDS sequences found in the provided CDS file.")
+            sys.exit(f"Error: no sequences in the CDS file {cds_name}.")
+        check_dna(cds_name, cds_seqs)
 
         # Process -cds_num
         if args.cds_num is not None:
             if args.cds_num > len(cds_seqs):
-                print(f"Warning: Requested {args.cds_num} CDS but only {len(cds_seqs)} available. Using all available CDS.")
+                print(f"Warning: -N {args.cds_num} asks for more genes than the {len(cds_seqs):,} "
+                      f"CDS in {cds_name}. Using all available CDS.", file=sys.stderr)
                 cds_list = cds_seqs
             else:
                 cds_list = rand.sample(cds_seqs, args.cds_num)
@@ -185,7 +219,12 @@ def main():
                 target_cds_total = (desired_percent / 100) * total_size
                 available_cds_total = sum(len(seq) for seq in cds_seqs)
                 if available_cds_total < target_cds_total:
-                    print(f"Warning: Available CDS total length ({available_cds_total} bases) is less than needed for {desired_percent}% of genome size {total_size} bases ({target_cds_total} bases). Using all available CDS.")
+                    print(f"Warning: the {len(cds_seqs):,} CDS in {cds_name} hold "
+                          f"{size_text(available_cds_total)}, less than the {desired_percent:g}% "
+                          f"of the {size_text(total_size)} genome asked for with -P "
+                          f"({size_text(target_cds_total)}). Using all available CDS "
+                          f"({100 * available_cds_total / total_size:.2f}% of the genome).",
+                          file=sys.stderr)
                     cds_list = cds_seqs
                 else:
                     rand.shuffle(cds_seqs)
@@ -216,6 +255,23 @@ def main():
     remaining = total_size - chr_size * chr_number
     if remaining > 0:
         chr_sizes[-1] += remaining
+
+    # Every chromosome must hold its CDS (dealt to them in turn), with room to spare.
+    if any(sum(len(seq) for _, seq in chr_cds[i]) > chr_sizes[i] for i in range(chr_number)):
+        total_cds = sum(len(seq) for seq in cds_list)
+        if args.cds_num is not None and len(cds_list) < len(cds_seqs):
+            what = f"the {len(cds_list):,} CDS chosen with -N hold {size_text(total_cds)}"
+            fix = "set a smaller -N or a larger -sz"
+        else:
+            what = (f"the CDS file {cds_name} holds {size_text(total_cds)} of coding sequence "
+                    f"({len(cds_list):,} sequences)")
+            fix = ("set a smaller -P or a larger -sz" if args.cds_percent is not None else
+                   "set a smaller -N or a larger -sz" if args.cds_num is not None else
+                   "with neither -P nor -N every CDS is used, so set -P (e.g. -P 4, genes as 4% "
+                   "of the genome) or -N (a number of genes), or a larger -sz")
+        chroms = f" ({chr_number} chromosomes of {size_text(chr_size)})" if chr_number > 1 else ""
+        sys.exit(f"Error: {what}, which does not fit in the {size_text(total_size)} "
+                 f"genome{chroms}: {fix}.")
 
     # Prepare output file paths.
     prefix = args.out_prefix

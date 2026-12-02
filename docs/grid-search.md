@@ -85,8 +85,9 @@ seed, given with `--seed` or drawn, is saved in `search_state.json`, so every ro
 repeated. `init` refuses a folder that already holds a `search_state.json`: start each search
 in a new folder. **Choose local or SLURM:**
 
-- **Local (default).** `init` wrote `slurm_grid/submit_array.sh`. Launch this round, then hand the
-  whole loop to the orchestrator (run both under `nohup` so they survive logout):
+- **Local (default).** `init` wrote `slurm_grid/submit_array.sh`, which runs the round's runs
+  on this machine, sharing `--threads` between them and at most `--threads` at a time. Launch
+  this round, then hand the whole loop to the orchestrator (run both under `nohup` so they survive logout):
 
   ```bash
   nohup bash slurm_grid/submit_array.sh > submit.log 2>&1 &
@@ -95,7 +96,8 @@ in a new folder. **Choose local or SLURM:**
   ```
 
   `run_loop` harvests results, proposes the next batch, and launches each round itself - run
-  it from the directory containing `search_state.json` (written by `init`). It drives the
+  it from the directory containing `search_state.json` (written by `init`). When it stops at
+  `--max-rounds`, the last round it launched has been harvested and purged too. It drives the
   local and the SLURM launcher alike. Between rounds it purges the runs' intermediate files
   (`--no-purge` keeps them) but keeps what harvest and `--continue` need: the logs,
   `genome_size_trajectory.tsv`, the final generation of a completed run, every
@@ -112,14 +114,19 @@ in a new folder. **Choose local or SLURM:**
   apptainer exec printe.sif python -m printe.grid.run_loop --target-hits 200 --max-rounds 500
   ```
 
-- **SLURM.** Add `--scheduler slurm --slurm-partition <p> --slurm-cpus 48 --slurm-mem 120G
-  --slurm-time 24:00:00` to the `init` command; it writes `slurm_grid/submit_array.sbatch`, which
+- **SLURM.** Add `--scheduler slurm --slurm-partition <p> --slurm-account <account>
+  --slurm-cpus 4 --slurm-time 24:00:00` to the `init` command. These are each run's own
+  resources, not the round's. Without `--slurm-cpus`, each run asks for `--threads` cores, so
+  give a few. Without `--slurm-mem`, `init` sizes memory itself, at 4 times the largest genome a
+  run may reach plus 1 GB. `init` prints what each run will request. Give `--slurm-account`
+  when you have more than one, or the runs bill Slurm's default. it writes `slurm_grid/submit_array.sbatch`, which
   you submit with `sbatch slurm_grid/submit_array.sbatch`. When the array is larger than the
   cluster accepts at once, it also writes `slurm_grid/submit_chunks.sh`, which submits it in
   chunks, and `init` prints that command instead (the `# chunks=N` line of
   `submit_array.sbatch` records which). Then run the same
   `python -m printe.grid.run_loop` command as above on a login node, where `sbatch` and
-  `squeue` work: it submits each round and waits for it. To drive the rounds by hand instead:
+  `squeue` work: it submits each round and waits for it (`next` fits its model on at most 4
+  threads there). To drive the rounds by hand instead:
   `printe-grid harvest`, `printe-grid next`, then submit what `next` prints.
 
 ### Step 2 - re-annotate the simulated genomes
@@ -162,8 +169,8 @@ printe-score \
 # Best-fitting parameters = the row with the lowest Composite (column 20).
 (head -1 composite_matrix.tsv; tail -n +2 composite_matrix.tsv | sort -t$'\t' -k20,20g) | head
 
-# Visualize how each parameter affects the fit.
-python -m printe.grid.contour_plot --input composite_matrix.tsv
+# Visualize how each parameter affects the fit (rates on log axes).
+python -m printe.grid.contour_plot --input composite_matrix.tsv --log_params
 ```
 
 `printe-score` is `python -m printe.grid.build_composite_matrix`.
@@ -172,9 +179,10 @@ python -m printe.grid.contour_plot --input composite_matrix.tsv
   assembly (`samtools faidx real_genome.fa`; a plain FASTA also works, and `--gen-prefix` can be
   a `.fai` too) and *its* LTR-RT table, produced by the **same** re-annotation command as the simulations (so the columns match).
 - **`--gen-prefix`** must equal the FASTA filename inside each simulation directory;
-  **`--exp-tsv-name`** is the basename of the per-simulation LTR TSV inside each directory. Always
-  pass it: `scripts/discover_ltr.sh` writes `<prefix>_depth0_clean_ltr.tsv`, where the prefix is
-  the genome's name without `_final.fasta`, e.g. `gen5400000_depth0_clean_ltr.tsv`.
+  **`--exp-tsv-name`** is the basename of the per-simulation LTR TSV inside each directory.
+  Without it, `printe-score` looks for what `scripts/discover_ltr.sh` writes,
+  `<prefix>_depth0_clean_ltr.tsv`, where the prefix is the genome's name without
+  `_final.fasta` (e.g. `gen5400000_depth0_clean_ltr.tsv`). Pass it for any other name.
 - **Reading the winner:** the first four columns of the top row are your best-fit
   `insertion_rate`, `deletion_rate`, `solo_ratio`, `length_bias`. `--alphas` weights the four
   distance terms in the order LTR-RT count, LTR-RT bp, age distribution, genome size; `0 0 10 1`
@@ -184,6 +192,8 @@ python -m printe.grid.contour_plot --input composite_matrix.tsv
   table without LTR-RT ages) get the worst score, the highest Composite of the scored runs + 0.1, and
   `printe-score` lists them by reason on stderr; their `exp_genome_size` is 0. If no run can be
   scored, it writes nothing and stops.
+- **Annotation is the slow part.** `discover_ltr.sh` annotates one genome after another; LTR_peel
+  took about 9 minutes per 6 Mb genome on 8 cores, and about 25 minutes per 45 Mb genome.
 
 **The age term.** The age distance compares the run's and the reference's LTR-RT ages
 (p-distances) on a scale set by the reference alone, so every run of a search is measured on
@@ -200,6 +210,10 @@ alone fixes the bins and the scale, the same for every run.
 `contour_plot` writes pairwise contour maps of the Composite score (`contour_plot.pdf`) and
 prints a sensitivity report: each parameter's range, its range over the best 5% of runs (a
 description of those runs, not a confidence interval), and a cross-validated random-forest
-estimate of how much each parameter matters.
+estimate of how much each parameter matters, which needs at least 30 scored runs.
+`printe-grid map`, run in the search folder, draws each run's `direction` (too large, too small
+or in the band) over insertion × deletion rate, in `direction_map.pdf`. Between
+sampled settings the colour is filled in from the nearest runs, so trust the regions where
+the runs lie, marked on the map.
 
 ---

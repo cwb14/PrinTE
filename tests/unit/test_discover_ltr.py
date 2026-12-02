@@ -81,7 +81,7 @@ def test_annotates_completed_runs_and_says_why_it_skips_the_others(tmp_path):
     r = _discover(tmp_path, search)
     assert r.returncode == 0, r.stdout + r.stderr
     assert _tables(search) == [f"{RUN.format(i)}/gen5400000_depth0_clean_ltr.tsv" for i in (1, 3, 6)]
-    assert f"{RUN.format(2)}/: no gen*_final.fasta, skipping." in r.stdout
+    assert f"{RUN.format(2)}/: not finished (running or failed), skipping." in r.stdout
     assert f"{RUN.format(4)}/: stopped early, skipping." in r.stdout
     assert f"{RUN.format(5)}/: not finished (running or failed), skipping." in r.stdout
     assert f"{RUN.format(7)}/: stopped early, skipping." in r.stdout
@@ -113,8 +113,25 @@ def test_generation_still_needs_its_fasta_and_a_completed_run(tmp_path):
     assert f"{RUN.format(4)}/: stopped early, skipping." in r.stdout
     assert f"{RUN.format(5)}/: not finished (running or failed), skipping." in r.stdout
     r = _discover(tmp_path, search, GENERATION="5400000")
-    assert f"{RUN.format(2)}/: no gen5400000_final.fasta, skipping." in r.stdout
-    assert f"{RUN.format(4)}/: no gen5400000_final.fasta, skipping." in r.stdout
+    assert f"{RUN.format(2)}/: not finished (running or failed), skipping." in r.stdout
+    assert f"{RUN.format(4)}/: stopped early, skipping." in r.stdout
+    r = _discover(tmp_path, search, GENERATION="3")
+    assert f"{RUN.format(1)}/: completed, but has no gen3_final.fasta, skipping." in r.stdout
+
+
+@linux_only
+def test_a_purged_run_that_stopped_early_is_called_stopped_early(tmp_path):
+    """purge_intermediates (run_loop runs it after every round) deletes the genomes of a run
+    that stopped early: the reason it is skipped is still that it stopped early."""
+    search = tmp_path / "search"
+    _run_dir(search, 1, "Projection ...\n" + DONE)
+    _run_dir(search, 2, "Stopping at generation 2700000\n" + DONE, fastas=())
+    _run_dir(search, 3, DONE, fastas=())
+    r = _discover(tmp_path, search)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert f"{RUN.format(2)}/: stopped early, skipping." in r.stdout
+    assert f"{RUN.format(3)}/: completed, but has no gen*_final.fasta, skipping." in r.stdout
+    assert r.stdout.count("no gen*_final.fasta") == 1
 
 
 @linux_only

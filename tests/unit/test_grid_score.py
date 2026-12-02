@@ -219,6 +219,10 @@ def test_runs_without_a_score_are_listed_with_the_reason(tmp_path):
     _ref(tmp_path)
     _run(tmp_path, "1e-11", REF_AGES, log=DONE)
     unannotated = _run(tmp_path, "2e-11", None, log=DONE)
+    # a finished run with its final FASTA but no index, as the tutorial's Step 9 leaves the
+    # runs it does not re-annotate
+    unindexed = _run(tmp_path, "5e-11", None, genome=False, log=DONE)
+    (unindexed / FAI.removesuffix(".fai")).write_text(">c1\nACGT\n")
     stopped = _run(tmp_path, "3e-11", None, genome=False, log=STOPPED)
     running = _run(tmp_path, "4e-11", None, genome=False, log="Pipeline started at Tue\n")
     r = _score(tmp_path, *ARGS)
@@ -229,15 +233,19 @@ def test_runs_without_a_score_are_listed_with_the_reason(tmp_path):
         return any(d.name in line and why in line for line in lines)
 
     assert said(unannotated, "not re-annotated") and not said(unannotated, "stopped early")
+    assert said(unindexed, "not re-annotated")
     assert said(stopped, "stopped early")
     assert said(running, "not finished")
-    assert len(_rows(tmp_path)) == 4
+    assert len(_rows(tmp_path)) == 5
 
 
 def test_a_fai_gen_prefix_names_the_table_after_the_fasta(tmp_path):
+    """Without --exp-tsv-name, the table is the one scripts/discover_ltr.sh writes."""
+    assert bcm.default_tsv_name("gen100_final.fasta.fai") == "gen100_depth0_clean_ltr.tsv"
+    assert bcm.default_tsv_name("gen100_final.fasta") == "gen100_depth0_clean_ltr.tsv"
     _ref(tmp_path)
     for ins in ("1e-11", "2e-11"):
-        _table(_run(tmp_path, ins) / "gen100_ltr_r1_kmer2ltr_dedup", REF_AGES)
+        _table(_run(tmp_path, ins) / "gen100_depth0_clean_ltr.tsv", REF_AGES)
     args = list(ARGS)
     i = args.index("--exp-tsv-name")
     del args[i:i + 2]
@@ -253,3 +261,19 @@ def test_score_help_names_the_current_tools():
     assert "_depth0_clean_ltr.tsv" in flat and "LTR_peel" in flat
     assert "Kmer2LTR_TSD_class_purge" not in flat and "ltrharvest" not in flat
     assert "(default: rms)" in flat
+
+
+def test_score_in_a_folder_without_runs_names_the_pattern_and_the_folder(tmp_path):
+    _ref(tmp_path)
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    r = subprocess.run([sys.executable, "-m", "printe.grid.build_composite_matrix",
+                        "--ref-tsv", str(tmp_path / "ref.tsv"),
+                        "--ref-fasta", str(tmp_path / "ref.fa.fai")],
+                       cwd=empty, capture_output=True, text=True)
+    assert r.returncode == 1
+    assert r.stderr.strip() == (
+        "ERROR: no folder matches --pattern "
+        "'insertion_rates_*_deletion_rates_*_solo_ratio_*_length_bias_*' in "
+        f"{empty.resolve()}. Run printe-score in the folder that holds the run folders "
+        "(insertion_rates_*), or pass --pattern '<search folder>/insertion_rates_*'.")

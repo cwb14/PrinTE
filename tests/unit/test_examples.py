@@ -1,6 +1,7 @@
 """The Arabidopsis tutorial (examples/arabidopsis): its scripts parse, hold no
 machine-specific paths, carry the tutorial's settings, its plots render, and its
 page (README.md) shows each step in one layout with the scripts' real commands."""
+import hashlib
 import json
 import os
 import re
@@ -554,11 +555,11 @@ def test_tutorial_finds_apptainer_by_path_or_uses_singularity(tmp_path):
     full.chmod(0o755)
     by_path = _check_platform(_platform_bin(tmp_path, runners=()), APPTAINER=str(full))
     assert by_path.returncode == 0, by_path.stderr
-    assert f"passed: {full} exec -B" in by_path.stdout
+    assert f"passed: env -u LD_PRELOAD {full} exec -B" in by_path.stdout
     (tmp_path / "platform_bin").rename(tmp_path / "used")
     singularity = _check_platform(_platform_bin(tmp_path, runners=("singularity",)))
     assert singularity.returncode == 0, singularity.stderr
-    assert "passed: singularity exec -B" in singularity.stdout
+    assert "passed: env -u LD_PRELOAD singularity exec -B" in singularity.stdout
 
 
 def test_tutorial_names_missing_standard_tools(tmp_path):
@@ -792,19 +793,66 @@ def test_step10_refuses_full_results_made_for_another_target(tmp_path):
     assert not (ex / "work" / "score").exists()
 
 
+def _fake_curl_404(tmp_path):
+    """A curl that answers like GitHub for a release file not attached (yet): HTTP 404, exit 22."""
+    curl = tmp_path / "fakebin" / "curl"
+    curl.parent.mkdir(exist_ok=True)
+    curl.write_text("#!/bin/sh\nprintf 404\necho 'curl: (22) The requested URL returned error: 404' >&2\nexit 22\n")
+    curl.chmod(0o755)
+
+
 @linux_only
-def test_step10_stops_when_full_results_cannot_be_downloaded(tmp_path):
+@pytest.mark.parametrize("why", ["unpublished", "offline"])
+def test_step10_scores_your_own_search_when_full_results_cannot_be_had(tmp_path, why):
+    """Before a release attaches the file (404), or without internet, the step does not fail at
+    the end of a long run: it scores your own search and says why, and how to add ours."""
     ex = _example_copy(tmp_path)
     _scoring_inputs(ex, THREE_RUNS)
     (ex / "full_results").mkdir()
     (ex / "full_results" / "full_results.sha256").write_text("0" * 64 + "  full_results.tar.gz\n")
-    r = subprocess.run(["bash", str(ex / "steps" / "10_score.sh")], capture_output=True, text=True,
-                       env=_fake_env(tmp_path, BUNDLE_URL=f"file://{tmp_path}/no_such_file.tar.gz"))
+    env = _fake_env(tmp_path, BUNDLE_URL=f"file://{tmp_path}/no_such_file.tar.gz")
+    if why == "unpublished":
+        _fake_curl_404(tmp_path)
+    r = subprocess.run(["bash", str(ex / "steps" / "10_score.sh")], capture_output=True, text=True, env=env)
     out = r.stdout + r.stderr
-    assert r.returncode == 1, out
-    assert "could not download our full results" in out and "FULL=1" in out
-    assert not (ex / "work" / "score").exists()
+    assert r.returncode == 0, out
+    assert "scores your own search alone" in out and "ERROR" not in out and "curl:" not in out
+    assert ("not published" in out) == (why == "unpublished")
+    assert ("rm -rf work/score && bash run_all.sh --from 10" in out) == (why == "offline")
+    assert len((ex / "work" / "score" / "composite_full.tsv").read_text().splitlines()) == 4
     assert not list((ex / "work").glob("full_results.tar.gz*"))
+
+
+@linux_only
+@pytest.mark.parametrize("case, code", [("ready", 0), ("full1", 1), ("no_checksum", 1),
+                                        ("unpublished", 2), ("offline", 3), ("bad_checksum", 4)])
+def test_get_full_results_says_what_happened(tmp_path, case, code):
+    ex = _example_copy(tmp_path)
+    bundle = tmp_path / "served.tar.gz"
+    bundle.write_bytes(b"our full results")
+    digest = hashlib.sha256(bundle.read_bytes()).hexdigest()
+    if case != "no_checksum":
+        (ex / "full_results").mkdir()
+        (ex / "full_results" / "full_results.sha256").write_text(
+            ("0" * 64 if case == "bad_checksum" else digest) + "  full_results.tar.gz\n")
+    url = f"file://{tmp_path}/no_such_file.tar.gz" if case == "offline" else f"file://{bundle}"
+    env = _fake_env(tmp_path, BUNDLE_URL=url, FULL="1" if case == "full1" else "0")
+    if case == "unpublished":
+        _fake_curl_404(tmp_path)
+    r = subprocess.run(["bash", "-c", f'source "{ex}/config.sh"; get_full_results; echo "rc=$? $BUNDLE"'],
+                       capture_output=True, text=True, env=env)
+    assert f"rc={code} " in r.stdout, r.stdout + r.stderr
+    got = ex / "work" / "full_results.tar.gz"
+    assert got.exists() == (case == "ready")      # a download that failed or was bad is not kept
+    if case == "ready":
+        assert r.stdout.strip().endswith(str(got))
+    assert not list((ex / "work").glob("*.part"))
+
+
+def test_step1_downloads_full_results_for_step10():
+    text = (EX / "steps" / "01_get_genomes.sh").read_text()
+    assert "get_full_results" in text
+    assert "get_full_results" in (EX / "steps" / "10_score.sh").read_text()
 
 
 @linux_only
@@ -1219,3 +1267,128 @@ def test_readme_step9_lines_come_from_our_log():
             i += 1
         assert i < len(log), f"Step 9: not in expected/log_excerpts.txt, or out of order: {line}"
         i += 1
+
+
+# ---- step 00 with a stand-in apptainer and curl: an image that is published is pulled,
+# PrinTE's image that is not yet published is built from the checkout, and every other
+# failure says why in plain words
+
+STEP00_APPTAINER = """#!/usr/bin/env bash
+echo "$*" >> "$CALLS"
+case $1 in
+  pull)  [[ -n ${PULL_FAILS:-} ]] && { echo "FATAL:   $PULL_FAILS" >&2; exit 255; }
+         echo image > "$3" ;;
+  build) [[ -n ${BUILD_FAILS:-} ]] && { echo "FATAL:   $BUILD_FAILS" >&2; exit 255; }
+         [[ -n ${NO_NEWUIDMAP:-} && $* != *--ignore-subuid* ]] &&
+           { echo "FATAL:   newuidmap was not found in PATH" >&2; exit 255; }
+         echo "WARNING: 'nodev' mount option set on /tmp" >&2
+         echo "built in $PWD from ${*: -1}" >> "$CALLS"; echo image > "${*: -2:1}" ;;
+  exec)  echo "PrinTE 9.9.9" ;;
+  inspect) echo "org.opencontainers.image.revision abc123" ;;
+esac
+"""
+# A registry that holds every image unless MISSING names it, or that cannot be reached.
+STEP00_CURL = """#!/usr/bin/env bash
+[[ -n ${OFFLINE:-} ]] && exit 6
+url=${*: -1}
+case $url in
+  *token*) echo '{"token":"t"}' ;;
+  *) if [[ -n ${MISSING:-} && $url == *"$MISSING"* ]]; then echo 404; else echo 200; fi ;;
+esac
+"""
+
+
+def _step00(tmp_path, in_checkout=True, version="1.0.4", **extra):
+    """Run step 00 on a fresh copy of the tutorial, inside a stand-in checkout of PrinTE
+    VERSION, or on its own. Returns (result, tutorial folder, apptainer calls)."""
+    root = tmp_path / "PrinTE"
+    ex = root / "examples" / "arabidopsis"
+    shutil.copytree(EX, ex, ignore=shutil.ignore_patterns("work", "*.sif", "full_results"))
+    if in_checkout:
+        (root / "containers").mkdir()
+        (root / "containers" / "printe.def").write_text("Bootstrap: docker\n")
+        (root / "src" / "printe").mkdir(parents=True)
+        (root / "src" / "printe" / "__init__.py").write_text(f'__version__ = "{version}"\n')
+    bindir = tmp_path / "fakebin"
+    bindir.mkdir()
+    for name, body in (("apptainer", STEP00_APPTAINER), ("curl", STEP00_CURL)):
+        (bindir / name).write_text(body)
+        (bindir / name).chmod(0o755)
+    calls = tmp_path / "calls"
+    calls.touch()
+    env = {"PATH": f"{bindir}:/usr/bin:/bin", "HOME": os.environ.get("HOME", "/tmp"),
+           "CALLS": str(calls), **extra}
+    r = subprocess.run(["bash", str(ex / "steps" / "00_get_tools.sh")], capture_output=True,
+                       text=True, env=env)
+    # Each step sends everything to its log and the terminal, both on stdout.
+    return r.returncode, r.stdout + r.stderr, ex, calls.read_text()
+
+
+def _printe_tag():
+    return re.search(r"^PRINTE_IMAGE=\S+:(\S+)$", (EX / "config.sh").read_text(), re.M).group(1)
+
+
+@linux_only
+def test_step00_pulls_published_images(tmp_path):
+    rc, out, ex, calls = _step00(tmp_path)
+    assert rc == 0, out
+    assert calls.count("pull --force") == 2 and "build" not in calls
+    assert (ex / "printe.sif").exists() and (ex / "ltr_peel.sif").exists()
+    assert "LTR_peel commit: abc123" in out
+
+
+@linux_only
+def test_step00_builds_printe_from_the_checkout_when_its_image_is_unpublished(tmp_path):
+    rc, out, ex, calls = _step00(tmp_path, version=_printe_tag(), MISSING="printe/manifests")
+    assert rc == 0, out
+    assert "has no published image yet" in out
+    assert f"built in {tmp_path / 'PrinTE'} from containers/printe.def" in calls
+    assert calls.count("pull --force") == 1, "only LTR_peel's image should be pulled"
+    assert "FATAL" not in out
+    assert (ex / "printe.sif").exists()
+    # the build's chatter, warnings included, goes only to the step's log
+    assert "nodev" not in out and "nodev" in (ex / "work" / "logs" / "00.log").read_text()
+    assert "tail -f work/logs/00.log" in out
+
+
+@linux_only
+@pytest.mark.parametrize("in_checkout, version", [(False, None), (True, "0.0.1")])
+def test_step00_explains_an_unpublished_image_it_cannot_build(tmp_path, in_checkout, version):
+    rc, out, ex, calls = _step00(tmp_path, in_checkout=in_checkout, version=version,
+                           MISSING="printe/manifests")
+    assert rc == 1
+    assert "is not published" in out and "not a" in out and "PRINTE_SIF=" in out
+    assert "pull" not in calls and "build" not in calls
+    assert not (ex / "printe.sif").exists()
+
+
+@linux_only
+def test_step00_points_to_the_login_node_when_the_registry_is_unreachable(tmp_path):
+    rc, out, ex, _ = _step00(tmp_path, OFFLINE="1", PULL_FAILS="dial tcp: lookup ghcr.io: no such host")
+    assert rc == 1
+    assert "could not reach ghcr.io" in out and "--until 00" in out
+    assert not (ex / "printe.sif").exists()
+
+
+@linux_only
+def test_step00_names_the_cache_folders_when_the_disk_fills(tmp_path):
+    rc, out, ex, _ = _step00(tmp_path, PULL_FAILS="write /home/u/.apptainer/cache/x: disk quota exceeded")
+    assert rc == 1
+    assert "disk filled up" in out and "APPTAINER_CACHEDIR" in out
+
+
+@linux_only
+def test_step00_explains_a_failed_build(tmp_path):
+    rc, out, _, _ = _step00(tmp_path, version=_printe_tag(), MISSING="printe/manifests",
+                      BUILD_FAILS="while running %post section: exit status 1")
+    assert rc == 1
+    assert "stopped while building PrinTE's image" in out and "issues" in out
+    assert "while running %post section" in out    # the end of the build's output is shown
+
+
+@linux_only
+def test_step00_retries_the_build_without_subuid_when_newuidmap_is_missing(tmp_path):
+    rc, out, ex, calls = _step00(tmp_path, version=_printe_tag(), MISSING="printe/manifests",
+                                 NO_NEWUIDMAP="1")
+    assert rc == 0, out
+    assert "--ignore-subuid" in calls and (ex / "printe.sif").exists()

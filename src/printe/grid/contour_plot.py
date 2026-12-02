@@ -32,6 +32,7 @@ Example usage:
 """
 
 import argparse
+import sys
 from pathlib import Path
 
 import matplotlib
@@ -187,6 +188,18 @@ def parse_args():
     )
 
     return parser.parse_args()
+
+
+def missing_columns_message(path, missing, metric, columns):
+    """One line on a table that lacks the columns contour_plot draws: which it needs and
+    which file has them (training_data.tsv goes to printe-grid map instead)."""
+    msg = (f"contour_plot: error: {path} has no {', '.join(missing)} column(s). It needs "
+           f"insertion_rate, deletion_rate, solo_ratio, length_bias and the --metric column "
+           f"({metric}), as printe-score writes them (its --output, e.g. composite_matrix.tsv).")
+    if {"ins", "del", "direction"} <= set(columns):
+        msg += (" This looks like printe-grid harvest's training_data.tsv: printe-grid map "
+                "draws its runs' direction over insertion x deletion rate.")
+    return msg
 
 
 def imputed_mask(df):
@@ -380,7 +393,8 @@ def main():
     # Basic checks
     missing_cols = [c for c in (all_param_cols + [args.metric]) if c not in df_raw.columns]
     if missing_cols:
-        raise ValueError(f"Column(s) {missing_cols} not found in input file.")
+        sys.exit(missing_columns_message(args.input, missing_cols, args.metric,
+                                         list(df_raw.columns)))
 
     # Convert relevant columns to numeric (handles strings like '0.1e-12')
     df = df_raw.copy()

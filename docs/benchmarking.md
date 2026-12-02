@@ -35,7 +35,10 @@ tutorial's 45 Mb ancestor, which is 30% TE fragments.
 
 ## 1. Simulate a genome
 
+In a new, empty folder (PrinTE writes its files into the folder you run it from):
+
 ```bash
+mkdir bench && cd bench
 printe --burnin_only -sz 100Mb -cn 1 -P 4 -itp 10
 ```
 
@@ -57,17 +60,18 @@ generations, for 30,000 generations:
 printe -f burnin.fasta -b burnin.bed -cl lib_clean.fa -F 1e-9,1e-9 -ge 30000 -st 10000
 ```
 
-It took 28 s and left 669 intact LTR-RTs, about 2,300 solo-LTRs and 378 TEs nested in genes
+`-cl lib_clean.fa` reuses the TE library that step 1 processed and left in this folder. It
+took 28 s and left 555 intact LTR-RTs, about 2,400 solo-LTRs and 411 TEs nested in genes
 or other TEs. Annotate `gen30000_final.fasta` and use `gen30000_final.bed` as the answer key. `-F`
 sets the insertion and deletion rates per bp per generation; raise them, or `-ge`, for a more
-crowded genome. On this genome, trust recall more than precision: see
+crowded genome. Expect lower scores on this genome: LTR_peel scored an F1 of 0.88 here
+(precision 0.89, recall 0.87), against 0.97 on the fresh one. See
 [Reading the score](#reading-the-score).
 
 ## 2. Run your tool
 
 Run your tool on `burnin.fasta` (or `gen30000_final.fasta`) exactly as you run it on real
-genomes. For LTR_peel, the tool we use (Linux with Apptainer; on a cluster, run it as a batch
-job with 8 cores and 16 GB of memory, see [On a cluster](install.md#on-a-cluster)):
+genomes. For LTR_peel, the tool we use (Linux with Apptainer):
 
 ```bash
 apptainer pull ltr_peel.sif docker://ghcr.io/cwb14/ltr_peel:sha-fa36482    # once; a few minutes
@@ -75,6 +79,11 @@ cp "$(python -m printe.paths TAIR10.pep.fa.gz)" .                         # prot
 ./ltr_peel.sif --genome burnin.fasta --proteins TAIR10.pep.fa.gz \
     --max-rounds 1 --no-plots --threads 8 --out_prefix burnin
 ```
+
+It took 3.7 min with 8 threads and 8.5 GB of memory on this genome. On a cluster, run the last
+command as a batch job from this folder, e.g.
+`sbatch -c 8 --mem=16G -t 1:00:00 --wrap './ltr_peel.sif --genome burnin.fasta ...'`; the
+download also needs about 5 GB of memory, so run it on the login node or in a job that size.
 
 With PrinTE's container, copy the proteins out of the image instead:
 `apptainer exec printe.sif cat "$(apptainer exec printe.sif python -m printe.paths TAIR10.pep.fa.gz)" > TAIR10.pep.fa.gz`.
@@ -95,7 +104,7 @@ step 4. From other formats:
 awk -F'\t' '$3 ~ /LTR_retrotransposon$/ {print $1 ":" $4 ".." $5}' my_tool.gff3 > calls.pass
 
 # From a BED, which counts from 0: add 1 to each start.
-awk -F'\t' '!/^#/ {print $1 ":" $2+1 ".." $3}' my_tool.bed > calls.pass
+awk -F'\t' '!/^(#|track|browser)/ {print $1 ":" $2+1 ".." $3}' my_tool.bed > calls.pass
 ```
 
 `printe-benchmark` also reads SCN files: 12 or more columns, with start and end in the first
@@ -110,28 +119,25 @@ printe-benchmark -pass_scn burnin_depth0_clean_ltr.tsv -bed burnin.bed --printe-
 ```
 
 With the container, put `./printe.sif` in front: `./printe.sif printe-benchmark ...`. For
-LTR_peel on the tutorial's simulated ancestor
-([Step 7](../examples/arabidopsis/README.md#step-7-check-ltr_peel-on-the-simulated-ancestor)),
-it printed the following; on this page's genome the counts differ (it has 1,317 intact
-LTR-RTs):
+LTR_peel on the genome of step 1, it printed:
 
 ```text
-Subset BED via --printe-intact: 1393 intact LTR-RT entries
-Overlapping entries: 1319 (1319 unique)        [TP: 1319 predicted-side / 1319 truth-side]
-Entries unique to SCN/PASS file: 10        [FP]
-Entries unique to BED file: 74        [FN]
+Subset BED via --printe-intact: 1317 intact LTR-RT entries
+Overlapping entries: 1248 (1248 unique)        [TP: 1248 predicted-side / 1248 truth-side]
+Entries unique to SCN/PASS file: 20        [FP]
+Entries unique to BED file: 69        [FN]
 
-Precision = 0.9925   (TP_pred 1319 / predictions 1329)
-Recall    = 0.9469   (TP_truth 1319 / truths 1393)   [= sensitivity]
-F1        = 0.9691
-FDR       = 0.0075   (1 - precision)
+Precision = 0.9842   (TP_pred 1248 / predictions 1268)
+Recall    = 0.9476   (TP_truth 1248 / truths 1317)   [= sensitivity]
+F1        = 0.9656
+FDR       = 0.0158   (1 - precision)
 ```
 
 ## Reading the score
 
-- **Precision** = real calls / all calls. 0.9925 means fewer than 1 call in 100 is false (FP);
+- **Precision** = real calls / all calls. 0.9842 means about 2 calls in 100 are false (FP);
   FDR is 1 − precision.
-- **Recall** = true elements found / all true elements. 0.9469 means about 5 in 100 were missed
+- **Recall** = true elements found / all true elements. 0.9476 means about 5 in 100 were missed
   (FN).
 - **F1** = 2 × precision × recall / (precision + recall), high only when both are.
 - **`-r 0.9`**: a call is a hit when it and a true element each cover at least 90% of the
@@ -140,15 +146,23 @@ FDR       = 0.0075   (1 - precision)
 - **`--printe-intact`** scores against the intact LTR-RTs only, so a tool that looks for whole
   LTR-RTs is not blamed for skipping genes, fragments and solo-LTRs. It counts only LTR-RTs in
   one piece: one that another TE has split in two is left out of the answer key, so a call on it
-  scores as false. A fresh genome has no split elements; on an evolved one, precision reads low
-  for a tool that finds them, so check its false calls (below) before you judge it.
-- **Rule of thumb:** an F1 of about 0.9 or more at `-r 0.9` makes a tool you can build on.
+  scores as false. A fresh genome has no split elements; on an evolved one, some of a tool's
+  false calls are such elements, so check them (below) before you judge it.
+- **Rule of thumb:** an F1 of about 0.9 or more at `-r 0.9`, on a fresh genome (step 1), makes a
+  tool you can build on.
   Below that, look at what it misses and makes up, and improve the annotation before you
   interpret any result that rests on it.
 
-**See the mistakes.** Add `-print unique-bed` to list the true LTR-RTs your tool missed, or
-`-print unique-input` to list its false calls (add `| cut -f1` to see only where they are). Load them into a genome browser next to
-`burnin.fasta` and `burnin.bed` to see what tripped it up.
+**See the mistakes.** Save the true LTR-RTs your tool missed, as a BED, and its false calls:
+
+```bash
+printe-benchmark -pass_scn calls.pass -bed burnin.bed --printe-intact -r 0.9 -print unique-bed > missed.bed
+printe-benchmark -pass_scn calls.pass -bed burnin.bed --printe-intact -r 0.9 -print unique-input > false_calls.txt
+```
+
+The scores still print on the terminal. Load `missed.bed` into a genome browser next to
+`burnin.fasta` and `burnin.bed` to see what tripped your tool up; the first column of
+`false_calls.txt` says where each false call is.
 
 ## Other TE classes
 
@@ -161,7 +175,7 @@ grep '#DNA/Helitron' burnin.bed > truth_helitron.bed
 printe-benchmark -pass_scn calls.pass -bed truth_helitron.bed -r 0.9
 ```
 
-The class names are those of the TE library's headers, listed in `ratios.tsv`
-([Bundled files](simulator.md#bundled-files)). Score other classes on a fresh genome
+The class names are those of the TE library's headers. To list those in your answer key,
+with their counts: `cut -f4 burnin.bed | grep -o '#[^~;]*' | sort | uniq -c`. Score other classes on a fresh genome
 (step 1): in an evolved one, a TE line also names the TE it sits in (`...;NESTED_IN:...`), so
 this `grep` catches TEs nested inside the class as well.

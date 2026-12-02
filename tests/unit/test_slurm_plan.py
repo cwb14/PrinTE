@@ -259,3 +259,97 @@ def test_init_slurm_submit_submits_every_chunk(tmp_path, monkeypatch):
         time.sleep(0.2)
     assert [c[:2] for c in _calls(tmp_path)] == [["0", "0-2"], ["3", "0-2"], ["6", "0-0"]]
     assert max(c[2] for c in _calls(tmp_path)) <= 3
+
+
+# ---- what each task asks for, and why --------------------------------------------------------------
+
+def test_several_accounts_warn_only_when_no_account_is_given(tmp_path, monkeypatch):
+    _stand_ins(tmp_path, monkeypatch, assoc="lab|normal|normal|\nother|high|high|")
+    profile = si.probe_cluster(None, timeout_s=5)
+    warned = [w for w in sb.plan_sbatch(profile, _request()).warnings_out if "2 accounts" in w]
+    assert warned and "pass --slurm-account" in warned[0]
+    plan = sb.plan_sbatch(profile, _request(account="lab"))
+    assert "#SBATCH --account=lab" in plan.directives
+    assert not any("accounts" in w for w in plan.warnings_out + plan.header_comments)
+
+
+def test_a_cap_from_slurm_cpus_is_not_called_a_node_limit():
+    node = si.ClusterProfile(slurm_available=True, node_cpus=128)
+    plan = sb.plan_sbatch(node, _request(threads=250, cpus_per_task=48))
+    assert plan.cpus_per_task == 48 and not any("clamp" in w for w in plan.warnings_out)
+    assert "48 CPU(s) (--slurm-cpus)" in sb.describe_request(plan)
+    plan = sb.plan_sbatch(node, _request(threads=250))
+    assert plan.cpus_per_task == 128
+    assert plan.warnings_out == ["cpus-per-task clamped from 250 (--threads) to 128, the CPUs "
+                                 "of the partition's smallest node"]
+    plan = sb.plan_sbatch(si.ClusterProfile(node_cpus=128, max_cpus_per_node=64),
+                          _request(threads=250, cpus_per_task=100))
+    assert plan.warnings_out[-1] == ("cpus-per-task clamped from 100 (--slurm-cpus) to 64, "
+                                     "the partition's MaxCPUsPerNode")
+
+
+@pytest.mark.parametrize("mxgs, margin, gib", [
+    (6_080_574, 0.1, 2),            # a 6 Mb genome: 1 GB plus a little
+    (215_863_286, 0.1, 2),          # Arabidopsis: 0.95 GB + 1 GB
+    (2_500_000_000, 0.1, 12),       # 2.75 Gb * 4 = 10.2 GiB + 1 GiB
+])
+def test_run_memory_is_four_times_the_largest_genome_plus_1_gb(mxgs, margin, gib):
+    args = Namespace(mxgs=mxgs, stop_margin=margin, fasta=None)
+    assert sb.run_memory_gib(args) == gib
+
+
+def test_run_memory_counts_a_starting_genome_larger_than_the_band(tmp_path):
+    fasta = tmp_path / "g.fa"
+    with open(fasta, "wb") as fh:          # 400 MiB on disk, sparse: a large starting genome
+        fh.truncate(400 * 2**20)
+    args = Namespace(mxgs=1000, stop_margin=0.1, fasta=str(fasta))
+    assert sb.run_memory_gib(args) == 3     # 4 * 400 MiB = 1.56 GiB, + 1 GiB, rounded up
+    assert sb.run_memory_gib(Namespace(mxgs=None, fasta=str(fasta))) is None
+
+
+def test_memory_is_sized_from_the_genome_unless_slurm_mem_is_given():
+    node = si.ClusterProfile(slurm_available=True, node_cpus=128, node_mem_mib=257400)
+    plan = sb.plan_sbatch(node, _request(threads=64, run_mem_gib=2))
+    assert "#SBATCH --mem=2G" in plan.directives          # not 64 CPUs' share, 118 GB
+    said = sb.describe_request(plan)
+    assert said.startswith("[SLURM] Each array task requests 64 CPU(s) (--threads), 2G memory "
+                           "(sized from --mxgs: 4 x the largest genome a run may reach, plus "
+                           "1 GB) and 24:00:00 walltime (--slurm-time); 7 task(s), at most 7 "
+                           "at once.")
+    assert "--slurm-cpus 4" in said                       # a run seldom uses 64 CPUs
+    plan = sb.plan_sbatch(node, _request(threads=64, run_mem_gib=2, mem="8G", cpus_per_task=4))
+    assert "#SBATCH --mem=8G" in plan.directives and "#SBATCH --cpus-per-task=4" in plan.directives
+    assert "8G memory (--slurm-mem)" in sb.describe_request(plan)
+    assert "--slurm-cpus 4 asks" not in sb.describe_request(plan)
+    plan = sb.plan_sbatch(node, _request(threads=4))      # no size band known: the node's share
+    assert "#SBATCH --mem=7400" in plan.directives
+    assert "7400 MiB memory (the node's memory per CPU)" in sb.describe_request(plan)
+
+
+def test_a_run_larger_than_the_node_is_named(tmp_path):
+    node = si.ClusterProfile(slurm_available=True, node_cpus=8, node_mem_mib=16000)
+    plan = sb.plan_sbatch(node, _request(run_mem_gib=40))
+    assert any("may need 40G, more than the 16000 MiB" in w for w in plan.warnings_out)
+
+
+def test_the_written_script_requests_the_genomes_memory_and_says_so(tmp_path, capsys):
+    sbatch = tmp_path / "slurm_grid" / "submit_array.sbatch"
+    write_slurm_array_script(sbatch, _args(slurm_no_probe=True, threads=64),
+                             tmp_path / "combos.tsv", n_tasks=3, runner_script=tmp_path / "r.py")
+    assert "#SBATCH --mem=2G" in sbatch.read_text()
+    assert "[SLURM] Each array task requests 64 CPU(s) (--threads), 2G memory" in capsys.readouterr().out
+
+
+
+def test_memory_is_sized_from_a_gzipped_genomes_uncompressed_length(tmp_path, monkeypatch):
+    # A gzipped FASTA is far smaller on disk than the genome it holds: size from its content.
+    import gzip
+    fa = tmp_path / "start.fa.gz"
+    with gzip.open(fa, "wb") as out:
+        out.write(b">chr1\n")
+        for _ in range(30):
+            out.write(b"A" * 1_000_000)
+    assert fa.stat().st_size < 1_000_000
+    assert sb.genome_bytes(fa) >= 30_000_000
+    monkeypatch.setattr(sb, "genome_bytes", lambda path: 3_000_000_000)
+    assert sb.run_memory_gib(Namespace(mxgs=1, stop_margin=0.0, fasta=str(fa))) == 13

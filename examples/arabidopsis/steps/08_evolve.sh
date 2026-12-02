@@ -65,7 +65,8 @@ for run in insertion_rates_*; do
   status=$(run_status "$run/pipeline.log" 2>/dev/null) || status=running_or_failed   # no log yet
   if [[ $status == running_or_failed ]]; then rm -rf "$run"; fi
 done
-# Run all settings at once, THREADS shared between them (runs that already finished are skipped)
+# Run the settings, THREADS shared between them and at most THREADS at a time (runs that
+# already finished are skipped)
 $PRINTE bash slurm_grid/submit_array.sh
 
 if [[ $FULL == 1 ]]; then

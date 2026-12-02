@@ -16,12 +16,15 @@ may list one; if not, or if it is older, put it in an environment of its own:
 Then, from any directory:
 
 ```bash
+export PATH="$PATH:$(dirname "$CONDA_EXE")"    # so the pipeline's own tasks find conda
 nextflow run cwb14/PrinTE -profile test,conda
 ```
 
 That pulls the pipeline from GitHub, so you do not need to clone anything. It runs the
 **simulate** path end to end on the bundled test fixtures in a couple of minutes: burn-in,
-then two generations. CI runs the same thing on every push as `-profile test,local`, and
+then two generations, on the machine you launch it from. The first run in a folder also
+builds PrinTE's conda environment (about 3 GB, a few minutes) in `work/conda`; to build it
+once for every folder, `export NXF_CONDA_CACHEDIR=$SCRATCH/nxf-conda` first. CI runs the same thing on every push as `-profile test,local`, and
 runs the **sweep** path end to end on the same fixtures, with LTR-RT tables planted where
 annotation would put them.
 
@@ -112,12 +115,32 @@ nextflow run . -profile singularity,slurm \
     -process.queue mypartition -process.clusterOptions '-A myaccount'
 ```
 
+Download the image once on the login node first, into a folder Nextflow reuses. The download
+needs about 5 GB of memory, which a small batch job running Nextflow does not have:
+
+```bash
+export NXF_SINGULARITY_CACHEDIR=$SCRATCH/nxf-sif
+mkdir -p $NXF_SINGULARITY_CACHEDIR
+apptainer pull $NXF_SINGULARITY_CACHEDIR/ghcr.io-cwb14-printe-1.0.4.img docker://ghcr.io/cwb14/printe:1.0.4
+```
+
 ### Resources and retries
 
 Processes carry `process_low`, `process_medium`, or `process_high` labels; the ceilings
 live in `nf/conf/base.config`. A task that exits with one of the out-of-memory or interruption
 codes listed there is retried up to twice, with two and then three times the label's memory. See
 [Troubleshooting](troubleshooting.md#how-much-memory-do-i-need) for what to budget.
+
+The ceilings are generous (`SIMULATE` asks for 16 cores and 64 GB), and a cluster that bills
+by memory charges for all of it. Most genomes need far less, about 4 times their size. Lower
+the ceilings with a file of your own, passed as `-c my.config`:
+
+```groovy
+process {
+    withLabel: process_medium { cpus = 4; memory = { 6.GB * task.attempt } }
+    withLabel: process_high   { cpus = 4; memory = { 6.GB * task.attempt } }
+}
+```
 
 `-resume` works as usual. Because `SIMULATE` is keyed on the parameter combination,
 adding combinations to a sweep re-runs only the new ones.

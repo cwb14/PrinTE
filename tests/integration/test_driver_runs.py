@@ -346,7 +346,9 @@ def test_a_failed_size_check_stops_the_run(tmp_path, built_mutator):
     err, log = text(run / "pipeline.error"), text(run / "pipeline.log")
     assert "failing on purpose" in err, err[-2000:]
     assert "Error running project_terminal for generation 100 (exit 1)" in err, err[-2000:]
-    assert "Error running project_terminal for generation 100" in p.stdout, p.out[-2000:]
+    # the terminal names the step and shows why it failed
+    assert "Error running project_terminal for generation 100 (exit 1):" in p.stderr, p.out[-2000:]
+    assert "RuntimeError: project_terminal stand-in: failing on purpose" in p.stderr, p.out[-2000:]
     assert "Pipeline completed at" not in log
     assert (run / "gen100_final.lib").is_file() and not (run / "gen200_final.fasta").exists()
 
@@ -497,9 +499,8 @@ def test_a_corrupt_gzip_stops_the_run(rundir, burnin_run):
                "-r", "tiny_ratios.tsv", *FIXED, *RUN, "-ge", "100")
     assert p.returncode != 0
     # the start is checked before any work, gzipped files as they are
-    assert "Error: start.fa.gz: cannot decompress it" in p.out, p.out
-    assert "Error: start.fa.gz: cannot decompress it" in text(rundir / "pipeline.error")
-    assert not (rundir / "gen100_final.fasta").exists()
+    assert "Error: start.fa.gz: cannot decompress it" in p.stderr, p.out
+    assert not (rundir / "pipeline.log").exists() and not (rundir / "gen100_final.fasta").exists()
 
 
 # --- paths with spaces -----------------------------------------------------------------
@@ -945,10 +946,9 @@ def test_a_malformed_start_bed_is_refused_before_any_work(rundir, burnin_run):
     p = printe(rundir, "-f", "start.fa", "-b", "my start.bed", "-cl", "tiny_TE.lib", "-r",
                "tiny_ratios.tsv", *FIXED, *RUN, "-ge", "100")
     assert p.returncode != 0
-    err = text(rundir / "pipeline.error")
-    assert "my start.bed:3: need 0 <= start < end" in err, err[-1500:]
-    assert "-out_prefix gen0_newte" not in text(rundir / "pipeline.log")
-    assert not list(rundir.glob("gen0_*"))
+    assert "my start.bed:3: need 0 <= start < end" in p.stderr, p.out[-1500:]
+    # refused before the logs, like any mistake on the command line
+    assert not (rundir / "pipeline.log").exists() and not list(rundir.glob("gen0_*"))
 
 
 def test_a_later_generation_of_an_earlier_run_starts_a_new_run_at_generation_0(tmp_path):

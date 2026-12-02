@@ -17,7 +17,7 @@ For the clade fit, the user supplies: genome FASTAs and a dated tree (tip names 
 names), the two tips whose ancestor is rebuilt, the target species, generation time, mutation
 rate, the target's CDS % and TE-fragment %, and a protein FASTA. Settings go in
 `examples/arabidopsis/config.sh`. The bundled CDS holds 28.6 Mb, so an ancestor whose size ×
-CDS % exceeds that gets fewer genes than asked (a warning in `pipeline.log` only).
+CDS % exceeds that gets fewer genes than asked (a `Using all available CDS` warning).
 `config.sh` has no CDS setting: a larger CDS FASTA goes in as `-c <file>` on the `printe`
 line of `steps/06_burnin.sh`.
 
@@ -30,6 +30,10 @@ line of `steps/06_burnin.sh`.
   the image must be launched through it (`printe-grid init` prints that command).
 - Clusters: the login node only for checks; runs as Slurm jobs (`docs/install.md#on-a-cluster`
   has a template). LTR_peel needs ~9 GB of memory.
+- No published image for the checkout's version (unreleased code; `apptainer pull` says
+  `manifest unknown`): `make apptainer` builds it from the checkout without root. The
+  tutorial's Step 0 does this itself. The release file of our full results is missing too
+  until the release: Step 10 then scores the user's own search alone, which is expected.
 - Source: `mamba env create -f environment.yml && conda activate PrinTE && pip install -e .`.
   The first evolution run builds `ltr_mutator` with the environment's compiler and OpenMP
   (Homebrew's libomp is used only outside the conda environment); `--burnin_only` does not.

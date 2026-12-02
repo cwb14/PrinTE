@@ -6,7 +6,11 @@ Per chromosome (each with its own random stream, burnin.insert[chromosome] of th
      chromosome length) or -p_intact/-p_frag percent of the chromosome in TE bases. Each
      draw picks a superfamily by the -TE_ratio weights (renormalized over the superfamilies
      the library has) and then a record of the library uniformly within it (uniformly over
-     all records without -TE_ratio); names may repeat, each record is a candidate.
+     all records without -TE_ratio); names may repeat, each record is a candidate. A
+     library the weights cannot draw from (no record of a superfamily with a row, or with
+     a positive weight in a column drawn from) stops the run; library superfamilies with no
+     row while rows have no record draw a warning (often one superfamily under two names,
+     as Dfam's Ty3 and Ty1 for Gypsy and Copia).
      An intact TE is mutated by a divergence drawn from the decay model (-k, -Mmax) or the
      -mutation_bins (LTR-RTs with ~LTRlen: 3' LTR against 5' LTR; other TEs: whole
      element) and carries its superfamily's TSD; a fragment keeps 10-50% of one end of a
@@ -375,13 +379,11 @@ def parse_mutation_bins(file_path):
         sys.exit(f"Error: cannot read mutation bin file {file_path}: {e.strerror or e}")
 
     if not bins:
-        print(f"Error: Mutation bin file {file_path} contained no valid rows.")
-        sys.exit(1)
+        sys.exit(f"Error: Mutation bin file {file_path} contained no valid rows.")
 
     total = sum(b['freq'] for b in bins)
     if total <= 0:
-        print(f"Error: Mutation bin frequencies in {file_path} sum to zero or negative.")
-        sys.exit(1)
+        sys.exit(f"Error: Mutation bin frequencies in {file_path} sum to zero or negative.")
 
     # Normalize and build cumulative distribution
     cum = 0.0
@@ -791,8 +793,7 @@ def main(argv=None):
 
     provided = [args.n_intact, args.p_intact, args.n_frag, args.p_frag]
     if not any(v for v in provided):
-        print("Error: You must provide at least one of -n_intact, -p_intact, -n_frag, or -p_frag.")
-        sys.exit(1)
+        sys.exit("Error: You must provide at least one of -n_intact, -p_intact, -n_frag, or -p_frag.")
     if any(v is not None and v < 0 for v in provided):
         sys.exit("Error: -n_intact, -p_intact, -n_frag and -p_frag must be >= 0.")
     if args.m < 1:
@@ -816,8 +817,7 @@ def main(argv=None):
     print("Reading genome FASTA file...")
     genome_dict = parse_fasta(args.genome, "-genome")
     if not genome_dict:
-        print("Error: Genome FASTA file is empty or improperly formatted.")
-        sys.exit(1)
+        sys.exit(f"Error: the genome FASTA {args.genome} holds no sequence.")
     print(f"Loaded {len(genome_dict)} chromosome(s) from genome.")
 
     print("Reading TE FASTA file...")
@@ -833,8 +833,7 @@ def main(argv=None):
     for why, n in sorted(skipped.items()):
         print(f"warning: {args.TE}: skipped {n} record(s) with {why}", file=sys.stderr)
     if not te_records:
-        print("Error: TE FASTA file is empty or improperly formatted.")
-        sys.exit(1)
+        sys.exit(f"Error: the TE library {args.TE} holds no usable sequence.")
     print(f"Loaded {len(te_records)} TE sequence(s).")
 
     info, by_family, warned = [], {}, set()
@@ -851,6 +850,7 @@ def main(argv=None):
             print(f"Warning: TSD length not defined for TE class '{fam[0]}' and superfamily "
                   f"'{fam[1]}'. Using default TSD length of {_cc.DEFAULT_TSD}.")
 
+    need_intact = bool(args.n_intact or args.p_intact)
     need_fragmented = bool(args.n_frag or args.p_frag)
     intact_weights = frag_weights = None
     if args.TE_ratio:
@@ -859,8 +859,18 @@ def main(argv=None):
         except (OSError, _cc.RatiosError) as e:
             sys.exit(f"Error reading TE ratios file: {e}")
         if need_fragmented and any(r.frag is None for r in rows):
-            print("Error: Fragmented insertions requested but TE_ratio file lacks 'fragmented_frequency' column.")
-            sys.exit(1)
+            sys.exit(f"Error: fragmented insertions were asked for, but the ratios file "
+                     f"{args.TE_ratio} has no 4th column of fragmented weights.")
+        # A library the ratios cannot draw from stops here; library superfamilies without a
+        # row while rows lack a library member (one superfamily under two names) warn.
+        found = _cc.library_ratio_check(
+            {f: len(ix) for f, ix in by_family.items()}, rows, args.TE, args.TE_ratio,
+            [c for c, on in (("intact", need_intact), ("frag", need_fragmented)) if on])
+        if found:
+            fatal, message = found
+            if fatal:
+                sys.exit(message)
+            print(message, file=sys.stderr)
         intact_weights, miss_i = ratio_weights(rows, "intact", by_family)
         missing = set(miss_i)
         if need_fragmented:
@@ -870,11 +880,6 @@ def main(argv=None):
             print(f"warning: TE_ratio families with no member in the TE library (weights "
                   f"renormalized over the others): {', '.join(fam_str(f) for f in sorted(missing))}",
                   file=sys.stderr)
-        for kind, w in (("intact", intact_weights), ("fragmented", frag_weights)):
-            if w is None and (kind == "intact" or need_fragmented):
-                print(f"warning: no TE_ratio family with a positive {kind} weight has a member in "
-                      f"the TE library; {kind} TEs are drawn uniformly from the library.",
-                      file=sys.stderr)
         print("TE ratio weights (normalized):")
         for key, weight in (intact_weights or {}).items():
             print(f"  intact {key[0]} {key[1]}: {weight:.4f}")
@@ -1030,7 +1035,7 @@ def main(argv=None):
                 stat_file.write(stat_message + "\n")
             print(f"Statistics also written to {args.stat_out}.")
         except OSError as e:
-            print(f"Error writing statistics to {args.stat_out}: {e}")
+            sys.exit(f"Error: cannot write the statistics file {args.stat_out}: {e.strerror or e}")
     return 0
 
 

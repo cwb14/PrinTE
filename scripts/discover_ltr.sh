@@ -71,6 +71,13 @@ if (( ${#runs[@]} == 0 )); then
 fi
 
 for d in "${runs[@]}"; do
+  # The run's status first: once a search is purged, a run that stopped early has no
+  # genome left, and the reason to skip it is that it stopped early.
+  case "$(run_status "$d")" in
+    completed) ;;
+    stopped_early) echo "  $d: stopped early, skipping."; continue ;;
+    *) echo "  $d: not finished (running or failed), skipping."; continue ;;
+  esac
   # Default to the last generation this directory actually produced, so the same
   # command works across runs with different --generation_end.
   if [[ -n "$GENERATION" ]]; then
@@ -79,14 +86,9 @@ for d in "${runs[@]}"; do
     fasta=$(ls "$d"gen*_final.fasta 2>/dev/null | sort -V | tail -1 | xargs -r basename) || true
   fi
   if [[ -z "$fasta" || ! -f "$d$fasta" ]]; then
-    echo "  $d: no ${fasta:-gen*_final.fasta}, skipping."
+    echo "  $d: completed, but has no ${fasta:-gen*_final.fasta}, skipping."
     continue
   fi
-  case "$(run_status "$d")" in
-    completed) ;;
-    stopped_early) echo "  $d: stopped early, skipping."; continue ;;
-    *) echo "  $d: not finished (running or failed), skipping."; continue ;;
-  esac
 
   prefix="${fasta%_final.fasta}"
   if [[ -s "$d${prefix}_depth0_clean_ltr.tsv" ]]; then

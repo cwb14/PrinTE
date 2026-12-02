@@ -65,7 +65,8 @@ printe --version
 You should see `PrinTE 1.0.4`. Run `conda activate PrinTE` in every new terminal.
 
 **On a Linux server or cluster with [Apptainer](https://apptainer.org)** (check with
-`apptainer --version`; on a cluster, run `module load apptainer` first), download the
+`apptainer --version`; if it is missing,
+`mamba create -y -n apptainer -c conda-forge apptainer && conda activate apptainer` installs it without admin rights), download the
 container image instead, a single file that holds PrinTE and everything it needs:
 
 ```bash

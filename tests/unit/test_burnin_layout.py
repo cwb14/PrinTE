@@ -390,3 +390,119 @@ def test_unreadable_burnin_inputs_give_a_one_line_error(tmp_path, which):
     lines = [ln for ln in p.stderr.splitlines() if ln.strip()]
     named = {"-genome": "-genome adir", "-TE": "-TE adir", "-bed": "gene BED adir"}[which]
     assert len(lines) == 1 and named in lines[0] and "Traceback" not in p.stderr, p.stderr
+
+
+# ---- inputs that used to give a wrong burn-in, or an error that named no option --------
+
+AMINO_ACIDS = "ACDEFGHIKLMNPQRSTVWY"
+
+
+def backbone(d, cds, *extra, size="100kb", chroms=1):
+    return run_module("printe.synthetic_genome", d, "-cds", cds, "-out_prefix", "b",
+                      "-chr_number", chroms, "-size", size, "-seed", 1, *extra, check=False)
+
+
+def test_a_protein_fasta_given_as_cds_is_refused(tmp_path):
+    rnd = random.Random(8)
+    write_fasta(tmp_path / "pep.fa", {f"AT1G{i:05d}.1": "M" + random_seq(299, rnd, AMINO_ACIDS)
+                                      for i in range(40)})
+    p = backbone(tmp_path, "pep.fa", "-cds_percent", 4)
+    assert p.returncode != 0
+    assert p.stderr.startswith("Error: -c needs coding DNA (CDS), not protein"), p.stderr
+    assert "pep.fa" in p.stderr and "TAIR10.cds.fa.gz" in p.stderr, p.stderr
+    assert p.stderr.count("\n") == 1, p.stderr
+    assert not (tmp_path / "b.fa").exists()
+
+
+def test_cds_with_lowercase_and_a_few_ambiguity_codes_is_accepted(tmp_path):
+    rnd = random.Random(9)
+    seqs = {f"cds{i}": random_seq(290, rnd).lower() + "NNRYKMSWNN" for i in range(40)}
+    write_fasta(tmp_path / "cds.fa", seqs)
+    p = backbone(tmp_path, "cds.fa", "-cds_percent", 4)
+    assert p.returncode == 0, p.stderr
+    assert p.stderr == ""
+
+
+@pytest.mark.parametrize("extra, fix", [((), "set -P (e.g. -P 4"), (("-cds_num", 70), "smaller -N")])
+def test_cds_that_do_not_fit_say_how_much_and_which_option_to_set(tmp_path, extra, fix):
+    # 80 CDS of 1 kb (80 kb) in a 50 kb genome: with neither -P nor -N every CDS is used
+    rnd = random.Random(10)
+    write_fasta(tmp_path / "cds.fa", {f"cds{i}": random_seq(1000, rnd) for i in range(80)})
+    p = backbone(tmp_path, "cds.fa", *extra, size="50kb", chroms=2)
+    assert p.returncode != 0
+    msg = p.stderr
+    assert msg.startswith("Error: ") and msg.count("\n") == 1, msg
+    assert ("80 kb" if not extra else "70 kb") in msg and "50 kb genome" in msg, msg
+    assert fix in msg and "-sz" in msg, msg
+    assert not (tmp_path / "b.fa").exists()
+
+
+def test_using_all_the_cds_says_so_on_stderr(tmp_path):
+    # asked for more genes than the file holds, PrinTE uses them all: a Warning: line, which
+    # PrinTE.sh shows on the terminal
+    rnd = random.Random(11)
+    write_fasta(tmp_path / "cds.fa", {f"cds{i}": random_seq(300, rnd) for i in range(10)})
+    for extra in (("-cds_num", 20), ("-cds_percent", 50)):
+        p = backbone(tmp_path, "cds.fa", *extra)
+        assert p.returncode == 0, p.stderr
+        warn = p.stderr.splitlines()
+        assert len(warn) == 1 and warn[0].startswith("Warning: ") and "all" in warn[0], p.stderr
+
+
+def dfam_library(d, lib, rename=(("LTR/Gypsy", "LTR/Ty3"), ("LTR/Copia", "LTR/Ty1"))):
+    out = {}
+    for name, seq in lib.items():
+        for old, new in rename:
+            name = name.replace(old, new)
+        out[name] = seq
+    write_fasta(d / "dfam.fa", out)
+
+
+def test_library_superfamilies_without_a_ratios_row_warn_with_the_renames(world):
+    # newer Dfam names the LTR-RTs Ty3 and Ty1: the burn-in would finish with no LTR-RT
+    d, lib = world
+    dfam_library(d, lib)
+    p = burnin(d, 4, "300kb", 8, "-n_intact", 40, lib="dfam.fa")
+    warns = [ln for ln in p.stderr.splitlines() if ln.startswith("Warning:")]
+    assert len(warns) == 1, p.stderr
+    w = warns[0]
+    assert "8 of the 16 sequences" in w and "dfam.fa" in w and "r.tsv" in w, w
+    assert "LTR/Ty1 (4)" in w and "LTR/Ty3 (4)" in w, w
+    assert "rename Ty3 to Gypsy and Ty1 to Copia" in w and "-r" in w, w
+
+
+def test_a_library_superfamily_the_ratios_leave_out_on_purpose_is_not_a_warning(world):
+    # every ratios row has a member: a library superfamily without a row is left out by
+    # design (as the bundled library's LTR/Ty3 with the bundled ratios)
+    d, lib = world
+    lib["Extra1#LTR/Ty3~LTRlen:300"] = lib[next(k for k in lib if "Gypsy" in k)]
+    write_fasta(d / "lib2.fa", lib)
+    p = burnin(d, 4, "300kb", 8, "-n_intact", 40, lib="lib2.fa")
+    assert "Warning:" not in p.stderr, p.stderr
+
+
+@pytest.mark.parametrize("ratios, said", [
+    ("LTR\tGypsy\t1\t1\nLTR\tCopia\t1\t1\n", "none of the 8 sequences"),
+    ("LTR\tTy3\t0\t0\nLTR\tTy1\t0\t0\n", "intact weight 0"),
+], ids=["no_row", "zero_weight"])
+def test_a_library_the_ratios_cannot_draw_from_is_refused(world, ratios, said):
+    d, lib = world
+    dfam_library(d, {k: v for k, v in lib.items() if "LTR/" in k})
+    (d / "r3.tsv").write_text(ratios)
+    p = burnin(d, 4, "300kb", 8, "-n_intact", 40, lib="dfam.fa", ratios="r3.tsv", check=False)
+    assert p.returncode != 0
+    err = [ln for ln in p.stderr.splitlines() if ln.startswith("Error:")]
+    assert len(err) == 1 and said in err[0] and "dfam.fa" in err[0] and "-r" in err[0], p.stderr
+    assert not (d / "burnin.fasta").exists()
+
+
+def test_the_bundled_library_and_ratios_match(repo):
+    import gzip
+
+    from printe import cutpaste_common as cc
+    from printe.paths import config_file
+    with gzip.open(repo / "data" / "maize_rice_arab_curated_TE.lib.gz", "rt") as fh:
+        counts = Counter(cc.parse_family(ln[1:].split()[0]) for ln in fh if ln.startswith(">"))
+    for ratios in ("ratios.tsv", "ratios_ltr_only.tsv"):
+        rows = cc.read_ratios(config_file(ratios))
+        assert cc.library_ratio_check(counts, rows, "lib.fa", ratios) is None, ratios

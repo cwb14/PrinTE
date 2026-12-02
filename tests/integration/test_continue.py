@@ -125,10 +125,12 @@ def test_a_run_resumed_from_fasta_and_bed_equals_the_run_done_in_one_go(tmp_path
         shutil.copy(source / "burnin.fasta", d / "start.fa")
         shutil.copy(source / "burnin.bed", d / "start.bed")
         runs[name] = d
-    start = ("-f", "start.fa", "-b", "start.bed")
+    # the starting genome, with the options of GENOME a run from it reads (not the burn-in's)
+    start = ("-f", "start.fa", "-b", "start.bed", "-cl", "tiny_TE.lib", "-r", "cp_ratios.tsv",
+             "-t", "2", "-s", "7")
     bound = ("-mxgs", "1G")  # a bound no run reaches: its size anchor is generation 0
-    run_printe(runs["straight"], *start, *GENOME, *EVOLVE, *bound, "-ge", "300")
-    run_printe(runs["resumed"], *start, *GENOME, *EVOLVE, *bound, "-ge", "100")
+    run_printe(runs["straight"], *start, *EVOLVE, *bound, "-ge", "300")
+    run_printe(runs["resumed"], *start, *EVOLVE, *bound, "-ge", "100")
     # resumed without --fasta/--bed: the run state names the starting genome
     run_printe(runs["resumed"], *GENOME, *EVOLVE, *bound, "-ge", "300", "--continue")
     assert_same_outputs(runs["straight"], runs["resumed"])

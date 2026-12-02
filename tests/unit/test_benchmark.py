@@ -1,4 +1,5 @@
 """printe-benchmark (printe.util.bedtools): overlap scoring of PASS/SCN calls against a BED."""
+import gzip
 import re
 import subprocess
 import sys
@@ -201,3 +202,93 @@ def test_indexed_best_match_equals_the_all_pairs_search(seed):
         got = bedtools.best_matches(calls, truths, r)
         want = brute_force_matches(calls, truths, r)
         assert (got[0], got[1], dict(got[2])) == want, (seed, r)
+
+
+# ---- output a user can load, and mistakes that would otherwise score silently -------------
+
+def test_unique_bed_writes_a_loadable_bed_and_the_summary_to_stderr(tmp_path):
+    missed = bed_line("chr1", 999, 1200, "MISSED#LTR/Gypsy")
+    proc = run(tmp_path, "chr1:100..200\n", bed_line("chr1", 99, 200) + missed,
+               "-r", "0.9", "-print", "unique-bed")
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout == missed
+    assert "Recall    = 0.5000" in proc.stderr
+
+
+def test_unique_input_writes_the_false_calls_as_given(tmp_path):
+    proc = run(tmp_path, "chr1:100..200\tLTR_peel_cols\nchr1:9000..9100\tmore\n",
+               bed_line("chr1", 99, 200), "-r", "0.9", "-print", "unique-input")
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout == "chr1:9000..9100\tmore\n"
+    assert "Precision = 0.5000" in proc.stderr
+
+
+def test_warns_when_no_call_is_on_a_sequence_of_the_answer_key(tmp_path):
+    proc = run(tmp_path, "Chr1:100..200\n", bed_line("chr1", 99, 200), "-r", "0.9")
+    assert proc.returncode == 0, proc.stderr
+    assert "Chr1" in proc.stderr and "chr1" in proc.stderr and "rename" in proc.stderr
+
+
+def test_no_warning_when_the_sequence_names_match(tmp_path):
+    proc = run(tmp_path, "chr1:5000..5100\n", bed_line("chr1", 99, 200), "-r", "0.9")
+    assert "rename" not in proc.stderr
+
+
+def test_track_and_browser_lines_are_not_calls(tmp_path):
+    calls = "track name=mytool:1..\nbrowser position chr1:1-100\nchr1:100..200\n"
+    proc = run(tmp_path, calls, bed_line("chr1", 99, 200), "-r", "0.9")
+    assert proc.returncode == 0, proc.stderr
+    assert overlap_counts(proc.stdout) == (1, 1)
+
+
+def test_a_first_record_that_is_neither_pass_nor_scn_is_quoted(tmp_path):
+    proc = run(tmp_path, "\n# header\nmy call at chr1 100 200\n", bed_line("chr1", 99, 200))
+    assert proc.returncode != 0
+    assert "line 3" in proc.stderr and "my call at chr1 100 200" in proc.stderr
+
+
+@pytest.mark.parametrize("r", ["90", "-0.1", "1.5", "nan"])
+def test_r_outside_0_to_1_is_refused_with_the_fraction_to_write(tmp_path, r):
+    # -r 90 meant 90%: as a fraction it can never be reached, so every call would score false
+    proc = run(tmp_path, "chr1:100..200\n", bed_line("chr1", 99, 200), "-r", r)
+    assert proc.returncode != 0
+    assert proc.stderr.startswith("Error: -r") and "-r 0.9" in proc.stderr, proc.stderr
+    assert proc.stderr.count("\n") == 1, proc.stderr
+    assert "Overlapping entries" not in proc.stdout
+
+
+@pytest.mark.parametrize("which", ["calls", "bed", "both"])
+@pytest.mark.parametrize("suffix", [".gz", ""])
+def test_gzipped_inputs_are_read_whatever_their_name(tmp_path, which, suffix):
+    pred, bed = tmp_path / "calls.pass.list", tmp_path / "truth.bed"
+    texts = {pred: "chr1:100..200\nchr1:9000..9100\n", bed: bed_line("chr1", 99, 200)}
+    args = {}
+    for path, text in texts.items():
+        if which == "both" or (path == pred) == (which == "calls"):
+            path = path.with_name(path.name + suffix)
+            with gzip.open(path, "wt") as fh:
+                fh.write(text)
+        else:
+            path.write_text(text)
+        args["pred" if "calls" in path.name else "bed"] = path
+    for intact in ((), ("--printe-intact",)):
+        proc = subprocess.run([sys.executable, "-m", "printe.util.bedtools", "-pass_scn",
+                               str(args["pred"]), "-bed", str(args["bed"]), "-r", "0.9", *intact],
+                              capture_output=True, text=True)
+        assert proc.returncode == 0, proc.stderr
+        assert overlap_counts(proc.stdout) == (1, 1)
+        assert "Precision = 0.5000" in proc.stdout
+
+
+@pytest.mark.parametrize("flag", ["-pass_scn", "-bed"])
+def test_a_binary_input_is_named_not_a_traceback(tmp_path, flag):
+    pred, bed = tmp_path / "calls.pass.list", tmp_path / "truth.bed"
+    pred.write_text("chr1:100..200\n")
+    bed.write_text(bed_line("chr1", 99, 200))
+    bad = pred if flag == "-pass_scn" else bed
+    bad.write_bytes(b"\x89PNG\r\n\x1a\n\xff\xfe\x00\x01binary")
+    proc = subprocess.run([sys.executable, "-m", "printe.util.bedtools", "-pass_scn", str(pred),
+                           "-bed", str(bed)], capture_output=True, text=True)
+    assert proc.returncode != 0
+    assert "Traceback" not in proc.stderr, proc.stderr
+    assert proc.stderr.startswith(f"Error: {bad}"), proc.stderr

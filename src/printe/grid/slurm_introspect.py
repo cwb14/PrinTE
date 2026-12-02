@@ -31,6 +31,7 @@ class ClusterProfile:
     max_array_size: int | None = None
     max_submit_jobs: int | None = None
     account: str | None = None
+    accounts: list[str] = field(default_factory=list)   # every account the user may bill
     qos: str | None = None
     select_type: str | None = None
     warnings: list[str] = field(default_factory=list)
@@ -174,6 +175,7 @@ def _discover_accounts(profile: "ClusterProfile", timeout_s: int) -> None:
     # format=Account,QOS,DefaultQOS,MaxSubmitJobs; one row per association
     rows = [(ln.split("|") + ["", "", "", ""])[:4] for ln in out.splitlines() if ln.strip()]
     accounts = sorted({r[0].strip() for r in rows if r[0].strip()})
+    profile.accounts = accounts  # with several, plan_sbatch warns unless --slurm-account chose one
     if len(accounts) == 1:
         profile.account = accounts[0]
         profile.provenance["account"] = "sacctmgr show assoc (the user's only account)"
@@ -181,10 +183,6 @@ def _discover_accounts(profile: "ClusterProfile", timeout_s: int) -> None:
         if len(default_qos) == 1:
             profile.qos = default_qos.pop()
             profile.provenance["qos"] = "sacctmgr show assoc (DefaultQOS)"
-    elif len(accounts) > 1:
-        profile.warnings.append(
-            f"{len(accounts)} accounts ({', '.join(accounts)}): --account and --qos left to "
-            "SLURM's defaults; pass --slurm-account to choose one.")
     limits = [v for v in (_to_int(r[3]) for r in rows) if v]
     if limits:
         profile.max_submit_jobs = min(limits)

@@ -30,8 +30,9 @@ it takes and how to read your result.
 
 - **A Linux server or cluster with [Apptainer](https://apptainer.org)** (or Singularity),
   which runs the two container images (single files that hold a program and all it needs):
-  PrinTE, with R and samtools, and LTR_peel, which finds LTR-RTs. On a cluster you may need
-  `module load apptainer` first. The tutorial does not run on macOS or Windows; `run_all.sh`
+  PrinTE, with R and samtools, and LTR_peel, which finds LTR-RTs. Check with
+  `apptainer --version`; if it is missing,
+  `mamba create -y -n apptainer -c conda-forge apptainer && conda activate apptainer` installs it without admin rights. The tutorial does not run on macOS or Windows; `run_all.sh`
   checks this first and stops, changing nothing, if something is missing.
 - **16 or more cores and about 10 GB of memory** (LTR_peel peaked at 8.7 GB in our tests).
 - **About 12 GB of free disk**: 2.2 GB for the images, 1.7 GB for Steps 0–7, and about 8 GB
@@ -68,6 +69,15 @@ bash run_all.sh
 ```
 
 To keep it running after you log out, start it as `nohup bash run_all.sh > run_all.log 2>&1 &`.
+On a cluster, submit it as a job instead, since login nodes are not for long runs (add
+`-A <account> -p <partition>` if your cluster asks for them):
+
+```bash
+sbatch -c 16 --mem=16G -t 8:00:00 -o run_all.log --wrap 'bash run_all.sh'
+```
+
+Steps 0 and 1 download everything the tutorial needs. If your compute nodes have no internet
+access, run `bash run_all.sh --until 01` on the login node first, then submit the job.
 
 - Rerunning `bash run_all.sh` carries on where it stopped. A step whose output exists is
   skipped, and a step keeps its output under a temporary name until it succeeds, so a
@@ -135,11 +145,11 @@ Downloads the two container images, pinned to exact versions so you run the same
 bash steps/00_get_tools.sh
 ```
 
-It runs the following, keeping each image under a temporary name until it is complete:
+It runs the following for each image, PrinTE's and then LTR_peel's, keeping each under a
+temporary name until it is complete:
 
 ```bash
-$APPTAINER pull --force "$PRINTE_SIF.tmp" "docker://$PRINTE_IMAGE"
-$APPTAINER pull --force "$LTR_PEEL_SIF.tmp" "docker://$LTR_PEEL_IMAGE"
+$APPTAINER pull --force "$sif.tmp" "docker://$image"
 $PRINTE printe --version
 ```
 
@@ -155,6 +165,9 @@ LTR_peel commit: fa364825c8a7310e97aa607aabdc5795ddd4e26a
 - `printe.sif` and `ltr_peel.sif`, about 1.1 GB each, now sit in this folder; a rerun keeps
   them.
 - LTR_peel is pinned by its commit, `fa36482`, so you run exactly the code we tested.
+- If this version of PrinTE has no published image yet (a checkout newer than the latest
+  release), the step builds one from the checkout instead, in about 20 minutes, and says so.
+  The build's output, with warnings that are normal, goes only to `work/logs/00.log`.
 - Lines from Apptainer that start with `INFO:`, such as `fuse2fs not found`, are harmless.
 
 **For your species**
@@ -168,7 +181,8 @@ give its full path: `APPTAINER=/path/to/apptainer bash run_all.sh`.
 
 Downloads *A. thaliana* chromosome 4 and, from each of four relatives, the two chromosomes that
 together match it (its orthologs). Each species gets one FASTA file, `work/genomes/<tip>.fa`,
-checked against the checksums in [data/accessions.tsv](data/accessions.tsv).
+checked against the checksums in [data/accessions.tsv](data/accessions.tsv). It also downloads
+our full results, which Step 10 scores your runs next to, so that no later step needs internet.
 
 **Run**
 
@@ -778,8 +792,8 @@ $PRINTE python -m printe.grid.purge_intermediates --run-dir . --execute
 ```
 
 `init` spreads `N_INIT` settings evenly over the ranges (`N_RUNS`, here 10) and writes a launcher;
-`submit_array.sh` runs them all at once on this machine, sharing `THREADS` (no cluster is
-needed, despite the folder's name); `harvest` sorts the runs; and `purge_intermediates` deletes
+`submit_array.sh` runs them on this machine, sharing `THREADS` and at most `THREADS` at a time,
+here all 10 at once (no cluster is needed, despite the folder's name); `harvest` sorts the runs; and `purge_intermediates` deletes
 the genomes saved along the way.
 
 **You'll see**
@@ -932,10 +946,11 @@ did not annotate also gets the worst score.
 bash steps/10_score.sh
 ```
 
-It first downloads our full results (19 MB) once, from PrinTE's v1.0.4 release, and checks them
-against [full_results/full_results.sha256](full_results/full_results.sha256); a failed check
-stops the step. Then it scores and plots in `work/score/`; `$RUNS` is `full`, the folder our
-results are unpacked into:
+It uses our full results (19 MB, from PrinTE's v1.0.4 release), which Step 1 downloaded and
+checked against [full_results/full_results.sha256](full_results/full_results.sha256). If Step 1
+could not, this step tries again. Without them (not published yet, or no internet), it scores
+your own search alone and says so. It scores and plots in `work/score/`; `$RUNS` is `full`, the
+folder our results are unpacked into:
 
 ```bash
 $PRINTE printe-score --pattern "$RUNS/insertion_rates_*" --ref-tsv ../ltr/${TARGET}_depth0_clean_ltr.tsv --ref-fasta ../genomes/${TARGET}.fa.fai \
@@ -1130,9 +1145,9 @@ printf 'species\taccession\tsequence_md5\n' > data/accessions.tsv
    results for any other target. Set `FULL=1`: Step 8 then searches wide ranges in rounds until
    200 runs land in the size band ([Step 8](#step-8-evolve-the-ancestor-toward-chis)). A full
    search needs at least 30 runs in its first round, the fewest it learns from, so round 0 runs
-   `N_RUNS` or 30 settings, whichever is more. With fewer than 30 `THREADS`, those 30 runs
-   still start together, one thread each, so round 0 can use up to 30 cores. Each later round
-   runs `N_RUNS` new settings, which start together and split `THREADS` between them, so set
+   `N_RUNS` or 30 settings, whichever is more. With fewer than 30 `THREADS`, those 30 runs take
+   one thread each and run `THREADS` at a time, the rest starting as others finish. Each later
+   round runs `N_RUNS` new settings, which split `THREADS` between them, so set
    `N_RUNS` to `THREADS` to give each run one thread: we ran 100 per round on 100 threads.
    Step 9 then finds the LTR-RTs in every genome on target, and Step 10 scores them all. Read
    [What the fit tells you](#what-the-fit-tells-you) before you trust the rates.
