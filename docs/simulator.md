@@ -64,13 +64,13 @@ start it from. Run `printe` on its own for a short menu, or `printe -h` for ever
   printe -f genome.fasta -b genome.bed -i my_TE.lib -F 1e-9,1e-9 -ge 20000 -st 10000
   ```
 
-- **Reuse the processed TE library.** The first run in a directory processes the TE library
-  (`=== TE Library Processing ===` in the log): PrinTE compares every TE in the library against
-  itself to work out how old each one is, and it only has to do that once. For the bundled
-  library this takes seconds: the whole first recipe took 16 s on an Apple M2 Pro laptop (peak
-  memory 0.6 GB) and 46-47 s on AMD EPYC Linux servers. A large library of your own can take
-  minutes. PrinTE writes the result as `lib_clean.fa` in the run's folder, so pass that
-  back on every later run (copy it, or give its path) and the step is skipped entirely:
+- **Reuse the processed TE library.** Every run starts by processing the TE library
+  (`=== TE Library Processing ===` in the log), and in a short run that is most of the run
+  time. For the bundled library it takes seconds on a laptop (the whole first recipe ran in
+  16 s on an Apple M2 Pro, peak memory 0.6 GB) and one to two minutes on a cluster login node
+  that limits your cores. A large library of your own can take longer. PrinTE writes the
+  result as `lib_clean.fa` in the run's folder. Pass it back with `-cl` on later runs,
+  `--continue` included, and the step is skipped:
 
   ```bash
   printe --burnin_only -sz 100Mb -cn 1 -P 4 -itp 10 -cl lib_clean.fa
@@ -98,8 +98,9 @@ any log is written. [Troubleshooting](troubleshooting.md) covers the common ones
 
 A PrinTE run has two phases:
 
-- **Phase 1 - burn-in.** Build a starting genome: a synthetic genome seeded with genes and TEs.
-  Skipped if you supply your own genome (`--fasta`/`--bed`) or resume a run (`--continue`).
+- **Phase 1 - burn-in.** Build a starting genome: a synthetic genome seeded with genes and TEs
+  (the paper's Synthetic Genome Mode). Skipped if you supply your own genome (`--fasta`/`--bed`,
+  the paper's Custom Genome Mode) or resume a run (`--continue`).
 - **Phase 2 - generation loop.** For each step: *mutate* the whole genome for the step's
   generations, *insert* new TEs, *mutate the new TEs* for the part of the step after their
   insertion (a decay-sampled window: the earliest insertion of the step gets the longest),
@@ -107,7 +108,7 @@ A PrinTE run has two phases:
   from that library, so new copies carry the mutations of their source element. Each step
   writes `gen<N>_final.{fasta,bed,lib}`.
 
-PrinTE models both **copy-and-paste** (Type 1) and **cut-and-paste** (Type 2) transposition.
+PrinTE models both **copy-and-paste** and **cut-and-paste** transposition.
 Families flagged `cutpaste` in the `transposition` column of `ratios.tsv` never copy
 themselves. Instead, each intact member a step deletes is re-inserted, from its own family,
 in the next step. Real cut-and-paste transposons do not always conserve copy number, so
@@ -151,8 +152,8 @@ PrinTE's burn-in is flexible enough to mimic the composition of almost any real 
    2. `superfamily`
    3. `weight` of **intact** TE
    4. `weight` of **fragmented** TE
-   5. `transposition` (optional) - `cutpaste` for conserved Type 2 DNA transposons; blank or
-      `copypaste` for Type 1 (the default).
+   5. `transposition` (optional) - `cutpaste` for cut-and-paste DNA transposons; blank or
+      `copypaste` for copy-and-paste TEs (the default).
 
    ```text
    # class   superfamily   intact   fragmented   transposition
@@ -320,7 +321,7 @@ chr1  1857719  1859314  tuteh_AC183372_584#LTR/unknown~LTRlen:126;CUT_BY:Os2721#
 chr1  1859314  1859734  Os2721#DNAnona/hAT;NESTED_IN:tuteh_AC183372_584#LTR/unknown~LTRlen:126  CTTCCG  +  e20000.7
 chr1  1859740  1860355  tuteh_AC183372_584#LTR/unknown~LTRlen:126;CUT_BY:Os2721#DNAnona/hAT     CATTC   +  e0.41
 chr1  1862094  1863435  TE_00016444_FRAG#MITE/DTA                                               NA      -  e0.42
-chr1  1869245  1869502  anysaf_AC211487_11211#LTR/Ty3~LTRlen:257_SOLO                           GCGCG   -  e10000.12
+chr1  1869245  1869502  anysaf_AC211487_11211#LTR/Gypsy~LTRlen:257_SOLO                         GCGCG   -  e10000.12
 ```
 
 - `Os2721#DNAnona/hAT` is **nested inside** `tuteh_AC183372_584#LTR/unknown`, which it split in

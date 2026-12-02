@@ -119,13 +119,15 @@ Chis` prints it in Myr.
 RATIOS=$(python -m printe.paths ratios_ltr_only.tsv)
 
 printe --burnin_only \
-    -sz "$SIZE" -itp "$ITP" -ftp 50 \
+    -sz "$SIZE" -P 20 -itp "$ITP" -ftp 50 \
     -mb ancestral.LTR.bins.freq \
     -m 2e-9 -TsTv 2.0 --ex_LTR \
-    -cl lib_clean.fa -r "$RATIOS" -t 200
+    -cl lib_clean.fa -r "$RATIOS" -t 16
 ```
 
-`-sz`, `-itp`, and `-mb` come from Step 2 (`$SIZE`, `$ITP`, `ancestral.LTR.bins.freq`). `-ftp` is the **fragmented**-TE percent - it is *not*
+`-sz`, `-itp`, and `-mb` come from Step 2 (`$SIZE`, `$ITP`, `ancestral.LTR.bins.freq`). `-P` is
+the percent of the genome made of genes (coding sequence); use your target species' value. Leave
+it out and PrinTE places every bundled gene, which swamps a small genome. `-ftp` is the **fragmented**-TE percent - it is *not*
 reconstructed above (the gs.R/ltr_age.R steps cover intact LTR-RTs only), so estimate it from
 your clade's present-day fragment + solo load, or use it as filler/deletion substrate. `-cl
 lib_clean.fa` is the cleaned TE library. Make it from your tips' own LTR-RTs, as the

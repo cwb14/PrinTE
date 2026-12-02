@@ -179,7 +179,7 @@ def parse_args():
     parser.add_argument(
         "--report_on_filtered", action="store_true",
         help=(
-            "Compute summary statistics (RandomForest sensitivity, best-5% "
+            "Compute summary statistics (RandomForest sensitivity, best-5%% "
             "ranges) on the filtered subset instead of the full dataset. By "
             "default, stats are computed on the full (unfiltered) data so they "
             "remain stable regardless of plot zoom level. Note: imputed/failed "

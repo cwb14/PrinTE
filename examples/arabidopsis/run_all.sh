@@ -26,7 +26,8 @@ check_platform
 for script in steps/[0-9][0-9]_*.sh; do
   step=$(basename "$script"); step=${step%%_*}
   (( 10#$step < 10#$from || 10#$step > 10#$until )) && continue
-  if ! bash "$script"; then
+  # The two list settings are passed on by hand: bash does not hand arrays to the steps.
+  if ! SPECIES="${SPECIES[*]}" ANCESTOR="${ANCESTOR[*]}" bash "$script"; then
     echo "step $step failed; see work/logs/$step.log" >&2
     exit 1
   fi

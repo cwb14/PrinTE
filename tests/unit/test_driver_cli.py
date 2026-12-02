@@ -144,6 +144,20 @@ def test_every_value_is_checked_before_the_logs(finished, opt, value, name, what
     assert logs_untouched(finished)
 
 
+@pytest.mark.parametrize("paper,name", [
+    ("-TiTv", "--TsTv"), ("--TiTv", "--TsTv"), ("--tk", "--TE_mut_k"),
+    ("--tmx", "--TE_mut_Mmax"), ("--mxgs", "--max_size"), ("--mngs", "--min_size"),
+    ("--st", "--step"),
+])
+def test_an_option_spelled_as_in_the_paper_is_accepted(finished, paper, name):
+    # the paper writes -TiTv 10, --tk, --tmx, --mxgs, --mngs and --st; a bad value shows that
+    # each spelling reached its option instead of stopping as an unknown one
+    p = printe(finished, *TINY, "-ge", "100", "-st", "100", paper, "x")
+    assert p.returncode != 0
+    assert p.out.startswith(f"Error: {name} ("), p.out
+    assert logs_untouched(finished)
+
+
 def test_good_values_in_every_notation_pass_the_checks(rundir):
     # 1.3E-8 (as Groovy writes it), a negative length bias and a thread count with a
     # leading zero all pass; the run then stops at the missing library, before any work.

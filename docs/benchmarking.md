@@ -61,7 +61,7 @@ printe -f burnin.fasta -b burnin.bed -cl lib_clean.fa -F 1e-9,1e-9 -ge 30000 -st
 ```
 
 `-cl lib_clean.fa` reuses the TE library that step 1 processed and left in this folder. It
-took 30 s and left 1,634 intact LTR-RTs, about 1,200 solo-LTRs and about 300 TEs nested in genes
+took 30 s and left 1,634 intact LTR-RTs, about 1,200 solo-LTRs and about 500 TEs nested in genes
 or other TEs. Annotate `gen30000_final.fasta` and use `gen30000_final.bed` as the answer key. `-F`
 sets the insertion and deletion rates per bp per generation; raise them, or `-ge`, for a more
 crowded genome. Expect lower scores on this genome: LTR_peel scored an F1 of 0.96 here

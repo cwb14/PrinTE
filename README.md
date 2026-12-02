@@ -97,10 +97,9 @@ With the container, type `../printe.sif` in place of `printe` (the image is in t
 above).
 
 This builds a 100 Mb test genome (one chromosome, 4% genes, 10% intact TEs), then evolves it
-for 10,000 generations. The very first run takes about a minute, as it compiles a small
-helper program; later runs take about 25 s on a 2023 MacBook Pro and up to 2 minutes on a
-busy cluster login node (0.6 GB of memory). `burnin.stat`
-describes the starting genome:
+for 10,000 generations. It takes about 25 s on a 2023 MacBook Pro and 2 to 3 minutes on a
+cluster login node, which limits your cores (0.6 GB of memory). The very first run adds up
+to a minute to compile a small helper program. `burnin.stat` describes the starting genome:
 
 ```
 The burn-in genome is 100002225bp in length with 2732 genes (4.00%) and 3588 TEs (10.01%).

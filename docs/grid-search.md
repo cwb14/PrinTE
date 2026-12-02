@@ -77,7 +77,8 @@ when its projected final size is confidently outside the bounds, but early proje
 gives PrinTE a wider early-stop band, `--mxgs` and `--mngs` widened by `--stop-margin` (default 0.10, i.e.
 10% each side; 0 turns it off). The value is saved in `search_state.json`, so `next` and `run_loop` reuse it,
 and hits are still judged on the narrow `--mxgs`/`--mngs` band. Set `--ge`/`--st`
-so the run spans your branch (a 5.4-My branch at 100-yr generations is `--ge 5400000`).
+so the run spans your branch. Generations are the branch's years divided by the generation
+time, so a 5.4-million-year branch at one generation per year is `--ge 5400000`.
 
 `init` writes the launcher into `slurm_grid/` (each round's combinations go in
 `slurm_grid/combos_round_<N>.tsv`) and prints the command that starts the round. The search's
@@ -193,7 +194,7 @@ python -m printe.grid.contour_plot --input composite_matrix.tsv --log_params
   `printe-score` lists them by reason on stderr; their `exp_genome_size` is 0. If no run can be
   scored, it writes nothing and stops.
 - **Annotation is the slow part.** `discover_ltr.sh` annotates one genome after another; LTR_peel
-  took about 9 minutes per 6 Mb genome on 8 cores, and about 25 minutes per 45 Mb genome.
+  took about 9 minutes per 6 Mb genome on 8 cores, and about 25 minutes per 50–77 Mb genome.
 
 **The age term.** The age distance compares the run's and the reference's LTR-RT ages
 (p-distances) on a scale set by the reference alone, so every run of a search is measured on

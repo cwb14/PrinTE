@@ -46,7 +46,7 @@ Every sampled generation N leaves its genome and annotation, `gen<N>_final.fasta
   per intact LTR-RT, no header: an ID (named in the matching `_LTR.fasta.key.tsv`), LTR
   length, aligned length, substitutions, transitions and transversions, then the divergence
   and age in generations by three models (raw, JC69, K2P).
-- **`lib.txt`** - the age of each library TE, from library processing.
+- **`lib.txt`** - the age of each LTR-RT in the TE library, from library processing.
 
 If a generation's TE library comes out empty (no intact TE left), the log says `Library for
 generation N is empty` and the run goes on: born TEs still come from the original library.
@@ -89,7 +89,7 @@ the starting files and the run's settings.
 - **Only the run's own generations count.** `printe_state.tsv` names the last completed
   generation. `gen*_final` files past it or off the run's step (a step that was cut off, or
   another run's left in the folder) are named in the log; the steps that reach them overwrite
-  them, and post-processing and `printe-grid purge` leave them out.
+  them, and post-processing and `python -m printe.grid.purge_intermediates` leave them out.
 - A `--generation_end` equal to the last completed generation leaves no step to run. Without
   `--postproc`, PrinTE says there is nothing to do, in one line, and exits, leaving the folder
   untouched. With `--postproc`, it runs only the post-processing (logged as `post-processing

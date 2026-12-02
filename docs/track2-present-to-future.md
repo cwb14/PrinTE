@@ -1,7 +1,7 @@
 # Present → future: project a genome forward
 
 Take a faithful copy of a present-day genome, evolve it forward under many TE rates, and see
-which rates keep it stable and which make it grow or shrink. PrinTE's docs call this Track 2.
+which rates keep it stable and which make it grow or shrink.
 
 [Back to the README](../README.md)
 
@@ -26,8 +26,8 @@ TEgenomeSimulator, which need Linux, and the search runs 100 or more simulations
 threads, for PrinTE's; a RepeatMasker run for TEgenomeSimulator's), then a grid search of 100 or
 more simulations on a server or cluster. For scale, the tutorial's search ran 900
 simulations of a 45–77 Mb genome over 8.9 million generations in 1.5 hours on 100 threads.
-On one machine, a round starts all its runs at once, each needing about 4 times the genome's
-size in memory (100 runs of a 180 Mb genome: about 72 GB), and each run keeps every genome it
+On one machine, a round runs at most `--threads` simulations at a time, each needing about 4
+times the genome's size in memory (100 at a time of a 180 Mb genome: about 72 GB), and each run keeps every genome it
 saves until the round ends (100 runs × 10 saves × 180 Mb: about 180 GB of disk); use fewer runs
 per round, or SLURM, for big genomes. Scoring the runs with `printe-score` adds an LTR-RT
 annotation of each one (LTR_peel: about 25 min per genome on 8 threads); the stability map

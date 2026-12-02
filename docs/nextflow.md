@@ -24,9 +24,7 @@ That pulls the pipeline from GitHub, so you do not need to clone anything. It ru
 **simulate** path end to end on the bundled test fixtures in a couple of minutes: burn-in,
 then two generations, on the machine you launch it from. The first run in a folder also
 builds PrinTE's conda environment (about 3 GB, a few minutes) in `work/conda`; to build it
-once for every folder, `export NXF_CONDA_CACHEDIR=$SCRATCH/nxf-conda` first. CI runs the same thing on every push as `-profile test,local`, and
-runs the **sweep** path end to end on the same fixtures, with LTR-RT tables planted where
-annotation would put them.
+once for every folder, `export NXF_CONDA_CACHEDIR=$SCRATCH/nxf-conda` first.
 
 The examples below use `nextflow run .`, which works when you are inside a clone. Replace
 the `.` with `cwb14/PrinTE` to run from anywhere without cloning.
@@ -148,11 +146,8 @@ adding combinations to a sweep re-runs only the new ones.
 Each run writes `pipeline_info/` with a timeline, an execution report, a trace, and the
 DAG.
 
-### What this does not replace
+### Fixed grid or guided search
 
-`printe-grid` stays the tool for active-learning search. Its loop is iterative -
-harvest the finished runs, fit a random-forest surrogate, propose the next batch, relaunch
-- and that does not map onto a DAG without leaning on preview features for no benefit to
-anyone. Use the Nextflow sweep when you want to cover a fixed grid and the portability
-that comes with it; use `printe-grid` when you want the surrogate to spend your
-compute for you. See [Grid search](grid-search.md).
+Use the Nextflow sweep to cover a fixed grid of rates. To fit a target genome, use
+`printe-grid`, which chooses each next batch of rates from the runs so far. See
+[Grid search](grid-search.md).

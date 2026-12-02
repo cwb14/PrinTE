@@ -137,12 +137,6 @@ mkdir -p my_run && cd my_run
 `squeue -u $USER` shows whether it is waiting or running; what it prints goes to
 `slurm-<job number>.out`.
 
-## Not available yet
-
-`pip install printe` and `mamba install -c bioconda printe` do **not** work yet - the
-package is not on PyPI and the bioconda recipe in `conda/` has not been submitted. Use one
-of the three routes above.
-
 ## Extras, only if you need them
 
 The R scripts in `R/` (the ancestral reconstruction of

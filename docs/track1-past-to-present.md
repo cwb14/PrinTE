@@ -2,7 +2,6 @@
 
 Rebuild the common ancestor of your species, evolve it forward to a living species, and find
 the TE insertion and deletion rates that reproduce that species' genome, as the paper did.
-PrinTE's docs and its `printe-track1` command call this Track 1.
 
 The [Arabidopsis tutorial](../examples/arabidopsis/) runs every step on five species in about
 2.5 hours, unattended, and is built to be copied for your own species. This page tells you what
@@ -50,9 +49,10 @@ The figure is the tutorial's result, drawn by its last step as in the paper's Fi
   (LTR_peel took a median of 25 min per genome on 8 threads).
   Both grow with genome size and repeat content, and the simulations also with the number of
   generations.
-- **Memory and disk for the search:** each round starts all its simulations at once on your
-  machine, each needing about 4 times your genome's size in memory, so budget
-  `N_RUNS` × 4 × genome size (100 runs of a 400 Mb genome: about 160 GB). Each run also saves
+- **Memory and disk for the search:** each round runs its simulations side by side on your
+  machine, at most `THREADS` at a time, each needing about 4 times your genome's size in
+  memory. Budget runs at a time × 4 × genome size (100 at a time of a 400 Mb genome: about
+  160 GB). Each run also saves
   its genome every `ST` generations until the round ends, about `N_RUNS` × (generations ÷ `ST`)
   × genome size of disk (the tutorial's 10 small runs, 20 saves each, used 7.9 GB). For a big
   genome, run fewer simulations per round (`N_RUNS`) or save less often (a larger `ST`).

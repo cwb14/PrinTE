@@ -541,6 +541,27 @@ def test_tutorial_stops_on_macos_before_writing_anything(tmp_path, entry):
     assert not (ex / "work").exists(), "the check wrote work/ before stopping"
 
 
+def test_run_all_hands_species_lists_set_from_the_shell_to_the_steps(tmp_path):
+    # SPECIES and ANCESTOR are arrays in config.sh, and bash does not pass arrays to the step
+    # scripts: a list set for one run was dropped and the steps ran on the defaults
+    ex = _fresh_example(tmp_path)
+    shutil.rmtree(ex / "steps")
+    (ex / "steps").mkdir()
+    (ex / "steps" / "01_show.sh").write_text(
+        'source "$(dirname "$0")/../config.sh"\n'
+        'echo "species=${SPECIES[*]} n=${#SPECIES[@]} ancestor=${ANCESTOR[*]}"\n')
+    path = f"{_platform_bin(tmp_path)}{os.pathsep}{os.environ['PATH']}"
+    home = os.environ.get("HOME", "/tmp")
+    own = subprocess.run(["/bin/bash", str(ex / "run_all.sh")], capture_output=True, text=True,
+                         env={"PATH": path, "HOME": home,
+                              "SPECIES": "SpA SpB SpC", "ANCESTOR": "SpA SpB"})
+    assert own.returncode == 0, own.stdout + own.stderr
+    assert "species=SpA SpB SpC n=3 ancestor=SpA SpB" in own.stdout
+    default = subprocess.run(["/bin/bash", str(ex / "run_all.sh")], capture_output=True,
+                             text=True, env={"PATH": path, "HOME": home})
+    assert "species=Atha Aare Ahal Alyr Chis n=5 ancestor=Chis Atha" in default.stdout
+
+
 def test_tutorial_names_the_fixes_when_apptainer_is_missing(tmp_path):
     r = _check_platform(_platform_bin(tmp_path, runners=()))
     assert r.returncode == 1

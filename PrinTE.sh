@@ -882,7 +882,7 @@ while [[ $# -gt 0 ]]; do
       take frag_TE_num "$@"; shift 2;;
     -ftp|--frag_TE_percent)
       take frag_TE_percent "$@"; shift 2;;
-    -st|--step)
+    -st|--st|--step)
       take step "$@"; shift 2;;
     -ge|--generation_end)
       take generation_end "$@"; shift 2;;
@@ -898,7 +898,7 @@ while [[ $# -gt 0 ]]; do
       take solo_rate "$@"; shift 2;;
     -cpr|--cutpaste_reinsertion)
       take cutpaste_reinsertion "$@"; shift 2;;
-    -TsTv|--TsTv)
+    -TsTv|--TsTv|-TiTv|--TiTv)  # -TiTv: as the paper writes it
       take TsTv "$@"; shift 2;;
     -k|--k)
       take k "$@"; shift 2;;
@@ -922,9 +922,9 @@ while [[ $# -gt 0 ]]; do
       take euch_bias_excise "$@"; shift 2;;
     -sc|--sigma)
       take sigma "$@"; shift 2;;
-    -tk|--TE_mut_k)
+    -tk|--tk|--TE_mut_k)
       take TE_mut_k "$@"; shift 2;;
-    -tmx|--TE_mut_Mmax)
+    -tmx|--tmx|--TE_mut_Mmax)
       take TE_mut_Mmax "$@"; shift 2;;
     -mb|--mutation_bins)
       take mutation_bins "$@"; shift 2;;
@@ -943,9 +943,9 @@ while [[ $# -gt 0 ]]; do
     -dg|--disable_genes)
       disable_genes=1; given+="disable_genes "
       shift;;
-    -mxgs|--max_size)
+    -mxgs|--mxgs|--max_size)
       take max_size "$@"; shift 2;;
-    -mngs|--min_size)
+    -mngs|--mngs|--min_size)
       take min_size "$@"; shift 2;;
     -sf|--sel_coeff)
       take sel_coeff "$@"; shift 2;;

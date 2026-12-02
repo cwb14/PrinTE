@@ -23,6 +23,8 @@ from 1.0.3 for the same seed; see [Results change for existing seeds](#results-c
 
 ### Added
 
+- `printe` accepts the option spellings the paper prints: `-TiTv` (for `-TsTv`), `--tk`,
+  `--tmx`, `--mxgs`, `--mngs` and `--st`. They stopped as unknown options.
 - `make check-release` (`scripts/check_release_refs.py`) lists every container image, git tag
   and release file the docs pin and whether it exists; CONTRIBUTING.md has the release
   checklist that uses it.
@@ -197,6 +199,11 @@ from 1.0.3 for the same seed; see [Results change for existing seeds](#results-c
 
 ### Fixed
 
+- Tutorial: `SPECIES` and `ANCESTOR` set from the shell for one run (`SPECIES="..." bash
+  run_all.sh`) reach the steps. They were dropped, and the steps ran on the defaults.
+- `python -m printe.grid.contour_plot -h` printed a garbled `--report_on_filtered` line.
+- Docs: a 5.4-million-year branch is `--ge 5400000` at one generation per year, not at 100
+  years; the by-hand burn-in command gives `-P`; `printe-grid purge` was never a command.
 - Letters in a TE library that are not DNA (the bundled library has a few `x`) become N when
   inserted. They used to reach the genome as `X`, where genometools, which LTR_peel runs,
   refuses the chunk that holds one, so LTR_peel skipped those regions.
