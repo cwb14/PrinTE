@@ -28,8 +28,12 @@ from 1.0.3 for the same seed; see [Results change for existing seeds](#results-c
 - Every run ends with summary tables and plots (`stat_*.tsv`, `genome_size_plot.pdf`,
   `percent_TE.pdf` and others) and prints the counts of genes and TEs at the start and the
   end. They came only with `--postproc`, which also dates the LTR-RTs and takes far longer.
-  `--no_postproc` leaves them out, as `printe-grid` and the Nextflow sweep do.
+  `--no_postproc` leaves them out, as `printe-grid` and the Nextflow sweep do. `--continue` on
+  a finished run that has no summary writes it.
 - `--verbose` shows every step's command on the terminal.
+- `scripts/tutorial_results.py` rebuilds the tutorial's stored results from finished runs
+  (`expected`), the file Step 10 downloads (`bundle`) and the tutorial's narrowed ranges
+  (`ranges`); CONTRIBUTING.md says when to run it.
 - `make check-release` (`scripts/check_release_refs.py`) lists every container image, git tag
   and release file the docs pin and whether it exists; CONTRIBUTING.md has the release
   checklist that uses it.
@@ -51,6 +55,7 @@ from 1.0.3 for the same seed; see [Results change for existing seeds](#results-c
 - `examples/arabidopsis`, a Track 1 tutorial on five Arabidopsis-family chromosome sets, and
   `printe-track1` with `check`, `node`, `branch`, `burnin-args` and `ratios` (superfamily
   weights from LTR_peel tables as element-count shares, or bp shares with `--weights bp`).
+  Every result on the tutorial's page was made with this version and LTR_peel d6516d4.
   `docs/run-folder.md` describes every file a run writes, `--continue`, and starting from your
   own genome.
 - Digital replicas built by PrinTE, beside TEgenomeSimulator's: `printe-track1 burnin-args
@@ -167,7 +172,7 @@ from 1.0.3 for the same seed; see [Results change for existing seeds](#results-c
   pinned at fa36482 (image `ghcr.io/cwb14/ltr_peel:sha-fa36482`, the same code as LTRquest
   88f960c under its new name) instead of 5042a1e: its dust filter and re-boundarying are on
   by default, so nothing passes `--run-sdust` or `--reboundary`, and each LTR caller gets at
-  most 300 s per piece of genome. The tutorial's expected outputs were made with 5042a1e.
+  most 300 s per piece of genome. The pin has since moved to d6516d4 (see Pins, above).
 - The container runs a command that starts with `bash`, `sh`, `env` or a program's absolute
   path as given, as Nextflow's executors start tasks (Fusion's as `/usr/bin/fusion bash ...`);
   it ran every command as options of `printe`.
@@ -363,7 +368,6 @@ from 1.0.3 for the same seed; see [Results change for existing seeds](#results-c
   writes `printe_state.tsv`, and gives the folder's last TEs their partial mutation.
 - An `ltr_mutator` you chose must come from this version: `make ltr-mutator MUTATOR=<path>`.
 - Update an environment with `mamba env update -n PrinTE -f environment.yml --prune`.
-- The tutorial's expected outputs were made before these fixes; a fresh run differs slightly.
 - The default `-k` is 1 (was 10), and `-k` measures each TE against the 95th-percentile length
   of the run's TE library, so a k fitted with 1.0.3 does not mean the same here. Pass `-k 10`
   for 1.0.3's default strength, on the new scale.

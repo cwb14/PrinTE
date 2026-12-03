@@ -14,7 +14,7 @@ GE=$($PRINTE python -c 'import json; print(json.load(open("search/search_state.j
 # Our full search, as shipped: for every run on target, its final genome's index (.fai) and
 # LTR-RT table, plus manifest.tsv naming the target, ancestor and generations it was made for,
 # and all_runs.tsv listing every run of the search
-# (about 19 MB, so it is a release file: get_full_results in config.sh downloads it once, in
+# (about 13 MB, so it is a release file: get_full_results in config.sh downloads it once, in
 # Step 1 or here, and checks it against full_results/full_results.sha256)
 rc=0
 get_full_results || rc=$?

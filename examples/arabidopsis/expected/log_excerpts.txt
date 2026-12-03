@@ -1,187 +1,405 @@
 # Log lines behind numbers quoted on the tutorial page, copied verbatim from our runs.
-# work/ is examples/arabidopsis/work/ of each run. Steps 0-7 come from one run, Steps 8-10 from
-# a run at the tutorial's settings on 16 cores, and the full-search lines from the search behind
-# full_results/. Step 0 was timed by downloading the published PrinTE 1.0.3 image; our steps
-# ran a pre-release build of 1.0.4 that still reported version 1.0.3. Every LTR_peel run here
-# used commit 5042a1e (image ghcr.io/cwb14/ltrquest:sha-5042a1e), from before the tool was
-# renamed from LTRquest, so these lines say LTRquest. The tutorial now pins fa36482.
+# work/ is examples/arabidopsis/work/ of each run. Steps 0-10 come from one run at the
+# tutorial's settings on a cluster (AMD EPYC 7543 nodes), Steps 0-7 with 16 threads and
+# Steps 8-10 with 8, and the full-search lines from the search behind full_results/. Every run used PrinTE 1.0.4 and
+# LTR_peel commit d6516d4. PrinTE 1.0.4's image is published with the release, so in Step 0
+# our run built its image from the code (the 4 min below) instead of downloading it.
+# Lines that name our computer or its folders, and progress lines, are left out, and a list
+# of run names is cut to '...'.
 
-## Step 0: image downloads, at the start of our setup log (times in [hh:mm:ss])
-[18:37:21] pull printe 1.0.3
-[18:38:25] printe pulled OK
-[18:38:25] pull ltrquest sha-5042a1e
-[18:40:29] ltrquest pulled OK
+## Step 0: the two image downloads, timed in a job of their own with 8 threads (times in [hh:mm:ss]). PrinTE 1.0.4's image is published with the release, so the 1.0.3 image, of the same size, stood in for it
+[21:48:41] pull printe 1.0.3
+[21:52:32] printe pulled OK
+[21:52:32] pull ltr_peel sha-d6516d4
+[21:57:54] ltr_peel pulled OK
+
+## Step 0: work/logs/00.log, start, the two versions, end
+== step 00: get the tools (2026-12-02 19:40:04)
+PrinTE 1.0.4
+LTR_peel commit: d6516d4be5d30e422d7282feea4288fd8661401c
+== step 00 done in 4 min
 
 ## Step 1: work/logs/01.log, start and end
-== step 01: get the genomes (2026-11-17 19:56:04)
+== step 01: get the genomes (2026-12-02 19:44:19)
 == step 01 done in 0 min
 
 ## Step 2: work/logs/02.log, start and end
-== step 02: check the dated tree (2026-11-17 19:56:33)
+== step 02: check the dated tree (2026-12-02 19:44:33)
 == step 02 done in 0 min
 
-## Step 3: work/logs/03.log, first start and Atha (the run was then stopped on purpose during Aare)
-== step 03: find LTR-RTs in each genome (2026-11-17 19:57:44)
-LTRquest on Atha
-  Miniprot/masking:   0:59
-  LTR annotation:    7:51
-  Total:             9:08
+## Step 3: work/logs/03.log, per genome: the searches the 300 s limit cut short, the false-positive check, the total time
+== step 03: find LTR-RTs in each genome (2026-12-02 19:44:34)
+LTR_peel on Atha
+[Step5] --ltr-timeout 300s cut short: LTRharvest on 0 chunk(s), LTR_FINDER on 0 chunk(s); FastLTR searched 0 chunk(s) (--fastltr rescue)
 [INFO] FP fraction: 0/182 = 0.0000 (threshold 0.1)
-FP-correction complete (1 attempt(s), total 10:26).
-
-## Step 3: work/logs/03.log, the restarted run (Aare, Ahal, Alyr, Chis)
-== step 03: find LTR-RTs in each genome (2026-11-17 20:11:49)
-LTRquest on Aare
-  Miniprot/masking:   1:03
-  LTR annotation:    1:05
-  Total:             2:40
+FP-correction complete (1 attempt(s), total 5:41).
+LTR_peel on Aare
+[Step5] --ltr-timeout 300s cut short: LTRharvest on 0 chunk(s), LTR_FINDER on 0 chunk(s); FastLTR searched 0 chunk(s) (--fastltr rescue)
 [INFO] FP fraction: 0/394 = 0.0000 (threshold 0.1)
-FP-correction complete (1 attempt(s), total 3:30).
-LTRquest on Ahal
-  Miniprot/masking:   1:09
-  LTR annotation:    29:51
-  Total:             31:44
-[INFO] FP fraction: 0/1097 = 0.0000 (threshold 0.1)
-FP-correction complete (1 attempt(s), total 33:05).
-LTRquest on Alyr
-  Miniprot/masking:   0:56
-  LTR annotation:    13:06
-  Total:             14:32
+FP-correction complete (1 attempt(s), total 2:05).
+LTR_peel on Ahal
+[Step5] --ltr-timeout 300s cut short: LTRharvest on 8 chunk(s), LTR_FINDER on 0 chunk(s); FastLTR searched 8 chunk(s) (--fastltr rescue)
+[INFO] FP fraction: 0/1102 = 0.0000 (threshold 0.1)
+FP-correction complete (1 attempt(s), total 9:28).
+LTR_peel on Alyr
+[Step5] --ltr-timeout 300s cut short: LTRharvest on 1 chunk(s), LTR_FINDER on 0 chunk(s); FastLTR searched 1 chunk(s) (--fastltr rescue)
 [INFO] FP fraction: 0/675 = 0.0000 (threshold 0.1)
-FP-correction complete (1 attempt(s), total 15:02).
-LTRquest on Chis
-  Miniprot/masking:   1:04
-  LTR annotation:    8:45
-  Total:             11:09
-[INFO] FP fraction: 58/2507 = 0.0231 (threshold 0.1)
-FP-correction complete (1 attempt(s), total 11:58).
-== step 03 done in 63 min
+FP-correction complete (1 attempt(s), total 7:59).
+LTR_peel on Chis
+[Step5] --ltr-timeout 300s cut short: LTRharvest on 1 chunk(s), LTR_FINDER on 0 chunk(s); FastLTR searched 1 chunk(s) (--fastltr rescue)
+[INFO] FP fraction: 58/2509 = 0.0231 (threshold 0.1)
+FP-correction complete (1 attempt(s), total 10:17).
+== step 03 done in 35 min
 
 ## Step 4: work/logs/04.log, start, LTR-RT ages read and used (p-distance up to 0.15), end
-== step 04: rebuild the ancestor of Chis Atha (2026-11-17 21:15:29)
-Reading values for Chis from Chis_depth0_clean_ltr.tsv ...
-  -> 2280 values read from column 18.
-  total_values_read = 2280 , total_values_used_ = 2235 
-Reading values for Atha from Atha_depth0_clean_ltr.tsv ...
+== step 04: rebuild the ancestor of Chis Atha (2026-12-02 20:20:10)
+  -> 2281 values read from column 18.
+  total_values_read = 2281 , total_values_used_ = 2236
   -> 169 values read from column 18.
-  total_values_read = 169 , total_values_used_ = 162 
-Reading values for Aare from Aare_depth0_clean_ltr.tsv ...
+  total_values_read = 169 , total_values_used_ = 162
   -> 378 values read from column 18.
-  total_values_read = 378 , total_values_used_ = 366 
-Reading values for Ahal from Ahal_depth0_clean_ltr.tsv ...
-  -> 1014 values read from column 18.
-  total_values_read = 1014 , total_values_used_ = 984 
-Reading values for Alyr from Alyr_depth0_clean_ltr.tsv ...
-  -> 652 values read from column 18.
-  total_values_read = 652 , total_values_used_ = 627 
+  total_values_read = 378 , total_values_used_ = 366
+  -> 1017 values read from column 18.
+  total_values_read = 1017 , total_values_used_ = 987
+  -> 651 values read from column 18.
+  total_values_read = 651 , total_values_used_ = 626
+Reconstructing ancestral total_values_read...
 == step 04 done in 0 min
 
-## Step 5: work/logs/05.log (this run used 48 threads)
-== step 05: build the TE library and its ratios (2026-11-18 00:07:32)
-Kmer2LTR: 169 records in 0.8s
+## Step 5: work/logs/05.log
+== step 05: build the TE library and its ratios (2026-12-02 20:20:18)
+Kmer2LTR: reading ../ltr/Atha_depth0_clean_ltr.fa
+Kmer2LTR: 169 records in 0.6s
 Kmer2LTR: wrote Atha_k2l.perfect_5p.fa (167 records)
-Kmer2LTR: 378 records in 0.7s
+Kmer2LTR: reading ../ltr/Aare_depth0_clean_ltr.fa
+Kmer2LTR: 378 records in 0.5s
 Kmer2LTR: wrote Aare_k2l.perfect_5p.fa (375 records)
-Kmer2LTR: 1014 records in 1.8s
-Kmer2LTR: wrote Ahal_k2l.perfect_5p.fa (1008 records)
-Kmer2LTR: 652 records in 1.4s
-Kmer2LTR: wrote Alyr_k2l.perfect_5p.fa (646 records)
-Kmer2LTR: 2280 records in 4.1s
-Kmer2LTR: wrote Chis_k2l.perfect_5p.fa (2260 records)
+Kmer2LTR: reading ../ltr/Ahal_depth0_clean_ltr.fa
+Kmer2LTR: 1017 records in 1.8s
+Kmer2LTR: wrote Ahal_k2l.perfect_5p.fa (1011 records)
+Kmer2LTR: reading ../ltr/Alyr_depth0_clean_ltr.fa
+Kmer2LTR: 651 records in 1.1s
+Kmer2LTR: wrote Alyr_k2l.perfect_5p.fa (645 records)
+Kmer2LTR: reading ../ltr/Chis_depth0_clean_ltr.fa
+Kmer2LTR: 2281 records in 4.3s
+Kmer2LTR: wrote Chis_k2l.perfect_5p.fa (2261 records)
 Filler: >DTA_ZM00044_consensus#MITE/DTA
 [STATS]
-  Total sequences:       4457
+  Total sequences:       4460
   Sequences modified:    8
   Bases replaced with T: 646
-Library: 4457 sequences; ratios.tsv:
+Library: 4460 sequences; ratios.tsv:
+# TE_class	TE_superfamily	intact_frequency	fragmented_frequency
+LTR	Copia	0.311833	0
+LTR	Gypsy	0.423043	0
+LTR	mixture	0.000445	0
+LTR	unknown	0.263345	0
+mixture	mixture	0.001334	0
+MITE	DTA	0	1
 == step 05 done in 0 min
 
-## Step 6: work/logs/06.log, then work/burnin/pipeline.log (intact copies drawn, counting those that found no room; this run used 48 threads)
-== step 06: build the ancestor genome (burn-in) (2026-11-18 00:07:47)
-Running: python -m printe.synthetic_genome -cds ./TAIR10.cds.fa -out_prefix backbone -chr_number 4 -size 44.96Mb -seed 7 -cds_percent 20
+## Step 6: work/logs/06.log
+== step 06: build the ancestor genome (burn-in) (2026-12-02 20:20:33)
+=== Skipping TE Library Processing; using user-provided clean library: ../lib/lib_clean.fa ===
+=== Phase 1: Burn-in ===
+Burn-in complete; exiting due to --burnin_only.
+The burn-in genome is 44962590bp in length with 6160 genes (20.00%) and 106606 TEs (40.44%).
+  INTACT:  insertions=749, TE bp inserted=4695972, (10.44% of genome)
+  FRAG   : insertions=105857, TE bp inserted=13489129, (30.00% of genome)
+Requested: INTACT 10.40% of genome, FRAG 30.00% of genome (reached)
+Composition by superfamily (requested = TE_ratio weight, renormalized over the superfamilies in the TE library, or their share of the library without TE_ratio; achieved = share of the insertions):
+class	superfamily	intact_requested	intact_achieved	intact_n	frag_requested	frag_achieved	frag_n
+LTR	Copia	0.3118	0.3004	225	0.0000	0.0000	0
+LTR	Gypsy	0.4230	0.4259	319	0.0000	0.0000	0
+LTR	mixture	0.0004	0.0000	0	0.0000	0.0000	0
+LTR	unknown	0.2633	0.2710	203	0.0000	0.0000	0
+MITE	DTA	0.0000	0.0000	0	1.0000	1.0000	105857
+mixture	mixture	0.0013	0.0027	2	0.0000	0.0000	0
 == step 06 done in 0 min
-Empirical counts: intact=2693 frag=105709
 
-## Step 7: work/logs/07.log, LTRquest on the burn-in (this run used 48 threads)
-== step 07: check LTRquest on the simulated ancestor (2026-11-18 00:08:00)
-[INFO] 3670 elements, 724 families, 8 with >= 10 members
-[INFO] gate 1 passed (safe): 2   gate 2 rescued (recovered): 4   false-positive: 2 families / 2518 elements
-[INFO] FP fraction: 2518/3670 = 0.6861 (threshold 0.1)
-[INFO] masked 13,006,681 bp -> N; wrote burnin_FP_masked.fa
-FP round 1: burnin was masked -> re-detecting next attempt.
-[INFO] 1329 elements, 773 families, 7 with >= 10 members
-[INFO] gate 1 passed (safe): 2   gate 2 rescued (recovered): 5   false-positive: 0 families / 0 elements
-[INFO] FP fraction: 0/1329 = 0.0000 (threshold 0.1)
-FP-correction complete (2 attempt(s), total 16:23).
-== step 07 done in 16 min
+## Step 7: work/logs/07.log, LTR_peel on the burn-in
+== step 07: check LTR_peel on the simulated ancestor (2026-12-02 20:20:41)
+[Step5] --ltr-timeout 300s cut short: LTRharvest on 0 chunk(s), LTR_FINDER on 0 chunk(s); FastLTR searched 0 chunk(s) (--fastltr rescue)
+[INFO] FP fraction: 2397/3139 = 0.7636 (threshold 0.1)
+[INFO] masked 12,731,649 bp -> N; wrote burnin_FP_masked.fa
+[Step5] --ltr-timeout 300s cut short: LTRharvest on 0 chunk(s), LTR_FINDER on 0 chunk(s); FastLTR searched 0 chunk(s) (--fastltr rescue)
+[INFO] FP fraction: 0/716 = 0.0000 (threshold 0.1)
+FP-correction complete (2 attempt(s), total 29:36).
+== step 07 done in 29 min
 
-## Step 7 again with THREADS=16: the same command on the same burn-in, run to time it
-[INFO] FP fraction: 2518/3670 = 0.6861 (threshold 0.1)
-[INFO] masked 13,006,681 bp -> N; wrote burnin_FP_masked.fa
-[INFO] FP fraction: 0/1329 = 0.0000 (threshold 0.1)
-FP-correction complete (2 attempt(s), total 31:04).
-benchmark IDENTICAL to the 48-thread run
+## Step 7 a second time: the same command on the same burn-in, in an earlier run of ours with 16 threads. The first search flags the same calls; what is masked differs by 6,690 bp, and with it the second search and the benchmark (work/burnin/benchmark.txt, below the log lines)
+== step 07: check LTR_peel on the simulated ancestor (2026-12-01 16:45:52)
+[Step5] --ltr-timeout 300s cut short: LTRharvest on 0 chunk(s), LTR_FINDER on 0 chunk(s); FastLTR searched 0 chunk(s) (--fastltr rescue)
+[INFO] FP fraction: 2397/3139 = 0.7636 (threshold 0.1)
+[INFO] masked 12,738,339 bp -> N; wrote burnin_FP_masked.fa
+[Step5] --ltr-timeout 300s cut short: LTRharvest on 0 chunk(s), LTR_FINDER on 0 chunk(s); FastLTR searched 0 chunk(s) (--fastltr rescue)
+[INFO] FP fraction: 0/712 = 0.0000 (threshold 0.1)
+FP-correction complete (2 attempt(s), total 30:17).
+== step 07 done in 30 min
+Subset BED via --printe-intact: 747 intact LTR-RT entries
+Overlapping entries: 700 (700 unique)        [TP: 700 predicted-side / 700 truth-side]
+Entries unique to SCN/PASS file: 11        [FP]
+Entries unique to BED file: 47        [FN]
+Precision = 0.9845   (TP_pred 700 / predictions 711)
+Recall    = 0.9371   (TP_truth 700 / truths 747)   [= sensitivity]
+F1        = 0.9602
+FDR       = 0.0155   (1 - precision)
 
-## Step 8: work/logs/08.log (10 runs sharing 16 threads)
-== step 08: evolve the ancestor toward Chis (2026-11-18 07:05:31)
+## Step 8: work/logs/08.log
+== step 08: evolve the ancestor toward Chis (2026-12-03 06:28:24)
 Branch: 8.9 million years = 8900000 generations; simulated as 20 snapshots x 445000 = 8900000 generations
 On target = finished with a genome of 75524629 to 78607267 bp
-  Each task: 1 thread(s)  (16 total / 10 tasks)
-[INFO] Date: Wed Nov 18 07:05:34 EST 2026
-[INFO] All tasks complete: Wed Nov 18 07:08:11 EST 2026
+Drawing 10 settings over the ranges (Latin hypercube)...
+LHS generated 10 samples, 0 already exist, 10 new.
+NOTE: 10 runs on --threads 8: they run 8 at a time, 1 thread each; the others start as those finish.
+Seed:          7
+Wrote combos:  slurm_grid/combos_round_0.tsv (and slurm_grid/combos.tsv)
+Wrote launcher: slurm_grid/submit_array.sh
+  Each task: 1 thread(s), 8 task(s) at a time  (8 threads / 10 tasks)
+Wrote state:   search_state.json
+Array size:    10 tasks
+Note: printe-grid next (and run_loop) learns from at least 30 harvested runs, and this round has 10. That is enough to run and harvest these settings; to let the search choose more, start it with --samples 30 or more.
+
+[INFO] Date: Thu Dec  3 06:28:27 EST 2026
+[INFO] Launching 10 task(s), 1 thread(s) each, at most 8 at a time
+[INFO] Launched all 10 task(s). Per-task logs: slurm_logs/task_<i>.{out,err}
+[INFO] Waiting for all tasks to finish...
+[INFO] All tasks complete: Thu Dec  3 06:32:30 EST 2026
+Terminal gen:   8900000 (a completed run keeps its final generation's files)
+Mode:           EXECUTE (deletions live)
+
+
 Scanned:   3 finished, 7 stopped early, 0 in-progress (skipped)
-Freed:     7.89 GB across 384 files
+Freed:     7.16 GB across 341 files
 Runs by outcome (hit = finished inside the size band):
-  too_large 4
-  too_small 6
-  hit 0
-== step 08 done in 2 min
+  too_large 5
+  too_small 4
+  hit 1
+ins	del	sr	k	genome_size	source	direction
+1.01023020004e-11	1.60428773987e-11	80	1	73419919	completed	too_small
+1.1391889457e-11	2.98972620394e-13	40	0	82652530	completed	too_large
+1.27670594719e-11	1.39909480048e-12	15	9	77965076	completed	hit
+1.57814347135e-11	4.99032836475e-11	5	3	64493140	projected	too_small
+1.7382764437e-11	6.19655448917e-13	65	4	109544215	projected	too_large
+2.11710915458e-11	2.86612013824e-12	25	7	109781136	projected	too_large
+2.68787728962e-11	9.71291693886e-12	45	6	126227957	projected	too_large
+3.16102045978e-11	4.98910219185e-12	55	4	199723670	projected	too_large
+7.17847552793e-12	2.2795311225e-11	95	9	43220991	projected	too_small
+7.22733453482e-12	8.79445767697e-13	75	7	62603806	projected	too_small
+== step 08 done in 4 min
 
-## Our full search: Step 8's commands with FULL=1, run round by round by a script that kept our jobs within the server's thread budget, in rounds of 100 runs of 1 thread each: its log, one line per round
-2026-11-18 00:25:10 round 0 launched with K=100 runs, 1 thread each
-2026-11-18 00:30:15 round 0 harvested | hits so far: 0 / 200 | runs so far: 100 | zero-hit streak 0
-2026-11-18 00:39:45 round 1 harvested | hits so far: 17 / 200 | runs so far: 200 | zero-hit streak 0
-2026-11-18 00:45:24 round 2 harvested | hits so far: 46 / 200 | runs so far: 300 | zero-hit streak 0
-2026-11-18 00:55:00 round 3 harvested | hits so far: 82 / 200 | runs so far: 400 | zero-hit streak 0
-2026-11-18 01:06:01 round 4 harvested | hits so far: 110 / 200 | runs so far: 500 | zero-hit streak 0
-2026-11-18 01:17:03 round 5 harvested | hits so far: 134 / 200 | runs so far: 600 | zero-hit streak 0
-2026-11-18 01:28:00 round 6 harvested | hits so far: 165 / 200 | runs so far: 700 | zero-hit streak 0
-2026-11-18 01:41:22 round 7 harvested | hits so far: 196 / 200 | runs so far: 800 | zero-hit streak 0
-2026-11-18 01:57:13 round 8 harvested | hits so far: 225 / 200 | runs so far: 900 | zero-hit streak 0
-2026-11-18 01:57:13 STOP: target reached: 225 hits
+## Our full search: Step 8's commands with FULL=1 (init, the launcher, harvest, next), run round by round as cluster jobs in place of run_loop: 100 runs a round, one thread each, 4 runs to a job of 8 cores. Its log, one line per round
+2026-12-02 21:24:49 round 0 harvested | hits so far: 1 / 200 | runs so far: 100
+2026-12-02 21:44:58 round 1 harvested | hits so far: 2 / 200 | runs so far: 200
+2026-12-02 22:08:38 round 2 harvested | hits so far: 2 / 200 | runs so far: 300
+2026-12-02 22:39:10 round 3 harvested | hits so far: 2 / 200 | runs so far: 400
+2026-12-02 23:05:49 round 4 harvested | hits so far: 25 / 200 | runs so far: 500
+2026-12-02 23:29:22 round 5 harvested | hits so far: 48 / 200 | runs so far: 600
+2026-12-02 23:56:22 round 6 harvested | hits so far: 73 / 200 | runs so far: 700
+2026-12-03 00:20:04 round 7 harvested | hits so far: 108 / 200 | runs so far: 800
+2026-12-03 00:55:54 round 8 harvested | hits so far: 142 / 200 | runs so far: 900
+2026-12-03 01:20:20 round 9 harvested | hits so far: 173 / 200 | runs so far: 1000
+2026-12-03 01:39:45 round 10 harvested | hits so far: 211 / 200 | runs so far: 1100
+2026-12-03 01:39:45 STOP: target reached: 211 hits
 
-## Step 9: work/logs/09.log (2 evolved genomes, 16 threads)
-== step 09: find LTR-RTs in the evolved genomes (2026-11-18 07:08:15)
+## The same search, job time by round (sacct): round, jobs, their run times summed (min), the longest job (min)
+round 0   25 jobs    40.2   3.5
+round 1   25 jobs    45.2   3.6
+round 2   25 jobs    31.1   1.6
+round 3   25 jobs    52.0   4.4
+round 4   25 jobs    78.0   4.6
+round 5   25 jobs    79.6   4.4
+round 6   25 jobs    88.7   4.1
+round 7   25 jobs    85.0   4.2
+round 8   25 jobs    86.6   3.9
+round 9   25 jobs    83.1   4.2
+round 10  25 jobs    87.3   4.2
+all       275 jobs   756.9 min = 12.6 h; at 4 runs to a job, at most 50 thread-hours
+
+## Step 9: work/logs/09.log
+== step 09: find LTR-RTs in the evolved genomes (2026-12-03 06:32:33)
 2 finished runs to re-annotate
-LTRquest on insertion_rates_1.28229654489e-11_deletion_rates_1.09137139377e-15_solo_ratio_20_length_bias_9/gen8900000_final.fasta
-[INFO] FP fraction: 804/5688 = 0.1414 (threshold 0.1)
-[INFO] masked 11,110,931 bp -> N; wrote gen8900000_LTR_FP_masked.fa
-[INFO] FP fraction: 0/6504 = 0.0000 (threshold 0.1)
-FP-correction complete (2 attempt(s), total 17:21).
-LTRquest on insertion_rates_1.17800476542e-11_deletion_rates_1.21074489845e-17_solo_ratio_45_length_bias_0/gen8900000_final.fasta
-[INFO] FP fraction: 765/5086 = 0.1504 (threshold 0.1)
-[INFO] masked 11,021,398 bp -> N; wrote gen8900000_LTR_FP_masked.fa
-[INFO] FP fraction: 0/5877 = 0.0000 (threshold 0.1)
-FP-correction complete (2 attempt(s), total 14:36).
-== step 09 done in 32 min
+LTR_peel on insertion_rates_1.27670594719e-11_deletion_rates_1.39909480048e-12_solo_ratio_15_length_bias_9/gen8900000_final.fasta
+[Step5] --ltr-timeout 300s cut short: LTRharvest on 0 chunk(s), LTR_FINDER on 0 chunk(s); FastLTR searched 0 chunk(s) (--fastltr rescue)
+[INFO] FP fraction: 599/4936 = 0.1214 (threshold 0.1)
+[INFO] masked 10,934,609 bp -> N; wrote gen8900000_LTR_FP_masked.fa
+[Step5] --ltr-timeout 300s cut short: LTRharvest on 0 chunk(s), LTR_FINDER on 0 chunk(s); FastLTR searched 0 chunk(s) (--fastltr rescue)
+[INFO] FP fraction: 22/5438 = 0.0040 (threshold 0.1)
+FP-correction complete (2 attempt(s), total 17:38).
+LTR_peel on insertion_rates_1.01023020004e-11_deletion_rates_1.60428773987e-11_solo_ratio_80_length_bias_1/gen8900000_final.fasta
+[Step5] --ltr-timeout 300s cut short: LTRharvest on 0 chunk(s), LTR_FINDER on 0 chunk(s); FastLTR searched 0 chunk(s) (--fastltr rescue)
+[INFO] FP fraction: 545/3986 = 0.1367 (threshold 0.1)
+[INFO] masked 10,573,782 bp -> N; wrote gen8900000_LTR_FP_masked.fa
+[Step5] --ltr-timeout 300s cut short: LTRharvest on 0 chunk(s), LTR_FINDER on 0 chunk(s); FastLTR searched 0 chunk(s) (--fastltr rescue)
+[INFO] FP fraction: 0/4463 = 0.0000 (threshold 0.1)
+FP-correction complete (2 attempt(s), total 16:27).
+== step 09 done in 34 min
 
 ## Step 10: work/logs/10.log
-== step 10: score the fit to Chis (2026-11-18 07:40:51)
-Found 225 dirs: 225 to process, 0 skipped (missing files/bad name).
-Wrote 225 rows to composite_full.tsv
-Found 10 dirs: 2 to process, 8 skipped (missing files/bad name).
-Wrote 10 rows to composite_yours.tsv
-=== Parameter ranges (full dataset – unfiltered) ===
-insertion_rate      : min = 1.26282e-11, max = 1.46161e-11, (n=225)
-deletion_rate       : min = 1.0655e-17, max = 2.0658e-11, (n=225)
-solo_rate           : min = 5, max = 95, (n=225)
-length_bias         : min = 0, max = 10, (n=225)
-=== Sensitivity summary – RandomForest, cross-validated (full dataset – unfiltered) ===
-  Joint R² (5-fold CV): -0.1435  (+/- 0.3406)
-  Joint R² (OOB):       -0.0939
-wrote fit.png
-== step 10 done in 0 min
+== step 10: score the fit to Chis (2026-12-03 07:06:44)
+Found 1100 dirs: 211 to process, 889 without a final genome or LTR table, 0 not named like a run.
+Using 8 threads.
 
-## LTRquest on a 64.9 Mb evolved genome in an earlier test, 16 threads (GNU time -v)
-	Elapsed (wall clock) time (h:mm:ss or m:ss): 26:47.96
-	Maximum resident set size (kbytes): 8704876
+Completed 211 jobs in 0:42 (211 ok, 0 failed).
+889 run(s) without a score of their own get the worst score (the highest of the scored runs + 0.1):
+  889 no gen8900000_final.fasta.fai: ...
+Wrote 1100 rows to composite_full.tsv
+Found 10 dirs: 2 to process, 8 without a final genome or LTR table, 0 not named like a run.
+Using 8 threads.
+
+Completed 2 jobs in 0:01 (2 ok, 0 failed).
+8 run(s) without a score of their own get the worst score (the highest of the scored runs + 0.1):
+  1 finished but not re-annotated (no gen8900000_LTR_depth0_clean_ltr.tsv): insertion_rates_1.1391889457e-11_deletion_rates_2.98972620394e-13_solo_ratio_40_length_bias_0
+  7 stopped early (no gen8900000_final.fasta.fai): ...
+Wrote 10 rows to composite_yours.tsv
+Best 5 fits of our full search (lowest Composite = closest to Chis):
+insertion_rate	deletion_rate	solo_ratio	length_bias	ref_ltr_rt_count	exp_ltr_rt_count	ref_genome_size	exp_genome_size	d_distribution	Composite
+1.82783240509e-11	5.0044804956e-12	15	10	2281	5598	77065948	76222829	0.106071	1.07165
+1.75628048303e-11	4.92480689361e-12	80	9	2281	5618	77065948	78120866	0.10948	1.10848
+1.44710977951e-11	4.96223023114e-12	20	6	2281	5027	77065948	76552834	0.115315	1.1598
+1.48360871593e-11	3.80722938551e-12	75	7	2281	5232	77065948	78250177	0.115393	1.1693
+1.44158589489e-11	7.7507393635e-12	60	5	2281	4976	77065948	76156277	0.115864	1.17045
+Your runs:
+insertion_rate	deletion_rate	solo_ratio	length_bias	ref_ltr_rt_count	exp_ltr_rt_count	ref_genome_size	exp_genome_size	d_distribution	Composite
+1.01023020004e-11	1.60428773987e-11	80	1	2281	4150	77065948	73419919	0.131997	1.36728
+1.27670594719e-11	1.39909480048e-12	15	9	2281	4923	77065948	77965076	0.122246	1.23413
+
+=== Parameter ranges (full dataset – unfiltered) ===
+insertion_rate      : min = 1.02603e-17, max = 9.67957e-10, (n=1100)
+deletion_rate       : min = 1.00797e-17, max = 9.88826e-10, (n=1100)
+solo_rate           : min = 5, max = 95, (n=1100)
+length_bias         : min = 0, max = 10, (n=1100)
+========================================
+
+=== Near-optimal parameter ranges – min/max over best 5% of runs (full dataset – unfiltered) ===
+    NOTE: a descriptive range of the best-scoring runs, NOT a confidence
+    interval — unlike a CI it tends to WIDEN with more sampling. 'best' is
+    a single stochastic simulation (one draw), so treat it as indicative.
+Best Composite score (single run): 1.07165
+Best-5% threshold (5th percentile of Composite): 1.22524
+
+insertion_rate      : 1.82783e-11 [best-5% range: 1.2191e-11, 1.82783e-11] (n=11)
+deletion_rate       : 5.00448e-12 [best-5% range: 2.45545e-12, 1.72592e-11] (n=11)
+solo_rate           : 15 [best-5% range: 5, 80] (n=11)
+length_bias         : 10 [best-5% range: 2, 10] (n=11)
+==========================================================
+
+=== Sensitivity summary – RandomForest, cross-validated (full dataset – unfiltered) ===
+  Excluded 889 imputed/failed sim(s); using 211 real simulations.
+    Importances are permutation-based (mean drop in R² when a feature
+    is shuffled) and describe the *explored* region, which the adaptive
+    search concentrated near the optimum — not the global space.
+
+  Joint R² (5-fold CV):  0.8234  (+/- 0.0495)
+  Joint R² (OOB):        0.8490
+  (n=211, p=4)
+
+  Per-parameter sensitivity (ranked by permutation importance):
+    parameter                  perm. importance    solo CV R²
+    log10(insertion_rate)   1.6669 +/- 0.1359        0.7984
+    log10(deletion_rate)    0.0498 +/- 0.0046        0.4483
+    length_bias             0.0382 +/- 0.0053       -0.0900
+    solo_rate               0.0239 +/- 0.0018       -0.2770
+
+    perm. importance = joint contribution (accounts for redundancy);
+    solo CV R² = variance each parameter explains alone (can be < 0).
+==================================================================
+
+--- Plot range after filtering: 1100 points ---
+  insertion_rate      : [1.02603e-17, 9.67957e-10]
+  deletion_rate       : [1.00797e-17, 9.88826e-10]
+  solo_rate           : [5, 95]
+  length_bias         : [0, 10]
+---------------------------------------------------
+
+(Surface shows 889 imputed/failed rows at the worst color; stats and highlighted points use 211 real sims.)
+
+=== Highlighting best 5% region on plots ===
+Highlight threshold (5th percentile of Composite): 1.22524  (n=11 real simulations)
+===============================================================
+
+Saved 6 contour plots to multi-page PDF: contour_full.pdf
+best fit: insertion rate 1.82783e-11, deletion rate 5.00448e-12 per bp per generation; solo-LTR 15%; length bias 10
+                      Chis      best fit
+LTR-RTs              2,281         5,598
+LTR-RT bp       14,881,326    25,183,201
+genome bp       77,065,948    76,222,829
+your run (insertion 1.27671e-11, deletion 1.39909e-12): score 1.234, would rank 12 of 212 in the full search
+your run (insertion 1.01023e-11, deletion 1.60429e-11): score 1.367, would rank 207 of 212 in the full search
+wrote fit.png
+== step 10 done in 1 min
+
+## Step 10 of our full search (FULL=1): the runs scored, the best fits, and the report on the fit maps
+Found 1100 dirs: 211 to process, 889 without a final genome or LTR table, 0 not named like a run.
+Using 8 threads.
+
+Completed 211 jobs in 0:45 (211 ok, 0 failed).
+889 run(s) without a score of their own get the worst score (the highest of the scored runs + 0.1):
+  324 finished but not re-annotated (no gen8900000_LTR_depth0_clean_ltr.tsv): ...
+  565 stopped early (no gen8900000_final.fasta.fai): ...
+Wrote 1100 rows to composite_full.tsv
+Best 5 fits of your search (lowest Composite = closest to Chis):
+insertion_rate	deletion_rate	solo_ratio	length_bias	ref_ltr_rt_count	exp_ltr_rt_count	ref_genome_size	exp_genome_size	d_distribution	Composite
+1.82783240509e-11	5.0044804956e-12	15	10	2281	5598	77065948	76222829	0.106071	1.07165
+1.75628048303e-11	4.92480689361e-12	80	9	2281	5618	77065948	78120866	0.10948	1.10848
+1.44710977951e-11	4.96223023114e-12	20	6	2281	5027	77065948	76552834	0.115315	1.1598
+1.48360871593e-11	3.80722938551e-12	75	7	2281	5232	77065948	78250177	0.115393	1.1693
+1.44158589489e-11	7.7507393635e-12	60	5	2281	4976	77065948	76156277	0.115864	1.17045
+
+=== Parameter ranges (full dataset – unfiltered) ===
+insertion_rate      : min = 1.02603e-17, max = 9.67957e-10, (n=1100)
+deletion_rate       : min = 1.00797e-17, max = 9.88826e-10, (n=1100)
+solo_rate           : min = 5, max = 95, (n=1100)
+length_bias         : min = 0, max = 10, (n=1100)
+========================================
+
+=== Near-optimal parameter ranges – min/max over best 5% of runs (full dataset – unfiltered) ===
+    NOTE: a descriptive range of the best-scoring runs, NOT a confidence
+    interval — unlike a CI it tends to WIDEN with more sampling. 'best' is
+    a single stochastic simulation (one draw), so treat it as indicative.
+Best Composite score (single run): 1.07165
+Best-5% threshold (5th percentile of Composite): 1.22524
+
+insertion_rate      : 1.82783e-11 [best-5% range: 1.2191e-11, 1.82783e-11] (n=11)
+deletion_rate       : 5.00448e-12 [best-5% range: 2.45545e-12, 1.72592e-11] (n=11)
+solo_rate           : 15 [best-5% range: 5, 80] (n=11)
+length_bias         : 10 [best-5% range: 2, 10] (n=11)
+==========================================================
+
+=== Sensitivity summary – RandomForest, cross-validated (full dataset – unfiltered) ===
+  Excluded 889 imputed/failed sim(s); using 211 real simulations.
+    Importances are permutation-based (mean drop in R² when a feature
+    is shuffled) and describe the *explored* region, which the adaptive
+    search concentrated near the optimum — not the global space.
+
+  Joint R² (5-fold CV):  0.7887  (+/- 0.0710)
+  Joint R² (OOB):        0.8478
+  (n=211, p=4)
+
+  Per-parameter sensitivity (ranked by permutation importance):
+    parameter                  perm. importance    solo CV R²
+    log10(insertion_rate)   1.6603 +/- 0.1230        0.7596
+    log10(deletion_rate)    0.0475 +/- 0.0043        0.3061
+    length_bias             0.0373 +/- 0.0054       -0.1380
+    solo_rate               0.0255 +/- 0.0018       -0.3575
+
+    perm. importance = joint contribution (accounts for redundancy);
+    solo CV R² = variance each parameter explains alone (can be < 0).
+==================================================================
+
+--- Plot range after filtering: 1100 points ---
+  insertion_rate      : [1.02603e-17, 9.67957e-10]
+  deletion_rate       : [1.00797e-17, 9.88826e-10]
+  solo_rate           : [5, 95]
+  length_bias         : [0, 10]
+---------------------------------------------------
+
+(Surface shows 889 imputed/failed rows at the worst color; stats and highlighted points use 211 real sims.)
+
+=== Highlighting best 5% region on plots ===
+Highlight threshold (5th percentile of Composite): 1.22524  (n=11 real simulations)
+===============================================================
+
+## Memory: the most that all processes of each cluster job held together (Slurm's MaxRSS, in KiB)
+steps 0-7, 16 threads: 11753012K (12.0 GB)
+steps 8-10, 8 threads: 8762660K (9.0 GB)

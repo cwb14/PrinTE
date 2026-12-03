@@ -1,7 +1,7 @@
-best fit: insertion rate 1.36982e-11, deletion rate 1.42576e-16 per bp per generation; solo-LTR 70%; length bias 3
+best fit: insertion rate 1.82783e-11, deletion rate 5.00448e-12 per bp per generation; solo-LTR 15%; length bias 10
                       Chis      best fit
-LTR-RTs              2,280         6,151
-LTR-RT bp       14,873,844    26,333,276
-genome bp       77,065,948    77,839,695
-your run (insertion 1.2823e-11, deletion 1.09137e-15): score 1.121, would rank 165 of 226 in the full search
-your run (insertion 1.178e-11, deletion 1.21074e-17): score 1.252, would rank 217 of 226 in the full search
+LTR-RTs              2,281         5,598
+LTR-RT bp       14,881,326    25,183,201
+genome bp       77,065,948    76,222,829
+your run (insertion 1.27671e-11, deletion 1.39909e-12): score 1.234, would rank 12 of 212 in the full search
+your run (insertion 1.01023e-11, deletion 1.60429e-11): score 1.367, would rank 207 of 212 in the full search

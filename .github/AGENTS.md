@@ -8,7 +8,7 @@ running PrinTE 1.0.4.
 
 | Goal | Guide | Needs |
 |---|---|---|
-| Fit TE insertion and deletion rates for a clade, as in the paper (ancestor → present) | `docs/track1-past-to-present.md`, template `examples/arabidopsis/` | Linux + Apptainer, 16+ cores, ~10 GB memory, ~12 GB disk; the tutorial takes ~2.5 h |
+| Fit TE insertion and deletion rates for a clade, as in the paper (ancestor → present) | `docs/track1-past-to-present.md`, template `examples/arabidopsis/` | Linux + Apptainer, 16+ cores, ~16 GB memory, ~12 GB disk; the tutorial takes ~2 h |
 | Benchmark a TE annotation tool on a genome with known TE positions | `docs/benchmarking.md` | any OS; ~1 min to simulate |
 | Project a present-day genome forward | `docs/track2-present-to-future.md` | a digital replica of the genome, built by PrinTE (LTR_peel table → `printe-track1 burnin-args --genome`) or by TEgenomeSimulator (as in the paper); a server; a grid search takes hours to days |
 | A custom simulation | `docs/simulator.md` | any OS; seconds to minutes |

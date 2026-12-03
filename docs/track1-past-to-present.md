@@ -4,11 +4,11 @@ Rebuild the common ancestor of your species, evolve it forward to a living speci
 the TE insertion and deletion rates that reproduce that species' genome, as the paper did.
 
 The [Arabidopsis tutorial](../examples/arabidopsis/) runs every step on five species in about
-2.5 hours, unattended, and is built to be copied for your own species. This page tells you what
+2 hours, unattended, and is built to be copied for your own species. This page tells you what
 to gather, how to adapt the tutorial and how to read your result.
 
 **Runs on** a Linux server or cluster with [Apptainer](https://apptainer.org), not a laptop:
-its tools come as Linux container images, and the tutorial keeps 16 cores busy for 2.5 hours
+its tools come as Linux container images, and the tutorial keeps 16 cores busy for 2 hours
 (your own clade: days).
 
 [Back to the README](../README.md)
@@ -37,16 +37,16 @@ The figure is the tutorial's result, drawn by its last step as in the paper's Fi
 | **A dated tree** | Newick, with branch lengths in millions of years and tip names equal to your FASTA names (`Chis` for `Chis.fa`). No tree yet? See [No dated tree yet?](#no-dated-tree-yet) |
 | **Proteins** | A protein FASTA of your species or a close relative, so genes are not called LTR-RTs. The *A. thaliana* proteins bundled with PrinTE work for most plants. |
 | **Five numbers** | From the literature or your own annotation: the mutation rate (per bp per generation), the generation time (years), the transition/transversion ratio, the % of the genome in genes and the % in TE fragments ([how to work them out](../examples/arabidopsis/README.md#step-6-build-the-ancestor-genome-the-burn-in)). |
-| **A computer** | Linux with [Apptainer](https://apptainer.org). For the tutorial: 16 cores, 10 GB of memory and 12 GB of disk. |
+| **A computer** | Linux with [Apptainer](https://apptainer.org). For the tutorial: 16 cores, 16 GB of memory and 12 GB of disk. |
 
 ## Time, memory and disk
 
-- **The tutorial:** about 2.5 hours on 16 cores, nearly all unattended. It uses one chromosome
+- **The tutorial:** about 2 hours on 16 cores, nearly all unattended. It uses one chromosome
   per species and 10 trial simulations.
-- **Your own clade:** days on a server. The tutorial's full search, 900 simulations of a 45 Mb
-  ancestor over 8.9 million years, took 1.5 hours on 100 threads. Finding the LTR-RTs in the
-  ~200 simulated genomes that end at the right size takes about two more days on 16 cores
-  (LTR_peel took a median of 25 min per genome on 8 threads).
+- **Your own clade:** days on a server. The tutorial's full search, 1,100 simulations of a
+  45 Mb ancestor over 8.9 million years, took about 50 thread-hours. Finding the LTR-RTs in
+  the ~200 simulated genomes that end at the right size takes about 30 more hours on 16 cores
+  (LTR_peel took a median of 18 min per genome on 8 threads).
   Both grow with genome size and repeat content, and the simulations also with the number of
   generations.
 - **Memory and disk for the search:** each round runs its simulations side by side on your
@@ -54,7 +54,7 @@ The figure is the tutorial's result, drawn by its last step as in the paper's Fi
   memory. Budget runs at a time × 4 × genome size (100 at a time of a 400 Mb genome: about
   160 GB). Each run also saves
   its genome every `ST` generations until the round ends, about `N_RUNS` × (generations ÷ `ST`)
-  × genome size of disk (the tutorial's 10 small runs, 20 saves each, used 7.9 GB). For a big
+  × genome size of disk (the tutorial's 10 small runs, 20 saves each, used 7.2 GB). For a big
   genome, run fewer simulations per round (`N_RUNS`) or save less often (a larger `ST`).
 - **Big genomes:** the ancestor's genes come from the 28.6 Mb of *A. thaliana* coding sequence
   bundled with PrinTE. Above about 143 Mb at the tutorial's 20% genes, the ancestor gets a
@@ -115,11 +115,12 @@ Step 10 writes its tables and figures to `work/score/` and prints a summary.
   solo-LTR % and length bias.
 - **How tightly each is pinned down.** In the fit map (`fit.png` panel c, and
   `contour_full.pdf`) and the best-5% panels (e–h), a setting that the best runs share is
-  constrained; one spread across its whole range is not. In the tutorial, genome size alone
-  pinned the insertion rate, and the other three settings stayed open.
+  constrained; one spread across its whole range is not. In the tutorial, genome size tied
+  the insertion rate to the deletion rate, the LTR-RT ages favored the runs that delete, and
+  solo-LTR % and length bias stayed open.
 - **Compare content, not just size.** Check the LTR-RT count, bp and ages of the best fits
   against your species (Step 10's summary, and panel d). In the tutorial the simulations matched
-  *C. hispida*'s size but carried 2.7 times its intact LTR-RTs; if yours do the same, the rate
+  *C. hispida*'s size but carried 2.5 times its intact LTR-RTs; if yours do the same, the rate
   describes the model rather than the plant.
 - **State your judgment calls** when you report: generation time, mutation rate, gene and
   fragment %, the size band, and the ancestor's size, which is one estimate inside a wide

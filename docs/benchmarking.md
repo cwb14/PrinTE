@@ -19,7 +19,7 @@ it normally does: LTR_peel, EDTA and LTR_retriever, for example, need Linux.
 
 **Time and compute:** under a minute and under 1 GB of memory to simulate a 100 Mb genome on a
 laptop, plus your tool's own run time. LTR_peel, for one, took 2.5 min with 8 threads and
-8.5 GB of memory on a 40 Mb genome made as in step 1, and 31 min with 16 threads on the
+8.5 GB of memory on a 40 Mb genome made as in step 1, and 30 min with 16 threads on the
 tutorial's 45 Mb ancestor, which is 30% TE fragments.
 
 > Fitting your clade's TE rates? The [Ancestor → present](track1-past-to-present.md) guide

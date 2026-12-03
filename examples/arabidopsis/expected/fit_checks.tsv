@@ -1,58 +1,84 @@
 key	value	how
-runs_on_target	225	rows of work/score/composite_full.tsv of Step 10 (our 225 runs on target)
-insertion_rate_on_target_min	1.263e-11	per bp per generation; work/score/composite_full.tsv of Step 10 (our 225 runs on target)
-insertion_rate_on_target_max	1.462e-11	same
-deletion_rate_on_target_min	1.065e-17	same
-deletion_rate_on_target_max	2.066e-11	same
-score_on_target_min	0.974	Composite, ALPHAS 0 0 10 1, lower is closer; same file
-score_on_target_max	1.295	same
-deletions_best_fit	0	TE deletions in 8.9 million generations: Actual_TE_deletions summed over the 20 snapshots of the run's pipeline.report
-runs_on_target_with_no_deletion	78	same, runs on target with 0
-runs_on_target_with_under_10_deletions	122	same, runs on target with fewer than 10
-deletions_on_target_median	6	same, median over the runs on target
-deletions_on_target_max	11201	same, the run on target with the most deletions
-deletion_rate_of_that_run	2.066e-11	per bp per generation
-bp_removed_by_that_run	3146464	sum of the '(removed N bases)' lines in its pipeline.log
-removals_logged_by_that_run	11120	those lines (one line can cover a nest group of several deletions)
-removals_213bp_or_less_in_that_run	10542	of those lines, removals no longer than a MITE fragment
-share_213bp_or_less_in_that_run	0.948	same, as a share
+runs_in_the_search	1100	rows of work/search/training_data.tsv
+runs_on_target	211	rows of work/score/composite_full.tsv of Step 10 (our 211 runs on target)
+insertion_rate_on_target_min	9.56e-12	per bp per generation; work/score/composite_full.tsv of Step 10 (our 211 runs on target)
+insertion_rate_on_target_max	1.828e-11	same
+deletion_rate_on_target_min	1.082e-17	same
+deletion_rate_on_target_max	2.824e-11	same
+score_on_target_min	1.072	Composite, ALPHAS 0 0 10 1, lower is closer; same file
+score_on_target_max	1.379	same
+deletions_best_fit	2705	TE deletions in the run: Actual_TE_deletions summed over the snapshots of its pipeline.report
+runs_on_target_with_no_deletion	77	same, runs on target with 0
+runs_on_target_with_under_10_deletions	116	same, runs on target with fewer than 10
+deletions_on_target_median	1	same, median over the runs on target
+deletions_on_target_max	15313	same, the run on target with the most deletions
+deletion_rate_of_that_run	2.824e-11	per bp per generation
+solo_ltr_percent_of_that_run	75	its solo-LTR %
+length_bias_of_that_run	0	its length bias
+bp_removed_by_that_run	4934311	sum of the '(removed N bases)' lines in its pipeline.log
+removals_logged_by_that_run	15313	those lines (one line can cover a nest group of several deletions)
+removals_213bp_or_less_in_that_run	14661	of those lines, removals no longer than a MITE fragment
+share_213bp_or_less_in_that_run	0.957	same, as a share
 mite_fragment_max_bp_burnin	213	longest _FRAG entry in work/burnin/burnin.bed (BED end - start)
+runs_on_target_low_deletion	144	runs on target with a deletion rate under 1e-13; work/score/composite_full.tsv of Step 10 (our 211 runs on target)
+insertion_rate_low_deletion_min	9.56e-12	their insertion rates
+insertion_rate_low_deletion_max	1.05e-11	same
+score_low_deletion_min	1.296	their scores
+score_low_deletion_max	1.379	same
+runs_on_target_high_deletion	32	runs on target with a deletion rate of 1e-12 or more
+insertion_rate_high_deletion_min	1e-11	their insertion rates
+insertion_rate_high_deletion_max	1.83e-11	same
+score_high_deletion_min	1.072	their scores
+score_high_deletion_max	1.353	same
+score_no_deletion_min	1.300	scores of the runs on target with 0 deletions
+score_no_deletion_max	1.371	same
+intact_ltr_rts_no_deletion_min	4219	their intact LTR-RTs
+intact_ltr_rts_no_deletion_max	4642	same
+insertion_rate_ten_best_min	1.22e-11	the ten best fits
+insertion_rate_ten_best_max	1.83e-11	same
+deletion_rate_ten_best_min	2.46e-12	same
+deletion_rate_ten_best_max	1.73e-11	same
+deletions_ten_best_min	1320	same, TE deletions in the run
+deletions_ten_best_max	9419	same
+runs_on_target_inserting_over_1.5e-11	3	runs on target with an insertion rate above 1.5e-11
 genome_bp_chis	77065948	work/genomes/Chis.fa.fai
-genome_bp_best_fit	77839695	exp_genome_size; work/score/composite_full.tsv of Step 10 (our 225 runs on target)
-genome_bp_on_target_min	75538861	same
-genome_bp_on_target_max	78606330	same
-intact_ltr_rts_chis	2280	rows of work/ltr/Chis_depth0_clean_ltr.tsv
-intact_ltr_rts_best_fit	6151	exp_ltr_rt_count; work/score/composite_full.tsv of Step 10 (our 225 runs on target)
-intact_ltr_rts_on_target_min	5757	same
-intact_ltr_rts_on_target_max	6435	same
-intact_ltr_bp_chis	14873844	sum of LTR-RT lengths in work/ltr/Chis_depth0_clean_ltr.tsv
-intact_ltr_bp_best_fit	26333276	exp_cumulative_length; work/score/composite_full.tsv of Step 10 (our 225 runs on target)
-intact_ltr_bp_on_target_min	24387842	same
-intact_ltr_bp_on_target_max	27152183	same
-times_chis_by_count_best_fit	2.70	intact LTR-RTs / Chis's 2280
-times_chis_by_count_on_target_min	2.52	same
-times_chis_by_count_on_target_max	2.82	same
-times_chis_by_bp_best_fit	1.77	intact LTR-RT bp / Chis's 14873844
-times_chis_by_bp_on_target_min	1.64	same
-times_chis_by_bp_on_target_max	1.83	same
-median_p_distance_chis	0.0188	median of the p_dist column, work/ltr/Chis_depth0_clean_ltr.tsv
-median_p_distance_best_fit	0.0432	same, the best fit's table in work/score/full/
-median_p_distance_on_target_min	0.0427	same, each run on target
-median_p_distance_on_target_max	0.0478	same
-intact_ltr_rts_burnin	1329	rows of work/burnin/burnin_depth0_clean_ltr.tsv (Step 7)
-intact_ltr_bp_burnin	4580563	sum of seq_len in the same table
+genome_bp_best_fit	76222829	exp_genome_size; work/score/composite_full.tsv of Step 10 (our 211 runs on target)
+genome_bp_on_target_min	75537647	same
+genome_bp_on_target_max	78596677	same
+intact_ltr_rts_chis	2281	rows of work/ltr/Chis_depth0_clean_ltr.tsv
+intact_ltr_rts_best_fit	5598	exp_ltr_rt_count; work/score/composite_full.tsv of Step 10 (our 211 runs on target)
+intact_ltr_rts_on_target_min	4219	same
+intact_ltr_rts_on_target_max	5618	same
+intact_ltr_bp_chis	14881326	sum of LTR-RT lengths in work/ltr/Chis_depth0_clean_ltr.tsv
+intact_ltr_bp_best_fit	25183201	exp_cumulative_length; work/score/composite_full.tsv of Step 10 (our 211 runs on target)
+intact_ltr_bp_on_target_min	24867476	same
+intact_ltr_bp_on_target_max	27801517	same
+times_chis_by_count_best_fit	2.45	intact LTR-RTs / Chis's 2281
+times_chis_by_count_on_target_min	1.85	same
+times_chis_by_count_on_target_max	2.46	same
+times_chis_by_bp_best_fit	1.69	intact LTR-RT bp / Chis's 14881326
+times_chis_by_bp_on_target_min	1.67	same
+times_chis_by_bp_on_target_max	1.87	same
+median_p_distance_chis	0.0187	median of the p_dist column, work/ltr/Chis_depth0_clean_ltr.tsv
+median_p_distance_best_fit	0.0392	same, the best fit's table
+median_p_distance_on_target_min	0.0392	same, each run on target
+median_p_distance_on_target_max	0.0504	same
+intact_ltr_rts_burnin	715	rows of work/burnin/burnin_depth0_clean_ltr.tsv (Step 7)
+intact_ltr_bp_burnin	4553346	sum of LTR-RT lengths in the same table
 genome_bp_burnin	44962590	work/burnin/burnin.fasta.fai
 growth_share_intact_chis	0.32	(intact LTR-RT bp - the burn-in's) / (genome bp - the burn-in's), both as LTR_peel measures them
 growth_share_intact_best_fit	0.66	same
-growth_share_intact_on_target_min	0.65	same, each run on target
-growth_share_intact_on_target_max	0.69	same
-true_intact_ltr_rts_best_fit	9044	the best fit's PrinTE BED (gen8900000_final.bed, not in our download): intact LTR-RTs, a copy split by a later insertion counted once
-true_intact_ltr_bp_best_fit	37523753	their bp (BED end - start)
-found_by_ltr_peel_best_fit_by_count	0.68	6151 / true count
-found_by_ltr_peel_best_fit_by_bp	0.70	26333276 / true bp
-true_intact_gain_per_growth_best_fit	0.999	(true intact LTR-RT bp - the burn-in's 4682493) / (genome bp - the burn-in's)
-ltr_peel_genomes_on_target	225	Step 9 of our full search, 8 threads per genome: 'FP-correction complete' lines of the LTR_peel logs
-ltr_peel_genomes_with_second_pass	225	of those, '2 attempt(s)'
-ltr_peel_minutes_per_genome_median	24.6	same lines, total time
-ltr_peel_minutes_per_genome_min	15.3	same
-ltr_peel_minutes_per_genome_max	30.5	same
+growth_share_intact_on_target_min	0.64	same, each run on target
+growth_share_intact_on_target_max	0.71	same
+true_intact_ltr_rts_burnin	747	work/burnin/burnin.bed: intact LTR-RTs as PrinTE placed them
+true_intact_ltr_bp_burnin	4679781	their bp (BED end - start)
+true_intact_ltr_rts_best_fit	5906	the best fit's PrinTE BED (gen8900000_final.bed, not in our download): its intact LTR-RTs (whole copies; one split by a later insertion is not counted)
+true_intact_ltr_bp_best_fit	24862869	their bp (BED end - start)
+found_by_ltr_peel_best_fit_by_count	0.95	5598 / true count
+found_by_ltr_peel_best_fit_by_bp	1.01	25183201 / true bp
+true_intact_gain_per_growth_best_fit	0.646	(true intact LTR-RT bp - the burn-in's 4679781) / (genome bp - the burn-in's)
+ltr_peel_genomes_on_target	211	Step 9 of our full search, 8 threads per genome: 'FP-correction complete' lines of the LTR_peel logs
+ltr_peel_genomes_with_second_pass	211	of those, '2 attempt(s)'
+ltr_peel_minutes_per_genome_median	17.8	same lines, total time
+ltr_peel_minutes_per_genome_min	15.8	same
+ltr_peel_minutes_per_genome_max	21.5	same

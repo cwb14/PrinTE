@@ -1,3 +1,4 @@
 work/
 *.sif
 *.sif.tmp
+full_results/full_results.tar.gz

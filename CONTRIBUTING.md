@@ -74,6 +74,11 @@ comes back, so check before and after:
    Step 10) to the GitHub release.
 4. `make check-release` again: everything must be found.
 
+When a release changes what the Arabidopsis tutorial's steps give, run the tutorial again
+and rebuild the results its page shows (`examples/arabidopsis/expected/`, the narrowed
+ranges in `config.sh`, and `full_results.tar.gz`) rather than explain the difference on the
+page. `python scripts/tutorial_results.py --help` lists the runs to make and the commands.
+
 ## Design notes
 
 Two decisions that look like oversights but are not. Please do not "fix" them without

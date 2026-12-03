@@ -31,7 +31,7 @@ long it takes.
 
 | I want to... | Go to | Runs on | You need | Time |
 |---|---|---|---|---|
-| **Estimate past TE activity in my clade**, as in the paper: rebuild the common ancestor of my species, evolve it to a living species, and find the TE insertion and deletion rates that fit | [**Ancestor → present**](docs/track1-past-to-present.md) | a Linux server or cluster with Apptainer | genome assemblies of several related species, and a dated tree | [tutorial](examples/arabidopsis/): 2.5 h on 16 cores; your own clade: days |
+| **Estimate past TE activity in my clade**, as in the paper: rebuild the common ancestor of my species, evolve it to a living species, and find the TE insertion and deletion rates that fit | [**Ancestor → present**](docs/track1-past-to-present.md) | a Linux server or cluster with Apptainer | genome assemblies of several related species, and a dated tree | [tutorial](examples/arabidopsis/): 2 h on 16 cores; your own clade: days |
 | **Benchmark my TE annotation tool** on a genome where every TE position is known | [**Benchmark an annotator**](docs/benchmarking.md) | Mac or Linux, a laptop is enough (your tool: wherever it runs) | your tool | 1 min to simulate, plus your tool's own run time |
 | **Project a present-day genome into the future**, and ask which TE rates keep it stable | [**Present → future**](docs/track2-present-to-future.md) | a Linux server or cluster | one genome, rebuilt as a digital replica by PrinTE or [TEgenomeSimulator](https://github.com/Plant-Food-Research-Open/TEgenomeSimulator) | a grid search: hours to days |
 | **Run my own simulation**: fixed or variable rates, my own genome or TE library | [**Run your own simulation**](docs/simulator.md) | Mac or Linux, a laptop is enough | nothing; defaults ship with PrinTE | seconds to minutes; dating LTR-RTs (`--postproc`) adds tens of minutes |
@@ -41,6 +41,17 @@ long it takes.
 > good as your LTR-RT annotation, so check your annotator first: the
 > [Ancestor → present](docs/track1-past-to-present.md) guide does this for you, and
 > [Benchmark an annotator](docs/benchmarking.md) shows how to do it for any tool.
+
+## What a result looks like
+
+![The Arabidopsis tutorial's result. a, the dated tree colored by genome size, the rebuilt ancestor circled. b, the ancestor's LTR-RT ages. c, the fit score over insertion and deletion rate. d, LTR-RT ages of the living species and of the best fit. e to h, the settings of the best fit and of the best 5% of runs.](examples/arabidopsis/img/fit.png)
+
+The result of the [Arabidopsis tutorial](examples/arabidopsis/), drawn by its last step as
+in the paper's Fig. 7. **a**, five species on a dated tree colored by genome size, with the
+rebuilt ancestor circled. **b**, the ancestor's LTR-RT ages. **c**, how closely 1,100
+simulations of that ancestor match *Camelina hispida*, over insertion and deletion rate
+(lower is closer; star, the best fit). **d**, LTR-RT ages of *C. hispida* and of the best fit.
+**e–h**, the settings of the best fit (bar) and of the best 5% of runs (dots).
 
 ## Install
 

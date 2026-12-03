@@ -1,3 +1,12 @@
-The burn-in genome is 44962590bp in length with 6160 genes (20.00%) and 107105 TEs (40.41%).
-  INTACT:  insertions=1396, TE bp inserted=4682493, (10.41% of genome)
-  FRAG   : insertions=105709, TE bp inserted=13489010, (30.00% of genome)
+The burn-in genome is 44962590bp in length with 6160 genes (20.00%) and 106606 TEs (40.44%).
+  INTACT:  insertions=749, TE bp inserted=4695972, (10.44% of genome)
+  FRAG   : insertions=105857, TE bp inserted=13489129, (30.00% of genome)
+Requested: INTACT 10.40% of genome, FRAG 30.00% of genome (reached)
+Composition by superfamily (requested = TE_ratio weight, renormalized over the superfamilies in the TE library, or their share of the library without TE_ratio; achieved = share of the insertions):
+class	superfamily	intact_requested	intact_achieved	intact_n	frag_requested	frag_achieved	frag_n
+LTR	Copia	0.3118	0.3004	225	0.0000	0.0000	0
+LTR	Gypsy	0.4230	0.4259	319	0.0000	0.0000	0
+LTR	mixture	0.0004	0.0000	0	0.0000	0.0000	0
+LTR	unknown	0.2633	0.2710	203	0.0000	0.0000	0
+MITE	DTA	0.0000	0.0000	0	1.0000	1.0000	105857
+mixture	mixture	0.0013	0.0027	2	0.0000	0.0000	0

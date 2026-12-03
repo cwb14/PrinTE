@@ -53,9 +53,9 @@ FULL_K=${FULL_K:-"0 10 1"}
 ALPHAS=${ALPHAS:-"0 0 10 1"}
 # Narrowed ranges for the tutorial run: the region holding the 20 best fits of our full
 # search, widened by 0.25 decades (rates) or one step (solo-LTR %, length bias).
-DEMO_INS=${DEMO_INS:-"2.6e-11 7.4e-12"}
-DEMO_DEL=${DEMO_DEL:-"3.7e-11 1e-17"}
-DEMO_SR=${DEMO_SR:-"10 95 5"}
+DEMO_INS=${DEMO_INS:-"3.3e-11 6.1e-12"}
+DEMO_DEL=${DEMO_DEL:-"5e-11 2.8e-13"}
+DEMO_SR=${DEMO_SR:-"5 95 5"}
 DEMO_K=${DEMO_K:-"0 10 1"}
 
 # ---- Computer -----------------------------------------------------------------
@@ -103,7 +103,7 @@ check_platform() {
   if [[ $os != Linux ]]; then
     [[ $os == Darwin ]] && os=macOS
     printf '%s\n' >&2 \
-      "This tutorial runs on a Linux server or cluster (with Apptainer, 16 cores, about 2.5 hours)," \
+      "This tutorial runs on a Linux server or cluster (with Apptainer, 16 cores, about 2 hours)," \
       "not on $os. Nothing was changed." \
       "- To run it: copy or clone PrinTE on a Linux server and run 'bash run_all.sh' there." \
       "- On this computer you can still install and use PrinTE itself: see 'Install' in README.md."
@@ -139,7 +139,7 @@ fit_snapshots() {
 }
 
 # get_full_results: set BUNDLE to our full results, which Step 10 scores your runs next to
-# (19 MB, a file of PrinTE's release), downloading them into work/ once and checking them
+# (13 MB, a file of PrinTE's release), downloading them into work/ once and checking them
 # against full_results/full_results.sha256. Steps 1 and 10 call it, so that every download is
 # done once Step 1 has run. A copy put in full_results/ is used instead (unchecked when there is
 # no checksum file). Returns 0 when BUNDLE is ready, 1 when there are none to use (FULL=1, or no
@@ -156,7 +156,7 @@ get_full_results() {
   fi
   [[ -s $BUNDLE ]] || BUNDLE=$WORK/full_results.tar.gz
   if [[ ! -s $BUNDLE ]]; then
-    echo "Downloading our full results for Step 10 (19 MB) from $BUNDLE_URL"
+    echo "Downloading our full results for Step 10 (13 MB) from $BUNDLE_URL"
     mkdir -p "$WORK"
     if ! code=$(curl -fsSL --connect-timeout 30 --retry 3 -o "$BUNDLE.part" -w '%{http_code}' "$BUNDLE_URL" 2> /dev/null); then
       rm -f "$BUNDLE.part"

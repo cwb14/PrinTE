@@ -15,11 +15,13 @@ matching chromosomes of four relatives.
 
 The result, drawn by Step 10 as in the paper's
 [Fig. 7](https://www.nature.com/articles/s41467-026-78884-0): PrinTE evolved the rebuilt
-ancestor (circled, a) 900 times toward *C. hispida* (Chis). For this 45 Mb ancestor and 8.9
-million years, the runs that fit Chis best share one narrow insertion rate, whatever their
-deletion rate, solo-LTR % and length bias (c, e–h). But the best fit carries 2.7 times as many
-intact LTR-RTs as Chis, and older ones (d), as does every run on target (2.5 to 2.8 times; 1.6
-to 1.8 times the bp). See [What the fit tells you](#what-the-fit-tells-you).
+ancestor (circled, a) 1,100 times toward *C. hispida* (Chis). For this 45 Mb ancestor and 8.9
+million years, a run that deletes little ends at Chis's size only if it inserts about
+1.0 × 10⁻¹¹ TEs per bp per generation, and a run that deletes more must insert more (the
+stripe in c). The runs that fit Chis's LTR-RT ages best are those that delete, whatever
+their solo-LTR % and length bias (c, e–h). But the best fit carries 2.5 times as many intact
+LTR-RTs as Chis, and older ones (d), as does every run on target (1.8 to 2.5 times; 1.7 to
+1.9 times the bp). See [What the fit tells you](#what-the-fit-tells-you).
 
 To use your own species, see [Use your own species](#use-your-own-species): you supply FASTAs,
 a dated tree and a protein file, and edit config.sh. The
@@ -34,31 +36,31 @@ it takes and how to read your result.
   `apptainer --version`; if it is missing,
   `mamba create -y -n apptainer -c conda-forge apptainer && conda activate apptainer` installs it without admin rights. The tutorial does not run on macOS or Windows; `run_all.sh`
   checks this first and stops, changing nothing, if something is missing.
-- **16 or more cores and about 10 GB of memory** (LTR_peel peaked at 8.7 GB in our tests).
-- **About 12 GB of free disk**: 2.2 GB for the images, 1.7 GB for Steps 0–7, and about 8 GB
-  more while Step 8 runs, which it deletes when it ends. Afterwards `work/` holds 2.1 GB.
+- **16 or more cores and 16 GB of memory** (our run peaked at 12 GB).
+- **About 12 GB of free disk**: 2.2 GB for the images, 0.4 GB for Steps 0–7, and about 7.5 GB
+  more while Step 8 runs, which it deletes when it ends. Afterwards `work/` holds 0.9 GB.
 - **Internet access** for Steps 0, 1 and 10.
-- **About 2.5 hours**, nearly all unattended:
+- **About 2 hours**, nearly all unattended:
 
 | Step | What it does | Output | Time |
 |---|---|---|---|
-| [0](#step-0-get-the-tools) | download the two images | `printe.sif`, `ltr_peel.sif` | about 3 min |
+| [0](#step-0-get-the-tools) | download the two images | `printe.sif`, `ltr_peel.sif` | 9 min |
 | [1](#step-1-get-the-genomes) | download the chromosomes | `work/genomes/` | under 1 min |
 | [2](#step-2-check-the-dated-tree) | check the dated tree | `work/genomes/tree.nwk` | under 1 min |
-| [3](#step-3-find-the-ltr-rts-in-each-genome) | find the LTR-RTs in each genome | `work/ltr/` | 74 min |
+| [3](#step-3-find-the-ltr-rts-in-each-genome) | find the LTR-RTs in each genome | `work/ltr/` | 35 min |
 | [4](#step-4-rebuild-the-ancestor) | rebuild the ancestor | `work/anc/` | under 1 min |
 | [5](#step-5-build-the-te-library) | build the TE library | `work/lib/` | under 1 min |
 | [6](#step-6-build-the-ancestor-genome-the-burn-in) | build the ancestor genome | `work/burnin/` | under 1 min |
-| [7](#step-7-check-ltr_peel-on-the-simulated-ancestor) | check LTR_peel on it | `work/burnin/benchmark.txt` | 31 min |
-| [8](#step-8-evolve-the-ancestor-toward-chis) | evolve it toward Chis, 10 runs | `work/search/` | about 3 min |
-| [9](#step-9-find-the-ltr-rts-in-the-evolved-genomes) | find the LTR-RTs in 2 evolved genomes | LTR tables in `work/search/<run>/` | 32 min |
-| [10](#step-10-score-the-fit) | score the fit | `work/score/` | under 1 min |
-| | **all steps** | | **about 2.5 h** |
+| [7](#step-7-check-ltr_peel-on-the-simulated-ancestor) | check LTR_peel on it | `work/burnin/benchmark.txt` | 29 min |
+| [8](#step-8-evolve-the-ancestor-toward-chis) | evolve it toward Chis, 10 runs | `work/search/` | 4 min |
+| [9](#step-9-find-the-ltr-rts-in-the-evolved-genomes) | find the LTR-RTs in 2 evolved genomes | LTR tables in `work/search/<run>/` | 34 min |
+| [10](#step-10-score-the-fit) | score the fit | `work/score/` | 1 min |
+| | **all steps** | | **about 2 h** |
 
-The times are for 16 threads on a shared server, so yours may differ
-([log lines](expected/log_excerpts.txt)). Our results of Steps 5–7 come from a run with 48
-threads; rerun with 16 threads, Step 7 took 31 min and gave identical results. Steps 8 and 9 are
-heavy: you run a small batch of each, and Step 10 scores our full-size results next to yours.
+The times are for 16 threads on one node of a cluster, except Step 0 and Steps 8–10, which
+we timed with 8 threads, so 16 make them a little faster. Yours may differ
+([log lines](expected/log_excerpts.txt)). Steps 8 and 9 are heavy: you run a small batch of
+each, and Step 10 scores our full-size results next to yours.
 
 ## Run it
 
@@ -85,11 +87,13 @@ access, run `bash run_all.sh --until 01` on the login node first, then submit th
 - Each step logs to `work/logs/<step>.log`, from a line like
   `== step 03: find LTR-RTs in each genome` to `== step 03 done in <N> min`. Our results are
   in [expected/](expected/) (tables on this page have aligned columns; the files are
-  tab-separated). They were made with PrinTE before its 1.0.4 fixes, so a fresh run gives
-  slightly different numbers. Every step is seeded, but our results come from an older LTR_peel than the
-  one pinned here, which can call a few LTR-RTs differently, so yours can differ from ours from
-  Step 3 on ([LTR_peel's version](#step-3-find-the-ltr-rts-in-each-genome)). `THREADS` changes
-  only the speed, not the results.
+  tab-separated).
+- Every step is seeded, and `THREADS` changes only the speed. Your numbers can still differ a
+  little from ours, in two places, both in LTR_peel: it gives each search 300 s on one piece
+  of a genome, which a slower computer reaches more often
+  ([Step 3](#step-3-find-the-ltr-rts-in-each-genome)), and what it masks before its second
+  search of a simulated genome is not exactly repeatable
+  ([Step 7](#step-7-check-ltr_peel-on-the-simulated-ancestor)).
 
 <details>
 <summary>Run part of it, change a setting, redo a step</summary>
@@ -166,7 +170,8 @@ LTR_peel commit: d6516d4be5d30e422d7282feea4288fd8661401c
   them.
 - LTR_peel is pinned by its commit, `d6516d4`, so you run exactly the code we tested.
 - If this version of PrinTE has no published image yet (a checkout newer than the latest
-  release), the step builds one from the checkout instead, in about 20 minutes, and says so.
+  release), the step builds one from the checkout instead and says so: allow about 20
+  minutes (ours took 4).
   The build's output, with warnings that are normal, goes only to `work/logs/00.log`.
 - Lines from Apptainer that start with `INFO:`, such as `fuse2fs not found`, are harmless.
 
@@ -347,9 +352,9 @@ $PRINTE python "$EXAMPLE_DIR/plots.py" ages --ltr-tables "${tables[@]}" --target
 species  LTR_RTs  LTR_RT_bp  genome_bp  percent_of_genome
 Atha     169      1116878    18585056   6.01
 Aare     378      1916832    38468897   4.98
-Ahal     1014     5903457    53314872   11.07
-Alyr     652      3790353    45842474   8.27
-Chis     2280     14873844   77065948   19.30
+Ahal     1017     5922112    53314872   11.11
+Alyr     651      3771181    45842474   8.23
+Chis     2281     14881326   77065948   19.31
 ```
 
 and `work/ltr/ages.png`:
@@ -360,7 +365,7 @@ Ours: [expected/ltr_summary.tsv](expected/ltr_summary.tsv).
 
 **What it means**
 
-- Chis carries 2,280 intact LTR-RTs, 14.9 Mb or 19.3% of its chromosomes, about three times
+- Chis carries 2,281 intact LTR-RTs, 14.9 Mb or 19.3% of its chromosomes, about three times
   Atha's share (6.0%) and above the other three (5.0–11.1%).
 - The plot counts each species' LTR-RTs by p-distance, as in the paper's Fig. 7b–d; at this
   tutorial's rate a p-distance of 0.01 is about 0.7 million years. Atha has the smallest share
@@ -391,7 +396,7 @@ CP094635.1:4321-9716#LTR/Copia/Ale   5396     404       0.0123762  Chis_fam00051
 </details>
 
 <details>
-<summary>LTR_peel's settings, its run time and its version</summary>
+<summary>LTR_peel's settings and its run time</summary>
 
 - `--max-rounds 1` searches once, without chasing copies hidden inside other copies.
 - `--proteins` (*A. thaliana* proteins, bundled with PrinTE) lets LTR_peel mask genes first.
@@ -400,18 +405,11 @@ CP094635.1:4321-9716#LTR/Copia/Ale   5396     404       0.0123762  Chis_fam00051
   one piece of the genome, searching a piece it did not finish with a third caller, FastLTR,
   instead.
 
-LTR_peel took 74 min for the five genomes: Atha 10, Aare 4, Ahal 33, Alyr 15 and Chis, the
-largest, 12 ([log lines](expected/log_excerpts.txt)). Ahal spent 30 min calling LTRs, Chis 9.
-While Ahal's run went on, we saw one 500 kb piece of its chromosome OZ185641.1 keep LTRharvest,
-one of LTR_peel's LTR callers, busy for about 25 min.
-
-These times, and all our results, come from an older LTR_peel (commit 5042a1e) that let each
-LTR caller run as long as it needed. With the pinned LTR_peel, Ahal took 9 min, because
-LTRharvest was cut short on 8 of its 114 pieces. Its table kept 992 of our 1,014 LTR-RTs as they
-were, moved the ends of 19, lost 3 and gained 6 (1,017 LTR-RTs, 11.11% of the genome against our
-11.07%). On one of Step 9's simulated genomes no piece reached the limit, and the table came out
-identical to ours. So your tables can differ from ours by a few LTR-RTs wherever the limit is
-reached, and so can the numbers built on them in Steps 4–10.
+LTR_peel took 35 min for the five genomes: Atha 6, Aare 2, Ahal 9, Alyr 8 and Chis, the
+largest, 10 ([log lines](expected/log_excerpts.txt)). The 300 s limit cut LTRharvest, one of
+its LTR callers, short on 10 pieces: 8 of Ahal's, 1 of Alyr's and 1 of Chis's. A slower computer
+reaches the limit on more pieces, so its tables can differ from ours by a few LTR-RTs, and with
+them the numbers built on them in Steps 4 to 10.
 
 </details>
 
@@ -486,8 +484,8 @@ and
   half to twice the estimate, since five species and Chis's long, lone branch cannot pin it
   down. Starting from the middle estimate is a choice, not a measurement.
 - `ancestor.LTR.bins.freq` is the age profile: the share of the ancestor's LTR-RTs in each of
-  50 p-distance bins from 0 to 0.15 (0 to about 10.7 million years); 12.2% have identical
-  LTRs. It pools the five species' copies, and 119 of their 4,493 lie beyond 0.15 and are left
+  50 p-distance bins from 0 to 0.15 (0 to about 10.7 million years). The first bin is for
+  identical LTRs, which 12.1% have. It pools the five species' copies, and 119 of their 4,496 lie beyond 0.15 and are left
   out ([log lines](expected/log_excerpts.txt)).
 
 **For your species**
@@ -546,13 +544,13 @@ $PRINTE python -m printe.util.fix_non_ATGC lib.fa > lib_clean.fa
 
 ```
 Filler: >DTA_ZM00044_consensus#MITE/DTA
-Library: 4457 sequences; ratios.tsv:
+Library: 4460 sequences; ratios.tsv:
 # TE_class  TE_superfamily  intact_frequency  fragmented_frequency
-LTR         Copia           0.311818          0
-LTR         Gypsy           0.422212          0
+LTR         Copia           0.311833          0
+LTR         Gypsy           0.423043          0
 LTR         mixture         0.000445          0
-LTR         unknown         0.264189          0
-mixture     mixture         0.001336          0
+LTR         unknown         0.263345          0
+mixture     mixture         0.001334          0
 MITE        DTA             0                 1
 ```
 
@@ -561,17 +559,15 @@ superfamily in [expected/library_summary.tsv](expected/library_summary.tsv).
 
 **What it means**
 
-- The library holds 4,456 LTR-RTs from the five species, grouped into superfamilies: 1,886
-  Gypsy, 1,399 Copia, 1,163 that LTR_peel could not assign (`unknown`) and 8 whose protein
+- The library holds 4,459 LTR-RTs from the five species, grouped into superfamilies: 1,891
+  Gypsy, 1,400 Copia, 1,160 that LTR_peel could not assign (`unknown`) and 8 whose protein
   domains are split between superfamilies (`mixture`). Kmer2LTR rebuilt each with a copy of its
   first LTR at both ends, as at insertion, so new copies start at p-distance 0; it left out a
-  few (2 of Atha's 169, 20 of Chis's 2,280).
+  few (2 of Atha's 169, 20 of Chis's 2,281).
 - A weight is the chance that a new insertion comes from that superfamily: the third column for
   intact copies, the fourth for fragments. Each LTR-RT weight is the superfamily's share of the
-  4,493 intact LTR-RTs found in Step 3, counted as elements, so that new insertions match the
-  real mix by count. Step 8 inserts each new copy at a single point, so the copies it adds
-  follow this mix; the burn-in places copies only into free stretches, where long ones more
-  often find no room (Step 6).
+  4,496 intact LTR-RTs found in Step 3, counted as elements, so that the burn-in's copies
+  (Step 6) and the new insertions (Step 8) match the real mix by count.
 - The filler is one MITE (miniature inverted-repeat transposable element), a 425 bp DNA
   transposon without LTRs. Its weights (intact 0, fragments 1) make it the only source of
   fragments, the old, broken TE pieces that fill real genomes. Fragments cut from LTR-RTs could
@@ -609,40 +605,46 @@ $PRINTE printe --burnin_only --cds_percent $CDS_PERCENT -sz $SIZE -itp $ITP -ftp
 **You'll see**
 
 ```
-The burn-in genome is 44962590bp in length with 6160 genes (20.00%) and 107105 TEs (40.41%).
-  INTACT:  insertions=1396, TE bp inserted=4682493, (10.41% of genome)
-  FRAG   : insertions=105709, TE bp inserted=13489010, (30.00% of genome)
+The burn-in genome is 44962590bp in length with 6160 genes (20.00%) and 106606 TEs (40.44%).
+  INTACT:  insertions=749, TE bp inserted=4695972, (10.44% of genome)
+  FRAG   : insertions=105857, TE bp inserted=13489129, (30.00% of genome)
+Requested: INTACT 10.40% of genome, FRAG 30.00% of genome (reached)
+Composition by superfamily (requested = TE_ratio weight, renormalized over the superfamilies in the TE library, or their share of the library without TE_ratio; achieved = share of the insertions):
+class    superfamily  intact_requested  intact_achieved  intact_n  frag_requested  frag_achieved  frag_n
+LTR      Copia        0.3118            0.3004           225       0.0000          0.0000         0
+LTR      Gypsy        0.4230            0.4259           319       0.0000          0.0000         0
+LTR      mixture      0.0004            0.0000           0         0.0000          0.0000         0
+LTR      unknown      0.2633            0.2710           203       0.0000          0.0000         0
+MITE     DTA          0.0000            0.0000           0         1.0000          1.0000         105857
+mixture  mixture      0.0013            0.0027           2         0.0000          0.0000         0
 ```
 
-and the first lines of `work/burnin/burnin.bed`, which lists every gene and TE placed:
+and three lines of `work/burnin/burnin.bed`, which lists every gene and TE placed:
 
 ```
-chr1  17    5885  CP094635.1:18099031-18104897#LTR/Copia/Bianca~LTRlen:194  AACGC  -
-chr1  5912  6875  gene1                                                    NA     +
-chr1  7023  7223  DTA_ZM00044_consensus_FRAG#MITE/DTA                      NA     -
+chr1  2       147     DTA_ZM00044_consensus_FRAG#MITE/DTA                       NA     -  e0.0
+chr1  5419    6382    gene1                                                     NA     +  e0.17
+chr1  132614  141179  CP094635.1:30364939-30373477#LTR/Gypsy/Tekay~LTRlen:1204  TTCCG  -  e0.367
 ```
 
-Ours: [expected/burnin.stat](expected/burnin.stat), and the intact LTR-RTs by superfamily in
-[expected/burnin_composition.tsv](expected/burnin_composition.tsv).
+Ours: [expected/burnin.stat](expected/burnin.stat).
 
 **What it means**
 
-- A 44,962,590 bp genome in 4 chromosomes (PrinTE's default number): genes 20.00%, 1,396
-  intact LTR-RTs 10.41% and 105,709 MITE fragments 30.00%. The same seed and inputs give the
-  same genome, so your `burnin.stat` matches ours when your Step 3 tables do
-  ([LTR_peel's version](#step-3-find-the-ltr-rts-in-each-genome)).
+- A 44,962,590 bp genome in 4 chromosomes (PrinTE's default number): genes 20.00%, 749
+  intact LTR-RTs 10.44% and 105,857 MITE fragments 30.00%. The same seed and inputs give the
+  same genome, so your `burnin.stat` matches ours when your Step 3 tables do.
   `--cds_percent 20` and `-ftp 30` are judgment values kept from our earlier work on these
   species, not reconstructions.
-- Long copies are scarce. PrinTE drew 2,693 intact copies and placed the 1,396 that found a free
-  stretch long enough, so Gypsy, the longest of the main superfamilies, has 42% of the weight
-  but only 16% of the placed copies, at about half its library length (4.2 vs 8.5 kb). By
-  superfamily: [expected/burnin_composition.tsv](expected/burnin_composition.tsv). So Step 7
-  checks LTR_peel on copies shorter than real ones.
+- The copies follow the library's mix. In the table, `intact_requested` is each
+  superfamily's weight from Step 5 and `intact_achieved` its share of the 749 copies placed:
+  Gypsy 0.42 and 0.43, Copia 0.31 and 0.30. The fragments are all MITEs, as asked.
 - `burnin.bed` is a BED file, one feature per line: chromosome, start, end, name, target-site
-  duplication (TSD, the few host bases copied on both sides of an insertion) and strand, counted
-  from 0 with the end left out, so `17 5885` covers bases 18 to 5885 counted from 1. A name
-  ending in `_FRAG` is a fragment and `gene1` a gene; the others name the library copy they came
-  from, here a Copia LTR-RT from Chis chromosome CP094635.1.
+  duplication (TSD, the few host bases copied on both sides of an insertion), strand and element
+  ID. It counts from 0 with the end left out, so `2 147` covers bases 3 to 147 counted from 1.
+  A name ending in `_FRAG` is a fragment and `gene1` a gene; the others name the library copy
+  they came from, here a Gypsy LTR-RT from Chis chromosome CP094635.1. Every piece of one
+  element carries the same ID.
 
 <details>
 <summary>What each flag does</summary>
@@ -701,51 +703,52 @@ $PRINTE printe-benchmark -pass_scn burnin_depth0_clean_ltr.tsv -bed burnin.bed -
 **You'll see**
 
 ```
-Subset BED via --printe-intact: 1393 intact LTR-RT entries
-Overlapping entries: 1319 (1319 unique)        [TP: 1319 predicted-side / 1319 truth-side]
-Entries unique to SCN/PASS file: 10        [FP]
-Entries unique to BED file: 74        [FN]
+Subset BED via --printe-intact: 747 intact LTR-RT entries
+Overlapping entries: 704 (704 unique)        [TP: 704 predicted-side / 704 truth-side]
+Entries unique to SCN/PASS file: 11        [FP]
+Entries unique to BED file: 43        [FN]
 
-Precision = 0.9925   (TP_pred 1319 / predictions 1329)
-Recall    = 0.9469   (TP_truth 1319 / truths 1393)   [= sensitivity]
-F1        = 0.9691
-FDR       = 0.0075   (1 - precision)
+Precision = 0.9846   (TP_pred 704 / predictions 715)
+Recall    = 0.9424   (TP_truth 704 / truths 747)   [= sensitivity]
+F1        = 0.9631
+FDR       = 0.0154   (1 - precision)
 ```
 
 Ours: [expected/benchmark.txt](expected/benchmark.txt).
 
 **What it means**
 
-- The truth is the burn-in's 1,393 intact LTR-RTs of class LTR (`--printe-intact` leaves out
-  genes, fragments and the 3 `mixture` copies). A call is a hit when it and a true LTR-RT
-  overlap by at least 90% of each one's length: 1,319 of LTR_peel's 1,329 calls are hits (true
-  positives), 10 are false (FP), and 74 true LTR-RTs were missed (false negatives).
-- Precision, hits / calls = 0.9925: nearly every call is real. Recall, hits / true LTR-RTs =
-  0.9469: few are missed. F1 = 2 × precision × recall / (precision + recall) = 0.9691 is high
+- The truth is the burn-in's 747 intact LTR-RTs of class LTR (`--printe-intact` leaves out
+  genes, fragments and the 2 `mixture` copies). A call is a hit when it and a true LTR-RT
+  overlap by at least 90% of each one's length: 704 of LTR_peel's 715 calls are hits (true
+  positives), 11 are false (FP), and 43 true LTR-RTs were missed (false negatives).
+- Precision, hits / calls = 0.9846: nearly every call is real. Recall, hits / true LTR-RTs =
+  0.9424: few are missed. F1 = 2 × precision × recall / (precision + recall) = 0.9631 is high
   only when both are. As a rule of thumb, not a law, an F1 below about 0.9 means fix the
   annotation before fitting rates.
-- On simulated genomes LTR_peel flags many of its first-pass calls (69% here, most likely MITE
+- On simulated genomes LTR_peel flags many of its first-pass calls (76% here, most likely MITE
   fragments), masks them and searches again; on the real genomes it makes one pass. Step 7
-  shows that the final calls on a simulated genome are accurate (F1 0.9691). It cannot show that
-  the two paths treat real and simulated LTR-RTs the same, and the burn-in's copies are shorter
-  than real ones (Step 6).
+  shows that the final calls on a simulated genome are accurate (F1 0.9631). It cannot show that
+  the two paths treat real and simulated LTR-RTs the same.
+- What LTR_peel masks between its two searches is not exactly repeatable. In an earlier run of
+  ours on this same genome it flagged the same 2,397 calls but masked 12,738,339 bp where
+  this run masked 12,731,649, and ended with 711 calls against 715 here (F1 0.9602 against
+  0.9631; [log lines](expected/log_excerpts.txt)). Expect your numbers in Steps 7, 9 and 10
+  to differ from ours by about that much.
 
 <details>
 <summary>The two passes in numbers, and coordinates</summary>
 
-On its first pass LTR_peel's false-positive check flagged 2,518 of 3,670 calls and masked the
-13,006,681 bp they matched, close to the 13,489,010 bp of MITE fragments in the burn-in. The
+On its first pass LTR_peel's false-positive check flagged 2,397 of 3,139 calls and masked the
+12,731,649 bp they matched, close to the 13,489,129 bp of MITE fragments in the burn-in. The
 calls scored above come from its second pass on the masked genome. It took a second pass on
-the two evolved genomes of Step 9 too (14% and 15% of first-pass calls flagged, about 11 Mb
-masked in each) and on all 225 genomes on target of our full search
-([expected/fit_checks.tsv](expected/fit_checks.tsv)). On the five real genomes it flagged at
-most 2.3% (58 of Chis's 2,507), under its 10% trigger ([log lines](expected/log_excerpts.txt)).
+the two evolved genomes of Step 9 too (12% and 14% of its first calls flagged) and on all 211
+genomes on target of our full search ([expected/fit_checks.tsv](expected/fit_checks.tsv)). On the five real genomes it flagged at
+most 2.3% (58 of Chis's 2,509), under its 10% trigger ([log lines](expected/log_excerpts.txt)).
 
 LTR_peel names each call `chromosome:start-end`, counted from 1 with both ends included, while
 the BED counts from 0 and leaves out the end. `printe-benchmark` converts each call's start to
-the BED's counting before it compares them. Our numbers above were made when it still read both
-as written, which put each call 1 bp short at its start and cost one match: converted, the same
-calls give 1,320 hits, 9 false and 73 missed (F1 0.9699).
+the BED's counting before it compares them.
 
 </details>
 
@@ -793,7 +796,7 @@ $PRINTE python -m printe.grid.purge_intermediates --run-dir . --execute
 
 `init` spreads `N_INIT` settings evenly over the ranges (`N_RUNS`, here 10) and writes a launcher;
 `submit_array.sh` runs them on this machine, sharing `THREADS` and at most `THREADS` at a time,
-here all 10 at once (no cluster is needed, despite the folder's name); `harvest` sorts the runs; and `purge_intermediates` deletes
+so all 10 at once with 16 threads (no cluster is needed, despite the folder's name); `harvest` sorts the runs; and `purge_intermediates` deletes
 the genomes saved along the way.
 
 **You'll see**
@@ -803,20 +806,20 @@ Branch: 8.9 million years = 8900000 generations; simulated as 20 snapshots x 445
 On target = finished with a genome of 75524629 to 78607267 bp
 ...
 Runs by outcome (hit = finished inside the size band):
-  too_large 4
-  too_small 6
-  hit 0
+  too_large 5
+  too_small 4
+  hit 1
 ins                del                sr  k  genome_size  source     direction
-1.07723525717e-11  1.34334563928e-12  80  2  68238419     completed  too_small
-1.17800476542e-11  1.21074489845e-17  45  0  71440607     completed  too_small
-1.28229654489e-11  1.09137139377e-15  20  9  75345141     completed  too_small
-1.50144546282e-11  3.67916274172e-11  10  3  66655785     projected  too_small
-1.61343495883e-11  1.01459152062e-16  65  4  92338560     projected  too_large
-1.86846740576e-11  8.8393029907e-15   30  7  107057333    projected  too_large
-2.23176721372e-11  3.10821256066e-13  45  6  129378214    projected  too_large
-2.51804828443e-11  4.45231556916e-14  55  4  147852642    projected  too_large
-8.35331119998e-12  3.74276179742e-12  90  9  61118590     projected  too_small
-8.39559443143e-12  2.81724215871e-16  75  7  61930363     projected  too_small
+1.01023020004e-11  1.60428773987e-11  80  1  73419919     completed  too_small
+1.1391889457e-11   2.98972620394e-13  40  0  82652530     completed  too_large
+1.27670594719e-11  1.39909480048e-12  15  9  77965076     completed  hit
+1.57814347135e-11  4.99032836475e-11  5   3  64493140     projected  too_small
+1.7382764437e-11   6.19655448917e-13  65  4  109544215    projected  too_large
+2.11710915458e-11  2.86612013824e-12  25  7  109781136    projected  too_large
+2.68787728962e-11  9.71291693886e-12  45  6  126227957    projected  too_large
+3.16102045978e-11  4.98910219185e-12  55  4  199723670    projected  too_large
+7.17847552793e-12  2.2795311225e-11   95  9  43220991     projected  too_small
+7.22733453482e-12  8.79445767697e-13  75  7  62603806     projected  too_small
 ```
 
 A `completed` run reached the last generation. A `projected` run was stopped early, once its
@@ -826,17 +829,14 @@ Ours: [expected/demo_harvest.tsv](expected/demo_harvest.tsv), from
 
 **What it means**
 
-- None of the 10 runs landed on target. Three finished, at 68.2, 71.4 and 75.3 Mb, all below
-  the band of 75.5 to 78.6 Mb (the closest by 0.18 Mb), and seven stopped early, four heading
-  above it and three below. Most single guesses miss, even in these narrow ranges, which is why
-  a real search runs in rounds: ours needed 9 rounds of 100 runs, 900 in all, to get 225 on
+- One of the 10 runs landed on target, at 77.97 Mb. Two more finished, at 73.4 Mb, below the
+  band of 75.5 to 78.6 Mb, and at 82.7 Mb, above it. Seven stopped early, four heading above
+  the band and three below. Most single guesses miss, even in these narrow ranges, which is why
+  a real search runs in rounds: ours needed 11 rounds of 100 runs, 1,100 in all, to get 211 on
   target ([expected/search_summary.tsv](expected/search_summary.tsv)).
 - `SEED` fixes the 10 settings, and each run is seeded too (PrinTE's default seed, 42), so
-  `THREADS` changes only the speed. Your settings still differ a little from ours: PrinTE now
-  draws every solo-LTR and length-bias value equally often, the end values included, which
-  changed the solo-LTR % of 2 of our 10 settings and the length bias of 1. Your genomes
-  differ too, as our runs predate PrinTE's 1.0.4 fixes (see [Run it](#run-it)).
-- At its end Step 8 deleted 7.89 GB of saved genomes and kept each finished run's final genome,
+  `THREADS` changes only the speed.
+- At its end Step 8 deleted 7.16 GB of saved genomes and kept each finished run's final genome,
   `work/search/<run>/gen8900000_final.fasta`. The outcome of every run of our full search is in
   [full_results/all_runs.tsv](full_results/all_runs.tsv).
 
@@ -890,21 +890,20 @@ $PRINTE samtools faidx $run/gen${GE}_final.fasta
 
 **You'll see**
 
-Among the many lines in `work/logs/09.log` ([ours](expected/log_excerpts.txt), which predates
-the rename and so says LTRquest where yours says LTR_peel):
+Among the many lines in `work/logs/09.log` ([ours](expected/log_excerpts.txt)):
 
 ```
 2 finished runs to re-annotate
-LTRquest on insertion_rates_1.28229654489e-11_deletion_rates_1.09137139377e-15_solo_ratio_20_length_bias_9/gen8900000_final.fasta
+LTR_peel on insertion_rates_1.27670594719e-11_deletion_rates_1.39909480048e-12_solo_ratio_15_length_bias_9/gen8900000_final.fasta
 ...
-[INFO] FP fraction: 804/5688 = 0.1414 (threshold 0.1)
-[INFO] masked 11,110,931 bp -> N; wrote gen8900000_LTR_FP_masked.fa
+[INFO] FP fraction: 599/4936 = 0.1214 (threshold 0.1)
+[INFO] masked 10,934,609 bp -> N; wrote gen8900000_LTR_FP_masked.fa
 ...
-[INFO] FP fraction: 0/6504 = 0.0000 (threshold 0.1)
-FP-correction complete (2 attempt(s), total 17:21).
-LTRquest on insertion_rates_1.17800476542e-11_deletion_rates_1.21074489845e-17_solo_ratio_45_length_bias_0/gen8900000_final.fasta
+[INFO] FP fraction: 22/5438 = 0.0040 (threshold 0.1)
+FP-correction complete (2 attempt(s), total 17:38).
+LTR_peel on insertion_rates_1.01023020004e-11_deletion_rates_1.60428773987e-11_solo_ratio_80_length_bias_1/gen8900000_final.fasta
 ...
-FP-correction complete (2 attempt(s), total 14:36).
+FP-correction complete (2 attempt(s), total 16:27).
 ```
 
 and in each run's folder `gen8900000_LTR_depth0_clean_ltr.tsv`, a table like those of Step 3.
@@ -913,10 +912,10 @@ and in each run's folder `gen8900000_LTR_depth0_clean_ltr.tsv`, a table like tho
 
 - Both genomes took LTR_peel's mask-and-search-again path, like every simulated genome here
   (Step 7).
-- The two tables hold 5,862 and 5,380 intact LTR-RTs, 2.6 and 2.4 times Chis's 2,280, though
-  neither genome is larger than Chis's. Step 10 shows them, and
-  [What the fit tells you](#what-the-fit-tells-you) explains them.
-- LTR_peel took 17 and 15 min per genome on 16 threads.
+- The two tables hold 4,923 and 4,150 intact LTR-RTs, 2.2 and 1.8 times Chis's 2,281, though
+  one genome is only 0.9 Mb larger than Chis's and the other is 3.6 Mb smaller. Step 10 shows
+  them, and [What the fit tells you](#what-the-fit-tells-you) explains them.
+- LTR_peel took 18 and 16 min per genome on 8 threads.
 
 **For your species**
 
@@ -935,8 +934,8 @@ profiles (the p-distance histograms in bins over Chis's age range: 0 when the bi
 distributions are identical, 1 when all of each profile's ages sit in a single bin and the two
 bins differ) times 10, and their relative difference in genome size times 1. Lower is closer. `ALPHAS` in config.sh holds
 the weights, in the order LTR-RT count, LTR-RT bp, age profile, genome size, so count and bp are
-reported but not scored. The step scores all 900 runs of our full search: the 225 on target
-from their LTR-RT tables, and the 675 that missed the size band, which have no LTR-RT table,
+reported but not scored. The step scores all 1,100 runs of our full search: the 211 on target
+from their LTR-RT tables, and the 889 that missed the size band, which have no LTR-RT table,
 with the worst score. It scores your runs from Steps 8 and 9 the same way; a run that Step 9
 did not annotate also gets the worst score.
 
@@ -946,7 +945,7 @@ did not annotate also gets the worst score.
 bash steps/10_score.sh
 ```
 
-It uses our full results (19 MB, from PrinTE's v1.0.4 release), which Step 1 downloaded and
+It uses our full results (13 MB, from PrinTE's v1.0.4 release), which Step 1 downloaded and
 checked against [full_results/full_results.sha256](full_results/full_results.sha256). If Step 1
 could not, this step tries again. Without them (not published yet, or no internet), it scores
 your own search alone and says so. It scores and plots in `work/score/`; `$RUNS` is `full`, the
@@ -972,13 +971,13 @@ After tables of the five best fits and of your runs, and a report on the fit map
 (`work/score/contour_full.pdf`, the score over each pair of settings), a summary:
 
 ```
-best fit: insertion rate 1.36982e-11, deletion rate 1.42576e-16 per bp per generation; solo-LTR 70%; length bias 3
+best fit: insertion rate 1.82783e-11, deletion rate 5.00448e-12 per bp per generation; solo-LTR 15%; length bias 10
                       Chis      best fit
-LTR-RTs              2,280         6,151
-LTR-RT bp       14,873,844    26,333,276
-genome bp       77,065,948    77,839,695
-your run (insertion 1.2823e-11, deletion 1.09137e-15): score 1.121, would rank 165 of 226 in the full search
-your run (insertion 1.178e-11, deletion 1.21074e-17): score 1.252, would rank 217 of 226 in the full search
+LTR-RTs              2,281         5,598
+LTR-RT bp       14,881,326    25,183,201
+genome bp       77,065,948    76,222,829
+your run (insertion 1.27671e-11, deletion 1.39909e-12): score 1.234, would rank 12 of 212 in the full search
+your run (insertion 1.01023e-11, deletion 1.60429e-11): score 1.367, would rank 207 of 212 in the full search
 ```
 
 then `work/score/fit.png`, the figure at the top of this page. It draws our full search, so
@@ -990,19 +989,21 @@ search in [expected/composite_full_top10.tsv](expected/composite_full_top10.tsv)
 
 **What it means**
 
-- Our best fit inserts 1.37 × 10⁻¹¹ TEs per bp per generation and ends at 77.84 Mb, against
-  Chis's 77.07. Its deletion rate, 1.43 × 10⁻¹⁶, is so low that it deleted no TE in 8.9
-  million generations, so its 70% solo-LTRs and length bias 3 never came into play. Your two
-  runs, which ended below the size band, would rank 165 and 217 of 226; runs on target score
-  0.974 to 1.295, mostly through their age profiles
-  ([expected/fit_checks.tsv](expected/fit_checks.tsv)).
+- Our best fit inserts 1.83 × 10⁻¹¹ TEs per bp per generation, deletes 5.0 × 10⁻¹² and ends
+  at 76.22 Mb, against Chis's 77.07. In 8.9 million generations it deleted 2,705 TEs, with the
+  strongest bias toward long ones (length bias 10). Your run on target would rank 12 of 212,
+  and the one that ended below the size band 207; runs on target score 1.072 to 1.379, mostly
+  through their age profiles ([expected/fit_checks.tsv](expected/fit_checks.tsv)).
 - `fit.png` reads like the paper's Fig. 7. The score landscape (c, lower is closer) is one thin
-  vertical stripe: runs fit at a single insertion rate across six decades of deletion rate, with
-  no trend in score along it; the star is the best fit. The best 5% of all runs (e–h, one dot
-  each) share that insertion rate, while their deletion rates spread over most of the range
-  searched and their solo-LTR % and length bias over all of it; the bar is the best fit. In d
-  the best fit's LTR-RTs are older than Chis's, and 2.7 times as many. Panels a and b repeat
-  Step 4's tree and the ancestor's age profile, which the simulation started from.
+  stripe, the runs on target. Below a deletion rate of about 10⁻¹² it stands upright at an
+  insertion rate of 1.0 × 10⁻¹¹, since deletions that rare remove too little to matter. Above
+  it the stripe bends to the right, as runs insert more to make up for what they delete, and
+  there the scores are best; the star is the best fit. The best 5% of all 1,100 runs (e–h,
+  55 dots) insert 1.0–1.8 × 10⁻¹¹ and most have deletion rates above 10⁻¹³, while their
+  solo-LTR % and length bias cover the whole range; the bar is the best fit. (The printed
+  report's "best 5%" is narrower: the 11 best of the 211 runs scored.) In d the best
+  fit's LTR-RTs are older than Chis's, and 2.5 times as many. Panels a and b repeat Step 4's
+  tree and the ancestor's age profile, which the simulation started from.
 - [What the fit tells you](#what-the-fit-tells-you) reads these results.
 
 **For your species**
@@ -1018,13 +1019,14 @@ search in [expected/composite_full_top10.tsv](expected/composite_full_top10.tsv)
 <summary>How we made our full results</summary>
 
 - **The search**: the commands of Step 8 with `FULL=1` (`init`, the launcher, `harvest`, `next`),
-  100 runs per round, run round by round by a script that kept our jobs within the server's
-  thread budget, in place of `run_loop`. Round 0 spread 100 settings over the wide ranges and
-  landed none on target; 8 guided rounds followed, for 900 runs and 225 on target
+  100 runs per round, run round by round as small cluster jobs in place of `run_loop`. Round 0
+  spread 100 settings over the wide ranges and landed 1 on target, and the next three rounds
+  1 more between them. From round 4 on, 23 to 38 of each round's 100 runs landed, for 1,100
+  runs and 211 on target after 11 rounds
   ([expected/search_summary.tsv](expected/search_summary.tsv)). The outcome of every run, and
   the round that ran it, is in [full_results/all_runs.tsv](full_results/all_runs.tsv).
-- **The annotation**: Step 9 on all 225 genomes on target, 8 threads each.
-- **The download** (19 MB, attached to PrinTE's v1.0.4 release, as it is too large for the
+- **The annotation**: Step 9 on all 211 genomes on target, 8 threads each.
+- **The download** (13 MB, attached to PrinTE's v1.0.4 release, as it is too large for the
   repository): for each run on target, its final genome's index (`.fai`, the chromosome lengths)
   and its LTR-RT table cut to the two columns scoring needs, `seq_id` and `p_dist`; plus
   `manifest.tsv` (target, ancestor, generations), `all_runs.tsv` and `round0_combos.tsv`.
@@ -1039,45 +1041,54 @@ What Steps 8–10 pin down, what they leave open, and where the simulations and 
 
 **You'll see**
 
-Chis, our best fit and the 225 runs on target
+Chis, our best fit and the 211 runs on target
 ([expected/fit_summary.txt](expected/fit_summary.txt),
 [expected/fit_checks.tsv](expected/fit_checks.tsv)); the last line divides the gain in intact
 LTR-RT bp since the burn-in by the gain in genome size:
 
 ```
-                                    Chis   best fit   225 on target
-genome (Mb)                        77.07      77.84   75.54–78.61
-intact LTR-RTs                     2,280      6,151   5,757–6,435
-intact LTR-RT bp (Mb)              14.87      26.33   24.39–27.15
-median p-distance                  0.019      0.043   0.043–0.048
-share of growth in intact LTR-RTs   0.32       0.66   0.65–0.69
+                                    Chis   best fit   211 on target
+genome (Mb)                        77.07      76.22   75.54–78.60
+intact LTR-RTs                     2,281      5,598   4,219–5,618
+intact LTR-RT bp (Mb)              14.88      25.18   24.87–27.80
+median p-distance                  0.019      0.039   0.039–0.050
+share of growth in intact LTR-RTs   0.32       0.66   0.64–0.71
 ```
 
 **What it means**
 
-- **For this ancestor and branch, genome size alone pins the insertion rate.** From 45 Mb over
-  8.9 million years, every run that ends at Chis's size inserts 1.26–1.46 × 10⁻¹¹ TEs per bp
-  per generation (best fit 1.37 × 10⁻¹¹). An ancestor elsewhere in its 21–96 Mb interval would
-  move this rate far more than that spread.
-- **Deletion rate, solo-LTR % and length bias are not constrained.** Deletions barely act here:
-  the runs on target deleted anywhere from no TE at all (78 of 225, the best fit among them) to
-  11,201 TEs, mostly short MITE fragments ([expected/fit_checks.tsv](expected/fit_checks.tsv)). And
-  the age-profile score cannot tell the settings apart: they explain none of its variation
-  (cross-validated R² −0.14, [log lines](expected/log_excerpts.txt)).
-- **The simulations match Chis's size, not its content.** Every run on target carries 2.5 to 2.8
-  times Chis's intact LTR-RTs (1.6 to 1.8 times their bp), and older ones. Here a genome grows
-  only by intact LTR-RT insertions; real Chis gained much of its DNA in other forms (TE
-  fragments, decayed copies, solo-LTRs, other DNA): LTR_peel finds two thirds of the simulated
-  growth as intact LTR-RTs, but a third of Chis's. So read the insertion rate as the rate needed
-  if all of Chis's growth were intact LTR-RT insertions.
+- **Genome size ties the insertion rate to the deletion rate.** From 45 Mb over 8.9 million
+  years, a run that deletes little ends at Chis's size only if it inserts about 1.0 × 10⁻¹¹
+  TEs per bp per generation: the 144 runs on target with a deletion rate under 10⁻¹³ all
+  insert 0.96–1.05 × 10⁻¹¹. A run that deletes more must insert more to end at the same
+  size, up to 1.83 × 10⁻¹¹ among the 32 with a deletion rate of 10⁻¹² or more. An ancestor
+  elsewhere in its 21–96 Mb interval would move these rates far more than that spread.
+- **The LTR-RT ages favor the runs that delete.** The ten best fits all delete, at
+  2.5 × 10⁻¹² to 1.7 × 10⁻¹¹ per bp per generation (1,320 to 9,419 TEs each), and insert
+  1.2–1.8 × 10⁻¹¹. The 77 runs on target that deleted no TE score 1.300 to 1.371, against
+  the best fit's 1.072. Turnover replaces old copies with new ones, which brings the simulated
+  LTR-RTs closer to Chis's young ones ([expected/fit_checks.tsv](expected/fit_checks.tsv)).
+- **The search does not show where that trend ends.** It is steered toward Chis's size, not
+  toward the best score, and runs with this much turnover seldom land on target: only 3 of
+  the 211 insert more than 1.5 × 10⁻¹¹, and the best fit has the highest insertion rate of
+  all. So the best fit marks the edge of what the search sampled, not an optimum it closed in
+  on. Solo-LTR % and length bias stay open: neither alone explains any of the score's
+  variation (cross-validated R² below zero for both, in each of our two reports;
+  [log lines](expected/log_excerpts.txt)).
+- **The simulations match Chis's size, not its content.** Every run on target carries 1.8 to 2.5
+  times Chis's intact LTR-RTs (1.7 to 1.9 times their bp), and older ones, the best fit
+  included. Here a genome grows only by intact LTR-RT insertions; real Chis gained much of its
+  DNA in other forms (TE fragments, decayed copies, solo-LTRs, other DNA): LTR_peel finds two
+  thirds of the simulated growth as intact LTR-RTs, but a third of Chis's. So read the rates
+  as those needed if all of Chis's growth were intact LTR-RT insertions.
 
 **For your species**
 
 - Compare LTR-RT count, bp and ages, not just size: see Step 10's summary, `fit.png` and
   `work/score/composite_full.tsv`.
 - Score count and bp too: delete `work/score` and run `ALPHAS="1 1 10 1" bash steps/10_score.sh`.
-  Here that just picks the run with the fewest LTR-RTs (5,757, still 2.5 times Chis's; our
-  [ten best](expected/composite_full_count_bp_top10.tsv) under these weights).
+  Here that favors the runs with the fewest LTR-RTs instead: the best has 4,343, still 1.9
+  times Chis's (our [ten best](expected/composite_full_count_bp_top10.tsv) under these weights).
 - Judge whether your question needs a model that also adds non-intact TE DNA: if your target
   holds far fewer intact LTR-RTs than its simulations, the rate describes the model, not the
   plant.
@@ -1097,13 +1108,15 @@ share of growth in intact LTR-RTs   0.32       0.66   0.65–0.69
   measured rates of transposition or deletion.
 - **Synthetic chromosomes.** The burn-in has 4 synthetic chromosomes, not homologous to Chis's 2;
   only totals and age profiles are compared.
-- **LTR_peel sees part of a simulated genome.** It finds about two thirds of its intact LTR-RTs
-  (best fit: 6,151 of the 9,044 that PrinTE placed, 68%; 70% of their bp), and it searches
-  simulated genomes twice (Step 7).
+- **The search follows size.** It stops once 200 runs are on target, wherever their scores
+  lie, so it maps the settings that reach Chis's size better than it finds the best-scoring
+  ones.
+- **LTR_peel is the measuring tool.** In the best fit it calls 5,598 intact LTR-RTs where
+  PrinTE's own records hold 5,906 (95%), and it searches simulated genomes twice (Step 7).
 - **The tutorial's ranges come from our answer**, so its 10 runs are not a search (Step 8).
-- **Reruns.** Every step is seeded and `THREADS` changes only the speed, but our results come
-  from PrinTE before its 1.0.4 fixes and from an older LTR_peel than the one pinned here, so your
-  numbers can differ from ours from Step 3 on ([Run it](#run-it)).
+- **Reruns.** Every step is seeded and `THREADS` changes only the speed, but LTR_peel's calls
+  can differ a little from one computer or run to the next, and with them the numbers from
+  Step 3 on ([Run it](#run-it)).
 
 </details>
 
@@ -1148,13 +1161,13 @@ printf 'species\taccession\tsequence_md5\n' > data/accessions.tsv
    `N_RUNS` or 30 settings, whichever is more. With fewer than 30 `THREADS`, those 30 runs take
    one thread each and run `THREADS` at a time, the rest starting as others finish. Each later
    round runs `N_RUNS` new settings, which split `THREADS` between them, so set
-   `N_RUNS` to `THREADS` to give each run one thread: we ran 100 per round on 100 threads.
+   `N_RUNS` to `THREADS` to give each run one thread: we ran 100 per round, one thread each.
    Step 9 then finds the LTR-RTs in every genome on target, and Step 10 scores them all. Read
    [What the fit tells you](#what-the-fit-tells-you) before you trust the rates.
-7. **Compute.** Our full search ran 900 runs, one thread each, in 1.5 hours on 100 threads
-   ([log lines](expected/log_excerpts.txt)), and runs that leave the size band stop early.
-   LTR_peel then took a median of 25 min per genome on 8 threads, so 200 genomes take roughly
-   two days on 16 cores ([expected/fit_checks.tsv](expected/fit_checks.tsv)). Both grow with
+7. **Compute.** Our full search ran 1,100 runs, one thread each, in about 50 thread-hours
+   ([log lines](expected/log_excerpts.txt)); runs that leave the size band stop early.
+   LTR_peel then took a median of 18 min per genome on 8 threads, so 200 genomes take roughly
+   30 hours on 16 cores ([expected/fit_checks.tsv](expected/fit_checks.tsv)). Both grow with
    genome size and repeat content, and the simulation also with the number of generations.
 8. **Write down your judgment calls**: `GEN_TIME`, `MUT_RATE`, `CDS_PERCENT`, `FRAG_PERCENT` and
    `SIZE_TOL` are choices, and the ancestor's size is one estimate in a wide interval
